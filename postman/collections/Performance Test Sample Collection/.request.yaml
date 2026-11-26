@@ -1,0 +1,19 @@
+$kind: http-request
+name: ""
+url: http://localhost:8000/api/documents
+method: POST
+body:
+  type: formdata
+  content:
+    - type: text
+      key: clienteId
+      value: omint-test
+      description: ""
+      disabled: false
+    - type: file
+      key: file
+      src:
+        - /C:/Users/poliszuk_f/Downloads/Manual_OMINT_Auditor (5).pdf
+      description: ""
+      disabled: false
+order: 1000
