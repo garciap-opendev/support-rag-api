@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import models  # noqa: F401
+from app.api.documents import router as documents_router
 from app.database import get_db, init_db
 
 
@@ -17,6 +18,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(title="Support RAG API", lifespan=lifespan)
+app.include_router(documents_router)
 
 
 @app.get("/health")
