@@ -83,3 +83,11 @@ Puedes verificar que la API y la base de datos responden consultando:
     "detail": "El archivo no es un PDF válido."
   }
   ```
+
+## Correr los tests
+
+```bash
+docker compose run --rm api pytest -v
+```
+
+Los tests no necesitan la base de datos levantada: usan una sesión simulada en lugar de la real.
