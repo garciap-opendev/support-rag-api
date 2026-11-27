@@ -1,0 +1,29 @@
+import os
+
+# URL ficticia: config.py la exige al importar; no se conecta a nada.
+os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://test:test@localhost:5432/test")
+
+from collections.abc import Generator  # noqa: E402
+from unittest.mock import MagicMock  # noqa: E402
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.database import get_db  # noqa: E402
+from app.main import app  # noqa: E402
+
+
+@pytest.fixture
+def db_falsa() -> MagicMock:
+    """Sesión de base de datos simulada."""
+    return MagicMock()
+
+
+@pytest.fixture
+def client(db_falsa: MagicMock) -> Generator[TestClient, None, None]:
+    """Cliente de pruebas que usa la sesión simulada en lugar de la real."""
+    app.dependency_overrides[get_db] = lambda: db_falsa
+    # Sin "with": así no corre el lifespan ni init_db.
+    yield TestClient(app)
+    # Limpia los reemplazos para no afectar otros tests.
+    app.dependency_overrides.clear()
