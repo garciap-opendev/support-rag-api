@@ -8,3 +8,4 @@ pgvector
 pypdf
 pytest
 httpx
+sentence-transformers

@@ -71,6 +71,11 @@ def ingest_pdf_document(
     except Exception as exc:
         raise IngestionError(f"Error al generar embeddings: {exc}") from exc
 
+    if len(embeddings) != len(text_chunks):
+        raise IngestionError(
+            "La cantidad de embeddings generados no coincide con la cantidad de fragmentos."
+        )
+
     try:
         doc = Document(
             client_id=client_id,
