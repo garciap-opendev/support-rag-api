@@ -85,7 +85,8 @@ Puedes verificar que la API y la base de datos responden consultando:
   Ocurre si falta `clienteId` o está vacío, si no se adjunta `file`, si el archivo está vacío o si el archivo no es un PDF válido / está corrupto. Ejemplo:
   ```json
   {
-    "detail": "El archivo no es un PDF válido."
+    "error": "INVALID_PDF",
+    "mensaje": "El archivo no es un PDF válido."
   }
   ```
 
@@ -98,3 +99,31 @@ docker compose run --rm api pytest -v
 Los tests no necesitan la base de datos levantada ni descargar el modelo de embeddings: usan una sesión simulada y el proveedor `fake` / mocks por defecto.
 
 Sin Docker (Python 3.12): `pip install -r requirements.txt` y después `pytest -v`. Los mismos tests corren en GitHub Actions en cada PR hacia `dev`/`main` (ver `.github/workflows/tests.yml`).
+
+## Errores
+
+Todos los errores de la API (incluidos los 422 de validación y los 500) responden con el mismo formato:
+
+```json
+{
+  "error": "CODIGO",
+  "mensaje": "Texto para humanos."
+}
+```
+
+Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el error completo (con traceback) queda en el log del servidor. Los códigos están definidos en `app/errors.py`.
+
+| Código | Status | Cuándo pasa |
+|---|---|---|
+| `BAD_REQUEST` | 400 | Falta `clienteId` (o está vacío) o falta el archivo `file`. |
+| `EMPTY_FILE` | 400 | El archivo enviado está vacío. |
+| `INVALID_PDF` | 400 | El archivo no es un PDF o está corrupto. |
+| `PDF_WITHOUT_TEXT` | 400 | El PDF no tiene texto extraíble (por ejemplo, escaneado sin OCR). |
+| `UNKNOWN_CLIENT` | 400 | Reservado: el `clienteId` no existe (todavía no se valida). |
+| `UNAUTHORIZED` | 401 | Reservado: falta autenticación (todavía no hay auth). |
+| `FORBIDDEN` | 403 | Reservado: sin permiso sobre el recurso (todavía no hay auth). |
+| `NOT_FOUND` | 404 | La ruta o el recurso no existe. |
+| `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |
+| `FILE_TOO_LARGE` | 413 | Reservado: el archivo supera el tamaño máximo (todavía no hay límite). |
+| `VALIDATION_ERROR` | 422 | Los datos no pasan la validación de FastAPI; el mensaje indica qué campo falló. |
+| `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
