@@ -47,12 +47,12 @@ Esto iniciará PostgreSQL con `pgvector` en el puerto `5432` y la API FastAPI en
 
 ### Métricas del build de la imagen Docker (modelo precargado)
 
-El primer build descarga dependencias (`sentence-transformers` / `torch`) y el modelo `intfloat/multilingual-e5-small`; los builds siguientes reutilizan las capas cacheadas de Docker mientras no cambien `requirements.txt` ni `EMBEDDING_MODEL`.
+El primer build descarga dependencias (`torch` CPU-only + `sentence-transformers`, sin ruedas NVIDIA CUDA/Triton) y el modelo `intfloat/multilingual-e5-small`; los builds siguientes reutilizan las capas cacheadas de Docker mientras no cambien `requirements.txt` ni `EMBEDDING_MODEL`.
 
 | Métrica | Valor registrado | Comando de referencia |
 | --- | --- | --- |
-| Tiempo del primer build (`api`) | **~8 min 50 s** (`530 s` en BuildKit: `216.8 s` `pip install`, `45.5 s` precarga de `intfloat/multilingual-e5-small`, `266.2 s` export/unpack de capas) | `Measure-Command { docker compose build --no-cache api }` (PowerShell) / `time docker compose build --no-cache api` (bash) |
-| Peso de la imagen (`api`) | **10.4 GB** (incluye `python:3.12-slim`, dependencias `sentence-transformers`/`torch` + CUDA y el modelo precargado) | `docker images support-rag-api-api` |
+| Tiempo del primer build (`api`) | **~2 min 46 s** (`166 s` en BuildKit: `62.6 s` `pip install`, `36.2 s` precarga de `intfloat/multilingual-e5-small`, `65.8 s` export/unpack de capas; antes con CUDA: `~8 min 50 s`) | `Measure-Command { docker compose build --no-cache api }` (PowerShell) / `time docker compose build --no-cache api` (bash) |
+| Peso de la imagen (`api`) | **2.92 GB** en `docker images` (`1.5 GB` `site-packages` con `torch` CPU-only + `471 MB` modelo precargado + imagen base `python:3.12-slim`; antes con CUDA: `10.4 GB`) | `docker images support-rag-api-api` |
 
 Para verificar que el modelo carga directamente desde el caché de la imagen sin acceso a Hugging Face en runtime:
 

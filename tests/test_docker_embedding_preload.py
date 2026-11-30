@@ -6,6 +6,7 @@ from app.config import Settings
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCKERFILE_PATH = REPO_ROOT / "Dockerfile"
 DOCKER_COMPOSE_PATH = REPO_ROOT / "docker-compose.yml"
+DOCKERIGNORE_PATH = REPO_ROOT / ".dockerignore"
 
 
 def _extract_dockerfile_env(content: str, var_name: str) -> str:
@@ -57,3 +58,30 @@ def test_docker_compose_propaga_arg_embedding_model_y_no_pisa_cache() -> None:
     assert f"EMBEDDING_MODEL: ${{EMBEDDING_MODEL:-{default_model}}}" in compose
     assert ".:/app" in compose
     assert f":{hf_home}" not in compose
+
+
+def test_dockerfile_instala_torch_cpu_antes_de_requirements() -> None:
+    """Dockerfile instala PyTorch CPU-only antes de requirements.txt para evitar ruedas CUDA."""
+    dockerfile = DOCKERFILE_PATH.read_text(encoding="utf-8")
+
+    torch_cpu_pos = dockerfile.find(
+        "pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch"
+    )
+    requirements_pos = dockerfile.find("pip install --no-cache-dir -r requirements.txt")
+
+    assert torch_cpu_pos != -1
+    assert requirements_pos != -1
+    assert torch_cpu_pos < requirements_pos
+
+
+def test_dockerignore_excluye_archivos_locales_y_sensibles() -> None:
+    """El .dockerignore evita copiar credenciales locales, entornos y cachés en COPY . ."""
+    assert DOCKERIGNORE_PATH.exists(), "Falta crear .dockerignore en la raíz del proyecto."
+    entries = {
+        line.strip()
+        for line in DOCKERIGNORE_PATH.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    }
+
+    for expected in (".git", ".env", ".venv", ".pytest_cache", "__pycache__"):
+        assert expected in entries

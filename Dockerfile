@@ -9,7 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SENTENCE_TRANSFORMERS_HOME=/opt/huggingface/hub
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
+    && pip install --no-cache-dir -r requirements.txt
 
 ARG EMBEDDING_MODEL=intfloat/multilingual-e5-small
 RUN mkdir -p "${HF_HUB_CACHE}" \
