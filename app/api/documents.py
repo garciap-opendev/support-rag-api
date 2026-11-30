@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.errors import MENSAJE_ERROR_INTERNO, ApiError, ErrorCode
 from app.schemas import DocumentIngestionResponse
@@ -12,6 +13,24 @@ from app.services.pdf_extractor import InvalidPDFError, PDFWithoutTextError
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["documents"])
+
+TAMANO_BLOQUE = 1024 * 1024  # 1 MB
+BYTES_POR_MB = 1024 * 1024
+
+
+def _leer_con_limite(file: UploadFile, max_mb: int) -> bytes:
+    """Lee el archivo en bloques y corta con 413 apenas supera `max_mb` MB."""
+    limite_bytes = max_mb * BYTES_POR_MB
+    contenido = bytearray()
+    while bloque := file.file.read(TAMANO_BLOQUE):
+        contenido.extend(bloque)
+        if len(contenido) > limite_bytes:
+            raise ApiError(
+                413,
+                ErrorCode.FILE_TOO_LARGE,
+                f"El archivo supera el tamaño máximo de {max_mb} MB.",
+            )
+    return bytes(contenido)
 
 
 @router.post("/documents", response_model=DocumentIngestionResponse)
@@ -36,7 +55,7 @@ def upload_document(
             "Debe adjuntar un archivo PDF válido.",
         )
 
-    file_bytes = file.file.read()
+    file_bytes = _leer_con_limite(file, settings.max_upload_mb)
     if not file_bytes:
         raise ApiError(
             status.HTTP_400_BAD_REQUEST,

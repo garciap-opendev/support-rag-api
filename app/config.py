@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     embedding_dimension: int = 384
     chunk_size: int = 500
     chunk_overlap: int = 100
+    max_upload_mb: int = 12
 
 
 settings = Settings()
