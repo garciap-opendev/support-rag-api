@@ -40,7 +40,24 @@ docker compose up --build
 
 Esto iniciará PostgreSQL con `pgvector` en el puerto `5432` y la API FastAPI en `http://localhost:8000`.
 
-> **Nota:** La primera ingesta con `EMBEDDING_PROVIDER=sentence-transformers` descargará el modelo configurado en `EMBEDDING_MODEL`. Si ya tenías un volumen previo de PostgreSQL creado con otra dimensión de embeddings (por ejemplo `1536`), ejecutá `docker compose down -v` antes de volver a levantar para recrear la columna vectorial con `384` dimensiones.
+> **Nota sobre el modelo de embeddings y el volumen de PostgreSQL:**
+> - El modelo definido en `EMBEDDING_MODEL` (`intfloat/multilingual-e5-small` por defecto) se descarga y precarga **durante el build de la imagen Docker** en `/opt/huggingface/hub` (`HF_HOME=/opt/huggingface`, `HF_HUB_CACHE=/opt/huggingface/hub`, `SENTENCE_TRANSFORMERS_HOME=/opt/huggingface/hub`, fuera de `/app` para no verse afectado por el volumen `.:/app`). De este modo, `docker compose up` arranca e ingesta documentos sin descargar el modelo en runtime.
+> - Si ya tenías un volumen previo de PostgreSQL creado con otra dimensión de embeddings (por ejemplo `1536`), ejecutá `docker compose down -v` antes de volver a levantar para recrear la columna vectorial con `384` dimensiones.
+
+### Métricas del build de la imagen Docker (modelo precargado)
+
+El primer build descarga dependencias (`sentence-transformers` / `torch`) y el modelo `intfloat/multilingual-e5-small`; los builds siguientes reutilizan las capas cacheadas de Docker mientras no cambien `requirements.txt` ni `EMBEDDING_MODEL`.
+
+| Métrica | Valor registrado | Comando de referencia |
+| --- | --- | --- |
+| Tiempo del primer build (`api`) | **~8 min 50 s** (`530 s` en BuildKit: `216.8 s` `pip install`, `45.5 s` precarga de `intfloat/multilingual-e5-small`, `266.2 s` export/unpack de capas) | `Measure-Command { docker compose build --no-cache api }` (PowerShell) / `time docker compose build --no-cache api` (bash) |
+| Peso de la imagen (`api`) | **10.4 GB** (incluye `python:3.12-slim`, dependencias `sentence-transformers`/`torch` + CUDA y el modelo precargado) | `docker images support-rag-api-api` |
+
+Para verificar que el modelo carga directamente desde el caché de la imagen sin acceso a Hugging Face en runtime:
+
+```bash
+docker compose run --rm --no-deps -e HF_HUB_OFFLINE=1 api python -c "from app.services.embeddings import _load_sentence_transformer; m = _load_sentence_transformer('intfloat/multilingual-e5-small'); print('OK', m.get_embedding_dimension())"
+```
 
 Puedes verificar que la API y la base de datos responden consultando:
 
