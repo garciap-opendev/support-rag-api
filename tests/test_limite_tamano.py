@@ -4,6 +4,7 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 import pytest
 
 from app.config import settings
@@ -92,3 +93,15 @@ def test_max_upload_mb_por_defecto_y_desde_env(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setenv("MAX_UPLOAD_MB", "5")
     assert Settings(_env_file=None).max_upload_mb == 5
+
+
+@pytest.mark.parametrize("valor", ["0", "-1"])
+def test_max_upload_mb_no_positivo_falla(
+    monkeypatch: pytest.MonkeyPatch, valor: str
+) -> None:
+    """MAX_UPLOAD_MB debe ser > 0: con 0 o negativo, crear Settings falla."""
+    from app.config import Settings
+
+    monkeypatch.setenv("MAX_UPLOAD_MB", valor)
+    with pytest.raises(ValidationError, match="max_upload_mb"):
+        Settings(_env_file=None)
