@@ -10,7 +10,11 @@ from app.config import settings
 from app.models import Chunk, Document
 from app.services.chunker import chunk_pages
 from app.services.embeddings import EmbeddingError, get_embedding_provider
-from app.services.pdf_extractor import PDFExtractionError, extract_text_from_pdf
+from app.services.pdf_extractor import (
+    PDFExtractionError,
+    PDFWithoutTextError,
+    extract_text_from_pdf,
+)
 
 
 class IngestionError(Exception):
@@ -56,12 +60,15 @@ def ingest_pdf_document(
 
     try:
         pages = extract_text_from_pdf(file_bytes)
+    except PDFWithoutTextError:
+        # Problema del archivo enviado, no del servidor: lo resuelve el endpoint (400).
+        raise
     except PDFExtractionError as exc:
         raise IngestionError(str(exc)) from exc
 
     text_chunks = chunk_pages(pages, settings.chunk_size, settings.chunk_overlap)
     if not text_chunks:
-        raise IngestionError("No se generaron fragmentos de texto a partir del PDF.")
+        raise PDFWithoutTextError("No se generaron fragmentos de texto a partir del PDF.")
 
     try:
         provider = get_embedding_provider()

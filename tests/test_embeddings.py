@@ -280,12 +280,12 @@ def test_load_sentence_transformer_cachea_modelo(
     _load_sentence_transformer.cache_clear()
 
 
-def test_post_documents_devuelve_500_descriptivo_si_fallan_embeddings(
+def test_post_documents_devuelve_500_generico_si_fallan_embeddings(
     client: TestClient,
     db_falsa: MagicMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """POST /api/documents devuelve 500 con detalle claro cuando falla la generación de embeddings."""
+    """POST /api/documents devuelve 500 INTERNAL_ERROR sin exponer el detalle interno."""
     db_falsa.scalar.return_value = None
     monkeypatch.setattr(
         "app.services.ingestion.extract_text_from_pdf",
@@ -308,5 +308,8 @@ def test_post_documents_devuelve_500_descriptivo_si_fallan_embeddings(
     )
 
     assert respuesta.status_code == 500
-    assert "Error al procesar la ingesta del documento" in respuesta.json()["detail"]
-    assert "intfloat/multilingual-e5-small" in respuesta.json()["detail"]
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "INTERNAL_ERROR"
+    assert "intfloat/multilingual-e5-small" not in cuerpo["mensaje"]
+    assert "fallo simulado" not in cuerpo["mensaje"]
