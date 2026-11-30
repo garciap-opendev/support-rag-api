@@ -13,6 +13,10 @@ class PDFExtractionError(Exception):
     """Raised when text cannot be extracted from the PDF."""
 
 
+class PDFWithoutTextError(PDFExtractionError):
+    """Raised when the PDF is readable but contains no extractable text (client input issue)."""
+
+
 @dataclass(frozen=True)
 class PageText:
     """Extracted text content for a single PDF page."""
@@ -40,6 +44,6 @@ def extract_text_from_pdf(file_bytes: bytes) -> list[PageText]:
         raise PDFExtractionError("Error al extraer texto del PDF.") from exc
 
     if not pages:
-        raise PDFExtractionError("El PDF no contiene texto extraíble.")
+        raise PDFWithoutTextError("El PDF no contiene texto extraíble.")
 
     return pages

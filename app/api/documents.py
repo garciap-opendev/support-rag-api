@@ -1,10 +1,15 @@
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
+import logging
+
+from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.errors import MENSAJE_ERROR_INTERNO, ApiError, ErrorCode
 from app.schemas import DocumentIngestionResponse
 from app.services.ingestion import IngestionError, ingest_pdf_document
-from app.services.pdf_extractor import InvalidPDFError
+from app.services.pdf_extractor import InvalidPDFError, PDFWithoutTextError
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["documents"])
 
@@ -18,22 +23,25 @@ def upload_document(
 ) -> DocumentIngestionResponse:
     """Ingest a PDF document for a given client."""
     if clienteId is None or not clienteId.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El campo 'clienteId' es obligatorio y no puede estar vacío.",
+        raise ApiError(
+            status.HTTP_400_BAD_REQUEST,
+            ErrorCode.BAD_REQUEST,
+            "El campo 'clienteId' es obligatorio y no puede estar vacío.",
         )
 
     if file is None or not file.filename or not file.filename.strip():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Debe adjuntar un archivo PDF válido.",
+        raise ApiError(
+            status.HTTP_400_BAD_REQUEST,
+            ErrorCode.BAD_REQUEST,
+            "Debe adjuntar un archivo PDF válido.",
         )
 
     file_bytes = file.file.read()
     if not file_bytes:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="El archivo enviado está vacío.",
+        raise ApiError(
+            status.HTTP_400_BAD_REQUEST,
+            ErrorCode.EMPTY_FILE,
+            "El archivo enviado está vacío.",
         )
 
     try:
@@ -44,14 +52,20 @@ def upload_document(
             file_bytes=file_bytes,
         )
     except InvalidPDFError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
+        raise ApiError(
+            status.HTTP_400_BAD_REQUEST, ErrorCode.INVALID_PDF, str(exc)
+        ) from exc
+    except PDFWithoutTextError as exc:
+        raise ApiError(
+            status.HTTP_400_BAD_REQUEST, ErrorCode.PDF_WITHOUT_TEXT, str(exc)
         ) from exc
     except IngestionError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error al procesar la ingesta del documento: {exc}",
+        # El detalle (modelo, base, traceback) va al log, nunca al cliente.
+        logger.exception("Falló la ingesta del documento '%s'", file.filename)
+        raise ApiError(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            ErrorCode.INTERNAL_ERROR,
+            MENSAJE_ERROR_INTERNO,
         ) from exc
 
     if result.already_indexed:
