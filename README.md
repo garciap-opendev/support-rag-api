@@ -1,3 +1,5 @@
+![Tests](https://github.com/garciap-opendev/support-rag-api/actions/workflows/tests.yml/badge.svg)
+
 # support-rag-api
 
 API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **PostgreSQL + pgvector** y **Docker**. Permite subir archivos PDF por cliente, extraer su texto por página, dividirlo en fragmentos (chunks), generar embeddings y persistirlos de forma idempotente y transaccional.
@@ -91,3 +93,5 @@ docker compose run --rm api pytest -v
 ```
 
 Los tests no necesitan la base de datos levantada: usan una sesión simulada en lugar de la real.
+
+Sin Docker (Python 3.12): `pip install -r requirements.txt` y después `pytest -v`. Los mismos tests corren en GitHub Actions en cada PR hacia `dev`/`main` (ver `.github/workflows/tests.yml`).
