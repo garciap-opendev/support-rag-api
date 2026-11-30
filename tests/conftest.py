@@ -2,6 +2,8 @@ import os
 
 # URL ficticia: config.py la exige al importar; no se conecta a nada.
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://test:test@localhost:5432/test")
+# Proveedor liviano por defecto para tests que no ejercitan el modelo real.
+os.environ.setdefault("EMBEDDING_PROVIDER", "fake")
 
 from collections.abc import Generator  # noqa: E402
 from unittest.mock import MagicMock  # noqa: E402

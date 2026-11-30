@@ -23,8 +23,9 @@ Copy-Item .env.example .env
 2. Verificar las variables definidas en `.env` (los valores por defecto funcionan localmente con Docker Compose):
    - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`
    - `DATABASE_URL`
-   - `EMBEDDING_PROVIDER` (`fake` por defecto)
-   - `EMBEDDING_DIMENSION` (`1536` por defecto)
+   - `EMBEDDING_PROVIDER` (`sentence-transformers` por defecto; también disponible `fake` para desarrollo/tests)
+   - `EMBEDDING_MODEL` (`intfloat/multilingual-e5-small` por defecto)
+   - `EMBEDDING_DIMENSION` (`384` por defecto, correspondiente a `intfloat/multilingual-e5-small`)
    - `CHUNK_SIZE` (`500` por defecto) y `CHUNK_OVERLAP` (`100` por defecto)
 
 ## Levantar el proyecto
@@ -36,6 +37,8 @@ docker compose up --build
 ```
 
 Esto iniciará PostgreSQL con `pgvector` en el puerto `5432` y la API FastAPI en `http://localhost:8000`.
+
+> **Nota:** La primera ingesta con `EMBEDDING_PROVIDER=sentence-transformers` descargará el modelo configurado en `EMBEDDING_MODEL`. Si ya tenías un volumen previo de PostgreSQL creado con otra dimensión de embeddings (por ejemplo `1536`), ejecutá `docker compose down -v` antes de volver a levantar para recrear la columna vectorial con `384` dimensiones.
 
 Puedes verificar que la API y la base de datos responden consultando:
 
@@ -90,4 +93,4 @@ Puedes verificar que la API y la base de datos responden consultando:
 docker compose run --rm api pytest -v
 ```
 
-Los tests no necesitan la base de datos levantada: usan una sesión simulada en lugar de la real.
+Los tests no necesitan la base de datos levantada ni descargar el modelo de embeddings: usan una sesión simulada y el proveedor `fake` / mocks por defecto.
