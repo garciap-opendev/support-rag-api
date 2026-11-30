@@ -29,6 +29,7 @@ Copy-Item .env.example .env
    - `EMBEDDING_MODEL` (`intfloat/multilingual-e5-small` por defecto)
    - `EMBEDDING_DIMENSION` (`384` por defecto, correspondiente a `intfloat/multilingual-e5-small`)
    - `CHUNK_SIZE` (`500` por defecto) y `CHUNK_OVERLAP` (`100` por defecto)
+   - `MAX_UPLOAD_MB` (`12` por defecto): tamaño máximo del archivo subido, en MB; si se supera, la API responde 413 `FILE_TOO_LARGE`
 
 ## Levantar el proyecto
 
@@ -141,6 +142,6 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 | `FORBIDDEN` | 403 | Reservado: sin permiso sobre el recurso (todavía no hay auth). |
 | `NOT_FOUND` | 404 | La ruta o el recurso no existe. |
 | `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |
-| `FILE_TOO_LARGE` | 413 | Reservado: el archivo supera el tamaño máximo (todavía no hay límite). |
+| `FILE_TOO_LARGE` | 413 | El archivo supera MAX_UPLOAD_MB (12 MB por defecto). |
 | `VALIDATION_ERROR` | 422 | Los datos no pasan la validación de FastAPI; el mensaje indica qué campo falló. |
 | `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
