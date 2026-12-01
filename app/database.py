@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -22,8 +22,26 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+# Clientes que se cargan al arrancar: (id, nombre). Ver `cargar_clientes_iniciales`.
+CLIENTES_INICIALES: tuple[tuple[str, str], ...] = (("omint", "OMINT"),)
+
+
+def cargar_clientes_iniciales(conn: Connection) -> None:
+    """Inserta los clientes iniciales activos; si ya existen no hace nada (idempotente)."""
+    for cliente_id, nombre in CLIENTES_INICIALES:
+        conn.execute(
+            text(
+                "INSERT INTO clientes (id, nombre, activo) VALUES (:id, :nombre, true) "
+                "ON CONFLICT (id) DO NOTHING"
+            ),
+            {"id": cliente_id, "nombre": nombre},
+        )
+
+
 def init_db() -> None:
-    """Enable pgvector extension and create database tables."""
+    """Enable pgvector extension, create database tables and load initial clients."""
     with engine.begin() as conn:
         conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
     Base.metadata.create_all(bind=engine)
+    with engine.begin() as conn:
+        cargar_clientes_iniciales(conn)

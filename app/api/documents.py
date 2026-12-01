@@ -12,6 +12,7 @@ from app.config import settings
 from app.database import get_db
 from app.errors import MENSAJE_ERROR_INTERNO, ApiError, ErrorCode
 from app.schemas import DocumentIngestionResponse
+from app.services.clientes import ClienteDesconocidoError, obtener_cliente_activo
 from app.services.ingestion import IngestionError, ingest_pdf_document
 from app.services.pdf_extractor import InvalidPDFError, PDFWithoutTextError
 
@@ -143,6 +144,13 @@ def upload_document(
                 ErrorCode.BAD_REQUEST,
                 "Debe adjuntar un archivo PDF válido.",
             )
+
+        try:
+            obtener_cliente_activo(db, clienteId.strip())
+        except ClienteDesconocidoError as exc:
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST, ErrorCode.UNKNOWN_CLIENT, str(exc)
+            ) from exc
 
         file_bytes = _leer_con_limite(file, settings.max_upload_mb)
         if not file_bytes:

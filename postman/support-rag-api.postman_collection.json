@@ -320,6 +320,64 @@
           "response": []
         },
         {
+          "name": "Cliente desconocido (400 UNKNOWN_CLIENT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error UNKNOWN_CLIENT\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"UNKNOWN_CLIENT\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra al cliente\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"no-existe\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/chico.pdf` con `clienteId = no-existe`, que no está en la tabla `clientes`. Responde **400 UNKNOWN_CLIENT** y no guarda nada. Lo mismo pasa con un cliente que existe pero está inactivo (`activo = false`).",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "clienteId",
+                  "value": "no-existe",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
           "name": "Archivo vacío (400 EMPTY_FILE)",
           "event": [
             {
