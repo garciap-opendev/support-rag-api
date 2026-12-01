@@ -13,12 +13,21 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.database import get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import Cliente  # noqa: E402
 
 
 @pytest.fixture
 def db_falsa() -> MagicMock:
-    """Sesión de base de datos simulada."""
-    return MagicMock()
+    """Sesión de base de datos simulada.
+
+    `db.get(Cliente, id)` devuelve un cliente activo con ese id, así cualquier
+    clienteId de los tests pasa la validación de clientes salvo que el test lo cambie.
+    """
+    db = MagicMock()
+    db.get.side_effect = lambda _modelo, cliente_id: Cliente(
+        id=cliente_id, nombre=cliente_id, activo=True
+    )
+    return db
 
 
 @pytest.fixture

@@ -47,7 +47,8 @@ def test_413_archivo_mayor_al_limite(
     assert cuerpo["error"] == "FILE_TOO_LARGE"
     assert f"{settings.max_upload_mb} MB" in cuerpo["mensaje"]
     ingesta_falsa.assert_not_called()
-    assert db_falsa.method_calls == []
+    # Solo se consultó el cliente (#16): no se escribió nada en la base.
+    assert [nombre for nombre, *_ in db_falsa.method_calls] == ["get"]
 
 
 def test_archivo_justo_en_el_limite_no_da_413(
@@ -77,7 +78,8 @@ def test_respeta_limite_configurado(
     assert respuesta.json()["error"] == "FILE_TOO_LARGE"
     assert "1 MB" in respuesta.json()["mensaje"]
     ingesta_falsa.assert_not_called()
-    assert db_falsa.method_calls == []
+    # Solo se consultó el cliente (#16): no se escribió nada en la base.
+    assert [nombre for nombre, *_ in db_falsa.method_calls] == ["get"]
 
     respuesta = _subir(client, b"0" * MB)
     assert respuesta.status_code == 201
