@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+import logging
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +17,12 @@ from app.errors import (
     http_exception_handler,
     unhandled_exception_handler,
     validation_exception_handler,
+)
+
+# Habilita logs INFO de `app.*` bajo uvicorn/Docker sin pisar handlers existentes (ej. pytest).
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
 

@@ -1,6 +1,11 @@
+from collections.abc import Callable, Coroutine
 import logging
+import time
+from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -13,10 +18,86 @@ from app.services.pdf_extractor import InvalidPDFError, PDFWithoutTextError
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api", tags=["documents"])
-
 TAMANO_BLOQUE = 1024 * 1024  # 1 MB
 BYTES_POR_MB = 1024 * 1024
+_MAX_LOG_FIELD_LEN = 120
+
+
+def _sanitizar_valor_log(valor: str | None) -> str:
+    """Devuelve un valor seguro en una sola línea para incluir en logs."""
+    if valor is None:
+        return "-"
+    limpio = " ".join("".join(ch if ch.isprintable() else " " for ch in valor).split())
+    if not limpio:
+        return "-"
+    if len(limpio) > _MAX_LOG_FIELD_LEN:
+        limpio = f"{limpio[:_MAX_LOG_FIELD_LEN]}..."
+    if " " in limpio:
+        return f'"{limpio.replace(chr(34), chr(39))}"'
+    return limpio
+
+
+def _log_ingesta(
+    *,
+    cliente_id: str,
+    archivo: str,
+    fragmentos: int,
+    estado: str,
+    codigo: int,
+    duracion_ms: float,
+) -> None:
+    """Emite una línea de log consistente por cada respuesta de POST /api/documents."""
+    if codigo >= 500:
+        nivel = logging.ERROR
+    elif codigo >= 400:
+        nivel = logging.WARNING
+    else:
+        nivel = logging.INFO
+
+    logger.log(
+        nivel,
+        "Ingesta POST /api/documents clienteId=%s archivo=%s fragmentos=%d estado=%s codigo=%d duracion_ms=%.2f",
+        cliente_id,
+        archivo,
+        fragmentos,
+        estado,
+        codigo,
+        duracion_ms,
+    )
+
+
+class _DocumentIngestionRoute(APIRoute):
+    """Registra también errores 422 de validación antes de entrar al endpoint."""
+
+    def get_route_handler(
+        self,
+    ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        original_route_handler = super().get_route_handler()
+
+        async def custom_route_handler(request: Request) -> Response:
+            inicio = time.perf_counter()
+            try:
+                return await original_route_handler(request)
+            except RequestValidationError:
+                duracion_ms = (time.perf_counter() - inicio) * 1000
+                _log_ingesta(
+                    cliente_id="-",
+                    archivo="-",
+                    fragmentos=0,
+                    estado="error",
+                    codigo=422,
+                    duracion_ms=duracion_ms,
+                )
+                raise
+
+        return custom_route_handler
+
+
+router = APIRouter(
+    prefix="/api",
+    tags=["documents"],
+    route_class=_DocumentIngestionRoute,
+)
 
 
 def _leer_con_limite(file: UploadFile, max_mb: int) -> bytes:
@@ -42,72 +123,99 @@ def upload_document(
     db: Session = Depends(get_db),
 ) -> DocumentIngestionResponse:
     """Ingest a PDF document for a given client."""
-    if clienteId is None or not clienteId.strip():
-        raise ApiError(
-            status.HTTP_400_BAD_REQUEST,
-            ErrorCode.BAD_REQUEST,
-            "El campo 'clienteId' es obligatorio y no puede estar vacío.",
-        )
-
-    if file is None or not file.filename or not file.filename.strip():
-        raise ApiError(
-            status.HTTP_400_BAD_REQUEST,
-            ErrorCode.BAD_REQUEST,
-            "Debe adjuntar un archivo PDF válido.",
-        )
+    inicio = time.perf_counter()
+    cliente_log = _sanitizar_valor_log(clienteId)
+    archivo_log = _sanitizar_valor_log(file.filename if file is not None else None)
+    fragmentos = 0
+    estado = "error"
+    codigo_http = status.HTTP_500_INTERNAL_SERVER_ERROR
 
     try:
-        obtener_cliente_activo(db, clienteId.strip())
-    except ClienteDesconocidoError as exc:
-        raise ApiError(
-            status.HTTP_400_BAD_REQUEST, ErrorCode.UNKNOWN_CLIENT, str(exc)
-        ) from exc
+        if clienteId is None or not clienteId.strip():
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST,
+                ErrorCode.BAD_REQUEST,
+                "El campo 'clienteId' es obligatorio y no puede estar vacío.",
+            )
 
-    file_bytes = _leer_con_limite(file, settings.max_upload_mb)
-    if not file_bytes:
-        raise ApiError(
-            status.HTTP_400_BAD_REQUEST,
-            ErrorCode.EMPTY_FILE,
-            "El archivo enviado está vacío.",
-        )
+        if file is None or not file.filename or not file.filename.strip():
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST,
+                ErrorCode.BAD_REQUEST,
+                "Debe adjuntar un archivo PDF válido.",
+            )
 
-    try:
-        result = ingest_pdf_document(
-            db=db,
-            client_id=clienteId.strip(),
-            filename=file.filename,
-            file_bytes=file_bytes,
-        )
-    except InvalidPDFError as exc:
-        raise ApiError(
-            status.HTTP_400_BAD_REQUEST, ErrorCode.INVALID_PDF, str(exc)
-        ) from exc
-    except PDFWithoutTextError as exc:
-        raise ApiError(
-            status.HTTP_400_BAD_REQUEST, ErrorCode.PDF_WITHOUT_TEXT, str(exc)
-        ) from exc
-    except IngestionError as exc:
-        # El detalle (modelo, base, traceback) va al log, nunca al cliente.
-        logger.exception("Falló la ingesta del documento '%s'", file.filename)
-        raise ApiError(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            ErrorCode.INTERNAL_ERROR,
-            MENSAJE_ERROR_INTERNO,
-        ) from exc
+        try:
+            obtener_cliente_activo(db, clienteId.strip())
+        except ClienteDesconocidoError as exc:
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST, ErrorCode.UNKNOWN_CLIENT, str(exc)
+            ) from exc
 
-    if result.already_indexed:
-        response.status_code = status.HTTP_200_OK
+        file_bytes = _leer_con_limite(file, settings.max_upload_mb)
+        if not file_bytes:
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST,
+                ErrorCode.EMPTY_FILE,
+                "El archivo enviado está vacío.",
+            )
+
+        try:
+            result = ingest_pdf_document(
+                db=db,
+                client_id=clienteId.strip(),
+                filename=file.filename,
+                file_bytes=file_bytes,
+            )
+        except InvalidPDFError as exc:
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST, ErrorCode.INVALID_PDF, str(exc)
+            ) from exc
+        except PDFWithoutTextError as exc:
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST, ErrorCode.PDF_WITHOUT_TEXT, str(exc)
+            ) from exc
+        except IngestionError as exc:
+            # El detalle (modelo, base, traceback) va al log, nunca al cliente.
+            logger.exception("Falló la ingesta del documento '%s'", archivo_log)
+            raise ApiError(
+                status.HTTP_500_INTERNAL_SERVER_ERROR,
+                ErrorCode.INTERNAL_ERROR,
+                MENSAJE_ERROR_INTERNO,
+            ) from exc
+
+        fragmentos = result.chunks_count
+        if result.already_indexed:
+            codigo_http = status.HTTP_200_OK
+            estado = "duplicado"
+            response.status_code = codigo_http
+            return DocumentIngestionResponse(
+                documentId=result.document_id,
+                chunksCount=result.chunks_count,
+                alreadyIndexed=True,
+                message="El documento ya estaba indexado para este cliente.",
+            )
+
+        codigo_http = status.HTTP_201_CREATED
+        estado = "nuevo"
+        response.status_code = codigo_http
         return DocumentIngestionResponse(
             documentId=result.document_id,
             chunksCount=result.chunks_count,
-            alreadyIndexed=True,
-            message="El documento ya estaba indexado para este cliente.",
+            alreadyIndexed=False,
+            message="Documento indexado correctamente.",
         )
-
-    response.status_code = status.HTTP_201_CREATED
-    return DocumentIngestionResponse(
-        documentId=result.document_id,
-        chunksCount=result.chunks_count,
-        alreadyIndexed=False,
-        message="Documento indexado correctamente.",
-    )
+    except ApiError as exc:
+        codigo_http = exc.status_code
+        estado = "error"
+        raise
+    finally:
+        duracion_ms = (time.perf_counter() - inicio) * 1000
+        _log_ingesta(
+            cliente_id=cliente_log,
+            archivo=archivo_log,
+            fragmentos=fragmentos,
+            estado=estado,
+            codigo=codigo_http,
+            duracion_ms=duracion_ms,
+        )
