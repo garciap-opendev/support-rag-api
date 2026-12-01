@@ -113,6 +113,14 @@ Puedes verificar que la API y la base de datos responden consultando:
   }
   ```
 
+### Logs de ingesta
+
+Cada solicitud a `POST /api/documents` (exitosa `201`/`200` o con error `4xx`/`5xx`) emite una línea estructurada a través del logger estándar de Python (visible en `docker compose logs api`), sin exponer credenciales, tokens ni contenido del archivo:
+
+```text
+Ingesta POST /api/documents clienteId=cliente-demo archivo=manual.pdf fragmentos=3 estado=nuevo codigo=201 duracion_ms=42.15
+```
+
 ## Correr los tests
 
 ```bash
