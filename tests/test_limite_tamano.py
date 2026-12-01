@@ -13,6 +13,11 @@ from app.services.ingestion import IngestionResult
 MB = 1024 * 1024
 
 
+def _pdf_de(tamano: int) -> bytes:
+    """Contenido de `tamano` bytes que empieza como PDF (pasa la validación de tipo, #6)."""
+    return b"%PDF-" + b"0" * (tamano - len(b"%PDF-"))
+
+
 @pytest.fixture
 def ingesta_falsa(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     """Reemplaza la ingesta por un mock que devuelve un documento nuevo."""
@@ -37,7 +42,7 @@ def test_413_archivo_mayor_al_limite(
     client: TestClient, db_falsa: MagicMock, ingesta_falsa: MagicMock
 ) -> None:
     """MAX_UPLOAD_MB + 1 byte -> 413 FILE_TOO_LARGE y no se ingesta ni se toca la base."""
-    contenido = b"0" * (settings.max_upload_mb * MB + 1)
+    contenido = _pdf_de(settings.max_upload_mb * MB + 1)
 
     respuesta = _subir(client, contenido)
 
@@ -55,7 +60,7 @@ def test_archivo_justo_en_el_limite_no_da_413(
     client: TestClient, ingesta_falsa: MagicMock
 ) -> None:
     """Exactamente MAX_UPLOAD_MB -> se procesa normalmente."""
-    contenido = b"0" * (settings.max_upload_mb * MB)
+    contenido = _pdf_de(settings.max_upload_mb * MB)
 
     respuesta = _subir(client, contenido)
 
@@ -73,7 +78,7 @@ def test_respeta_limite_configurado(
     """Con el límite en 1 MB: 1 MB + 1 byte -> 413; 1 MB exacto -> pasa."""
     monkeypatch.setattr(settings, "max_upload_mb", 1)
 
-    respuesta = _subir(client, b"0" * (MB + 1))
+    respuesta = _subir(client, _pdf_de(MB + 1))
     assert respuesta.status_code == 413
     assert respuesta.json()["error"] == "FILE_TOO_LARGE"
     assert "1 MB" in respuesta.json()["mensaje"]
@@ -81,7 +86,7 @@ def test_respeta_limite_configurado(
     # Solo se consultó el cliente (#16): no se escribió nada en la base.
     assert [nombre for nombre, *_ in db_falsa.method_calls] == ["get"]
 
-    respuesta = _subir(client, b"0" * MB)
+    respuesta = _subir(client, _pdf_de(MB))
     assert respuesta.status_code == 201
     ingesta_falsa.assert_called_once()
 
