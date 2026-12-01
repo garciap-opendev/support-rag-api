@@ -142,7 +142,7 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 | `EMPTY_FILE` | 400 | El archivo enviado está vacío. |
 | `INVALID_PDF` | 400 | El archivo no es un PDF o está corrupto. |
 | `PDF_WITHOUT_TEXT` | 400 | El PDF no tiene texto extraíble (por ejemplo, escaneado sin OCR). |
-| `UNKNOWN_CLIENT` | 400 | Reservado: el `clienteId` no existe (todavía no se valida). |
+| `UNKNOWN_CLIENT` | 400 | El `clienteId` no existe en la tabla `clientes` o está inactivo. |
 | `UNAUTHORIZED` | 401 | Reservado: falta autenticación (todavía no hay auth). |
 | `FORBIDDEN` | 403 | Reservado: sin permiso sobre el recurso (todavía no hay auth). |
 | `NOT_FOUND` | 404 | La ruta o el recurso no existe. |
@@ -179,3 +179,18 @@ Desde la raíz del repo, con la API levantada:
 ```bash
 npx newman run postman/support-rag-api.postman_collection.json -e postman/local.postman_environment.json
 ```
+
+## Clientes
+
+`POST /api/documents` solo acepta un `clienteId` que exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responde 400 `UNKNOWN_CLIENT` y no guarda nada. `documents.client_id` tiene clave foránea a `clientes.id`.
+
+- La tabla se crea sola al levantar la API y se carga el cliente `omint` (`OMINT`, activo). La carga es idempotente: levantar varias veces no lo duplica.
+- No hay endpoints para administrar clientes. Para agregar uno a mano:
+
+```bash
+docker compose exec db psql -U postgres -d rag_db -c "INSERT INTO clientes (id, nombre) VALUES ('nuevo-cliente', 'Nuevo Cliente');"
+```
+
+- Para darlo de baja sin borrar sus documentos: `UPDATE clientes SET activo = false WHERE id = 'nuevo-cliente';`
+
+> **Base local existente:** `create_all` no agrega la clave foránea a una tabla `documents` que ya existe. Después de este cambio hay que recrear la base local con `docker compose down -v` (se pierden los documentos indexados y hay que volver a subirlos).
