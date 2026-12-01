@@ -70,6 +70,8 @@ def ingest_pdf_document(
     if not text_chunks:
         raise PDFWithoutTextError("No se generaron fragmentos de texto a partir del PDF.")
 
+    full_content = "\n\n".join(page.text.strip() for page in pages if page.text.strip())
+
     try:
         provider = get_embedding_provider()
         embeddings = provider.embed_texts([chunk.content for chunk in text_chunks])
@@ -88,6 +90,11 @@ def ingest_pdf_document(
             client_id=client_id,
             filename=filename,
             file_hash=file_hash,
+            content=full_content,
+            source="upload",
+            repo=None,
+            path=None,
+            commit_sha=None,
         )
         db.add(doc)
         db.flush()
