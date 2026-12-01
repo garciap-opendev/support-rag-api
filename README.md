@@ -144,11 +144,15 @@ Todos los errores de la API (incluidos los 422 de validación y los 500) respond
 
 Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el error completo (con traceback) queda en el log del servidor. Los códigos están definidos en `app/errors.py`.
 
+`POST /api/documents` acepta archivos **`.pdf` y `.md`**: el tipo se decide por la extensión (sin importar mayúsculas) y se confirma por el contenido; el `Content-Type` que manda el cliente no se usa.
+
 | Código | Status | Cuándo pasa |
 |---|---|---|
 | `BAD_REQUEST` | 400 | Falta `clienteId` (o está vacío) o falta el archivo `file`. |
 | `EMPTY_FILE` | 400 | El archivo enviado está vacío. |
-| `INVALID_PDF` | 400 | El archivo no es un PDF o está corrupto. |
+| `UNSUPPORTED_FILE_TYPE` | 400 | El archivo no es `.pdf` ni `.md`. |
+| `INVALID_PDF` | 400 | El archivo `.pdf` no es un PDF válido o está corrupto. |
+| `INVALID_MD` | 400 | El archivo `.md` no es texto UTF-8 válido (por ejemplo, es binario). |
 | `PDF_WITHOUT_TEXT` | 400 | El PDF no tiene texto extraíble (por ejemplo, escaneado sin OCR). |
 | `UNKNOWN_CLIENT` | 400 | El `clienteId` no existe en la tabla `clientes` o está inactivo. |
 | `UNAUTHORIZED` | 401 | Reservado: falta autenticación (todavía no hay auth). |

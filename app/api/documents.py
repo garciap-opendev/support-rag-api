@@ -13,8 +13,19 @@ from app.database import get_db
 from app.errors import MENSAJE_ERROR_INTERNO, ApiError, ErrorCode
 from app.schemas import DocumentIngestionResponse
 from app.services.clientes import ClienteDesconocidoError, obtener_cliente_activo
-from app.services.ingestion import IngestionError, ingest_pdf_document
+from app.services.ingestion import (
+    IngestionError,
+    ingest_markdown_document,
+    ingest_pdf_document,
+)
+from app.services.md_extractor import InvalidMDError
 from app.services.pdf_extractor import InvalidPDFError, PDFWithoutTextError
+from app.services.tipos_archivo import (
+    TipoArchivo,
+    TipoNoPermitidoError,
+    detectar_tipo,
+    validar_contenido,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +163,14 @@ def upload_document(
                 status.HTTP_400_BAD_REQUEST, ErrorCode.UNKNOWN_CLIENT, str(exc)
             ) from exc
 
+        # Tipo por extensión: solo mira el nombre, así se rechaza antes de leer el archivo.
+        try:
+            tipo = detectar_tipo(file.filename)
+        except TipoNoPermitidoError as exc:
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST, ErrorCode.UNSUPPORTED_FILE_TYPE, str(exc)
+            ) from exc
+
         file_bytes = _leer_con_limite(file, settings.max_upload_mb)
         if not file_bytes:
             raise ApiError(
@@ -161,7 +180,12 @@ def upload_document(
             )
 
         try:
-            result = ingest_pdf_document(
+            # Confirma por contenido que el archivo es del tipo que dice su extensión.
+            validar_contenido(tipo, file_bytes)
+            ingestar = (
+                ingest_markdown_document if tipo is TipoArchivo.MD else ingest_pdf_document
+            )
+            result = ingestar(
                 db=db,
                 client_id=clienteId.strip(),
                 filename=file.filename,
@@ -170,6 +194,10 @@ def upload_document(
         except InvalidPDFError as exc:
             raise ApiError(
                 status.HTTP_400_BAD_REQUEST, ErrorCode.INVALID_PDF, str(exc)
+            ) from exc
+        except InvalidMDError as exc:
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST, ErrorCode.INVALID_MD, str(exc)
             ) from exc
         except PDFWithoutTextError as exc:
             raise ApiError(

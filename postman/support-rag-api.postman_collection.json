@@ -162,29 +162,30 @@
           "response": []
         },
         {
-          "name": ".md (todavía no soportado)",
+          "name": ".md válido (201 o 200)",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status 400\", function () {",
-                  "    pm.response.to.have.status(400);",
+                  "pm.test(\"Status 201 (nuevo) o 200 (ya indexado)\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200]);",
                   "});",
                   "",
-                  "pm.test(\"Body con formato {error, mensaje} y error INVALID_PDF\", function () {",
-                  "    const cuerpo = pm.response.json();",
-                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
-                  "    pm.expect(cuerpo.error).to.eql(\"INVALID_PDF\");",
-                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"alreadyIndexed coherente con el status\", function () {",
+                  "    pm.expect(cuerpo.documentId).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
+                  "    pm.expect(cuerpo.alreadyIndexed).to.eql(pm.response.code === 200);",
                   "});"
                 ]
               }
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/chico.md`. Hoy la API solo ingesta PDF, así que responde **400 INVALID_PDF**.\n\nPasa a 201/200 cuando se implemente el issue #7 (leer .md).",
+            "description": "Sube `postman/archivos/chico.md` para `{{clienteId}}`. Se aceptan `.pdf` y `.md` (MVP1).\n\nLa primera vez da **201**; si ese .md ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.\n\nHoy el texto se lee con un lector mínimo (UTF-8, una sola página); el issue #7 lo reemplaza por el lector definitivo.",
             "method": "POST",
             "header": [],
             "body": {
@@ -432,7 +433,65 @@
           "response": []
         },
         {
-          "name": "Tipo inválido .txt (400 INVALID_PDF)",
+          "name": "Tipo no permitido .txt (400 UNSUPPORTED_FILE_TYPE)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error UNSUPPORTED_FILE_TYPE\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"UNSUPPORTED_FILE_TYPE\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje dice qué tipos se aceptan\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.eql(\"Tipo de archivo no permitido. Se aceptan .pdf y .md.\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/invalido.txt`. Solo se aceptan `.pdf` y `.md` (por extensión, sin importar mayúsculas): cualquier otro tipo da **400 UNSUPPORTED_FILE_TYPE**, antes de leer el archivo.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/invalido.txt"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": ".pdf que no es PDF (400 INVALID_PDF)",
           "event": [
             {
               "listen": "test",
@@ -454,7 +513,7 @@
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/invalido.txt`. La API no tiene un código aparte para el tipo de archivo: cualquier archivo que no sea PDF da **400 INVALID_PDF**.",
+            "description": "Sube `postman/archivos/falso.pdf`: tiene extensión `.pdf` pero es texto. El contenido no empieza con `%PDF-`, así que da **400 INVALID_PDF** (lo mismo para un PDF corrupto).",
             "method": "POST",
             "header": [],
             "body": {
@@ -468,7 +527,61 @@
                 {
                   "key": "file",
                   "type": "file",
-                  "src": "postman/archivos/invalido.txt"
+                  "src": "postman/archivos/falso.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": ".md binario (400 INVALID_MD)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error INVALID_MD\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"INVALID_MD\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/binario.md`: tiene extensión `.md` pero contiene bytes nulos y UTF-8 inválido. Da **400 INVALID_MD**.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/binario.md"
                 }
               ]
             },
@@ -580,6 +693,103 @@
                 }
               ]
             },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Validación de campos (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo file\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"'file'\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `file` como **texto** en lugar de archivo. FastAPI lo rechaza antes de entrar al endpoint: **422 VALIDATION_ERROR**, con el campo que falló en el mensaje.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "value": "no-soy-un-archivo",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Método no permitido (405 METHOD_NOT_ALLOWED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 405\", function () {",
+                  "    pm.response.to.have.status(405);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error METHOD_NOT_ALLOWED\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"METHOD_NOT_ALLOWED\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "`GET /api/documents`: la ruta existe pero solo acepta POST.",
+            "method": "GET",
+            "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/documents",
               "host": [

@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 import hashlib
 from uuid import UUID
@@ -10,7 +11,9 @@ from app.config import settings
 from app.models import Chunk, Document
 from app.services.chunker import chunk_pages
 from app.services.embeddings import EmbeddingError, get_embedding_provider
+from app.services.md_extractor import extract_text_from_md
 from app.services.pdf_extractor import (
+    PageText,
     PDFExtractionError,
     PDFWithoutTextError,
     extract_text_from_pdf,
@@ -37,6 +40,27 @@ def ingest_pdf_document(
     file_bytes: bytes,
 ) -> IngestionResult:
     """Ingest a PDF document idempotently for a client and persist chunks with embeddings."""
+    return _ingest_document(db, client_id, filename, file_bytes, extract_text_from_pdf)
+
+
+def ingest_markdown_document(
+    db: Session,
+    client_id: str,
+    filename: str,
+    file_bytes: bytes,
+) -> IngestionResult:
+    """Igual que `ingest_pdf_document`, pero lee el texto con el lector de .md."""
+    return _ingest_document(db, client_id, filename, file_bytes, extract_text_from_md)
+
+
+def _ingest_document(
+    db: Session,
+    client_id: str,
+    filename: str,
+    file_bytes: bytes,
+    extraer_paginas: Callable[[bytes], list[PageText]],
+) -> IngestionResult:
+    """Flujo común: deduplica por hash, extrae el texto, fragmenta, genera embeddings y guarda."""
     file_hash = hashlib.sha256(file_bytes).hexdigest()
 
     existing = db.scalar(
@@ -59,7 +83,7 @@ def ingest_pdf_document(
         )
 
     try:
-        pages = extract_text_from_pdf(file_bytes)
+        pages = extraer_paginas(file_bytes)
     except PDFWithoutTextError:
         # Problema del archivo enviado, no del servidor: lo resuelve el endpoint (400).
         raise
