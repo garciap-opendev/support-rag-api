@@ -18,7 +18,7 @@ from app.services.ingestion import (
     ingest_markdown_document,
     ingest_pdf_document,
 )
-from app.services.md_extractor import InvalidMDError
+from app.services.md_extractor import InvalidMDError, MDWithoutTextError
 from app.services.pdf_extractor import InvalidPDFError, PDFWithoutTextError
 from app.services.tipos_archivo import (
     TipoArchivo,
@@ -198,6 +198,10 @@ def upload_document(
         except InvalidMDError as exc:
             raise ApiError(
                 status.HTTP_400_BAD_REQUEST, ErrorCode.INVALID_MD, str(exc)
+            ) from exc
+        except MDWithoutTextError as exc:
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST, ErrorCode.EMPTY_FILE, str(exc)
             ) from exc
         except PDFWithoutTextError as exc:
             raise ApiError(

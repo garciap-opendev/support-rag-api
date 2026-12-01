@@ -11,7 +11,7 @@ from app.config import settings
 from app.models import Chunk, Document
 from app.services.chunker import chunk_pages
 from app.services.embeddings import EmbeddingError, get_embedding_provider
-from app.services.md_extractor import extract_text_from_md
+from app.services.md_extractor import MDWithoutTextError, extract_text_from_md
 from app.services.pdf_extractor import (
     PageText,
     PDFExtractionError,
@@ -40,7 +40,14 @@ def ingest_pdf_document(
     file_bytes: bytes,
 ) -> IngestionResult:
     """Ingest a PDF document idempotently for a client and persist chunks with embeddings."""
-    return _ingest_document(db, client_id, filename, file_bytes, extract_text_from_pdf)
+    return _ingest_document(
+        db,
+        client_id,
+        filename,
+        file_bytes,
+        extract_text_from_pdf,
+        lambda: PDFWithoutTextError("No se generaron fragmentos de texto a partir del PDF."),
+    )
 
 
 def ingest_markdown_document(
@@ -50,7 +57,14 @@ def ingest_markdown_document(
     file_bytes: bytes,
 ) -> IngestionResult:
     """Igual que `ingest_pdf_document`, pero lee el texto con el lector de .md."""
-    return _ingest_document(db, client_id, filename, file_bytes, extract_text_from_md)
+    return _ingest_document(
+        db,
+        client_id,
+        filename,
+        file_bytes,
+        extract_text_from_md,
+        lambda: MDWithoutTextError("El archivo .md no contiene texto para indexar."),
+    )
 
 
 def _ingest_document(
@@ -59,6 +73,7 @@ def _ingest_document(
     filename: str,
     file_bytes: bytes,
     extraer_paginas: Callable[[bytes], list[PageText]],
+    error_sin_texto: Callable[[], Exception],
 ) -> IngestionResult:
     """Flujo común: deduplica por hash, extrae el texto, fragmenta, genera embeddings y guarda."""
     file_hash = hashlib.sha256(file_bytes).hexdigest()
@@ -92,7 +107,7 @@ def _ingest_document(
 
     text_chunks = chunk_pages(pages, settings.chunk_size, settings.chunk_overlap)
     if not text_chunks:
-        raise PDFWithoutTextError("No se generaron fragmentos de texto a partir del PDF.")
+        raise error_sin_texto()
 
     full_content = "\n\n".join(page.text.strip() for page in pages if page.text.strip())
 
