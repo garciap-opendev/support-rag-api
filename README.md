@@ -145,3 +145,32 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 | `FILE_TOO_LARGE` | 413 | El archivo supera MAX_UPLOAD_MB (12 MB por defecto). |
 | `VALIDATION_ERROR` | 422 | Los datos no pasan la validación de FastAPI; el mensaje indica qué campo falló. |
 | `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
+
+## Postman
+
+La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y tiene los casos de aceptación del MVP1, en tres carpetas: **Salud**, **Ingesta OK** y **Errores**. Cada pedido tiene tests en *Scripts > Post-response*.
+
+- Variables: `baseUrl` (`http://localhost:8000` por defecto) y `clienteId` (`omint`). Están en la colección y en el environment `postman/local.postman_environment.json`.
+- Archivos de prueba: `postman/archivos/` (PDF con texto, PDF sin texto, `.md`, `.txt` y un archivo vacío). Las rutas son relativas a la raíz del repo.
+- El archivo de 13 MB para el caso 413 **no se versiona**. Generarlo desde la raíz del repo antes de correr la colección:
+
+```powershell
+fsutil file createnew postman\archivos\grande.pdf 13631488
+```
+
+En Linux/macOS: `truncate -s 13M postman/archivos/grande.pdf`.
+
+### Importar y correr en Postman
+
+1. Levantar la API con `docker compose up --build -d`.
+2. En Postman: **Import** y elegir `postman/support-rag-api.postman_collection.json` y `postman/local.postman_environment.json`.
+3. En **Settings > General > Working directory**, poner la carpeta del repo, para que encuentre los archivos de `postman/archivos/`.
+4. Seleccionar el environment **support-rag-api local** y correr la colección con **Run collection**, en orden: "PDF repetido" usa el `documentId` que guarda "PDF válido".
+
+### Correr con newman
+
+Desde la raíz del repo, con la API levantada:
+
+```bash
+npx newman run postman/support-rag-api.postman_collection.json -e postman/local.postman_environment.json
+```
