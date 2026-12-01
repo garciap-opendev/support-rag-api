@@ -6,4 +6,9 @@ venv/
 .pytest_cache/
 
 .postman/
-postman/
+# postman/: solo se versionan la coleccion del proyecto, el environment y los archivos de prueba
+postman/*
+!postman/support-rag-api.postman_collection.json
+!postman/local.postman_environment.json
+!postman/archivos/
+postman/archivos/grande.pdf
