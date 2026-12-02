@@ -131,6 +131,25 @@ Los tests no necesitan la base de datos levantada ni descargar el modelo de embe
 
 Sin Docker (Python 3.12): `pip install -r requirements.txt` y después `pytest -v`. Los mismos tests corren en GitHub Actions en cada PR hacia `dev`/`main` (ver `.github/workflows/tests.yml`).
 
+## Listar y borrar documentos
+
+Por ahora el `clienteId` va como parámetro de query y se valida igual que en la subida: si falta da 400 `BAD_REQUEST` y, si no existe o está inactivo, 400 `UNKNOWN_CLIENT`. Se obtiene en un solo lugar (`app/api/cliente_actual.py`); cuando llegue el JWT, se va a leer del token.
+
+- `GET /api/documents?clienteId=omint` devuelve **200** con los documentos del cliente, del más nuevo al más viejo, sin el texto completo ni los embeddings. Si no tiene ninguno, devuelve `[]`.
+  ```json
+  [
+    {
+      "id": "uuid",
+      "filename": "manual.pdf",
+      "fileHash": "sha256-del-archivo",
+      "source": "upload",
+      "chunksCount": 3,
+      "createdAt": "2026-12-02T12:00:00Z"
+    }
+  ]
+  ```
+- `DELETE /api/documents/{id}?clienteId=omint` borra el documento y sus chunks y responde **204** sin cuerpo. Si el documento no existe o es de otro cliente, responde 404 `DOCUMENT_NOT_FOUND`, sin revelar si existe para otro cliente. Si el `id` no es un UUID, responde 422 `VALIDATION_ERROR`. Después de borrarlo, volver a subir el mismo archivo da 201.
+
 ## Errores
 
 Todos los errores de la API (incluidos los 422 de validación y los 500) responden con el mismo formato:
@@ -157,7 +176,8 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 | `UNKNOWN_CLIENT` | 400 | El `clienteId` no existe en la tabla `clientes` o está inactivo. |
 | `UNAUTHORIZED` | 401 | Reservado: falta autenticación (todavía no hay auth). |
 | `FORBIDDEN` | 403 | Reservado: sin permiso sobre el recurso (todavía no hay auth). |
-| `NOT_FOUND` | 404 | La ruta o el recurso no existe. |
+| `NOT_FOUND` | 404 | La ruta no existe. |
+| `DOCUMENT_NOT_FOUND` | 404 | `DELETE /api/documents/{id}`: el documento no existe o es de otro cliente. |
 | `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |
 | `FILE_TOO_LARGE` | 413 | El archivo supera MAX_UPLOAD_MB (12 MB por defecto). |
 | `VALIDATION_ERROR` | 422 | Los datos no pasan la validación de FastAPI; el mensaje indica qué campo falló. |
@@ -165,7 +185,7 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 
 ## Postman
 
-La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y tiene los casos de aceptación del MVP1, en tres carpetas: **Salud**, **Ingesta OK** y **Errores**. Cada pedido tiene tests en *Scripts > Post-response*.
+La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y tiene los casos de aceptación del MVP1, en cuatro carpetas: **Salud**, **Ingesta OK**, **Errores** y **Listar y borrar**. Cada pedido tiene tests en *Scripts > Post-response*.
 
 - Variables: `baseUrl` (`http://localhost:8000` por defecto) y `clienteId` (`omint`). Están en la colección y en el environment `postman/local.postman_environment.json`.
 - Archivos de prueba: `postman/archivos/` (PDF con texto, PDF sin texto, `.md`, `.txt` y un archivo vacío). Las rutas son relativas a la raíz del repo.

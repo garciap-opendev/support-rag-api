@@ -787,8 +787,8 @@
             }
           ],
           "request": {
-            "description": "`GET /api/documents`: la ruta existe pero solo acepta POST.",
-            "method": "GET",
+            "description": "`PUT /api/documents`: la ruta existe pero solo acepta GET (listar) y POST (subir).",
+            "method": "PUT",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/documents",
@@ -837,6 +837,435 @@
               "path": [
                 "api",
                 "no-existe"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Listar y borrar",
+      "description": "`GET /api/documents` y `DELETE /api/documents/{id}` (#22). Usa el `documentIdPdf` que guarda \"PDF válido\": correr la colección en orden. Los casos \"otro cliente\" y \"lista vacía\" están cubiertos en pytest (solo hay un cliente cargado).",
+      "item": [
+        {
+          "name": "Listar documentos (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const lista = pm.response.json();",
+                  "",
+                  "pm.test(\"Es una lista con los campos esperados y sin content\", function () {",
+                  "    pm.expect(lista).to.be.an(\"array\").and.not.empty;",
+                  "    lista.forEach(function (doc) {",
+                  "        pm.expect(Object.keys(doc).sort()).to.eql([\"chunksCount\", \"createdAt\", \"fileHash\", \"filename\", \"id\", \"source\"]);",
+                  "    });",
+                  "});",
+                  "",
+                  "pm.test(\"Incluye documentIdPdf\", function () {",
+                  "    const ids = lista.map(function (doc) { return doc.id; });",
+                  "    pm.expect(ids).to.include(pm.collectionVariables.get(\"documentIdPdf\"));",
+                  "});",
+                  "",
+                  "pm.test(\"Ordenado por createdAt descendente\", function () {",
+                  "    for (let i = 1; i < lista.length; i++) {",
+                  "        pm.expect(Date.parse(lista[i - 1].createdAt)).to.be.at.least(Date.parse(lista[i].createdAt));",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Lista los documentos de `{{clienteId}}` (del más nuevo al más viejo), sin el texto completo ni los embeddings. Debe incluir el PDF que subió \"PDF válido\" (`documentIdPdf`).",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents?clienteId={{clienteId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ],
+              "query": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Listar sin clienteId (400 BAD_REQUEST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error BAD_REQUEST\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "`GET /api/documents` sin el parámetro `clienteId`.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Listar con cliente desconocido (400 UNKNOWN_CLIENT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error UNKNOWN_CLIENT\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"UNKNOWN_CLIENT\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "`clienteId` que no existe en la tabla `clientes`.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents?clienteId=cliente-que-no-existe",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ],
+              "query": [
+                {
+                  "key": "clienteId",
+                  "value": "cliente-que-no-existe"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Borrar documento inexistente (404 DOCUMENT_NOT_FOUND)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error DOCUMENT_NOT_FOUND\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"DOCUMENT_NOT_FOUND\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "UUID que no corresponde a ningún documento. El mismo 404 se devuelve si el documento es de otro cliente (no se revela que existe).",
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/00000000-0000-4000-8000-000000000000?clienteId={{clienteId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "00000000-0000-4000-8000-000000000000"
+              ],
+              "query": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Borrar id que no es UUID (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo document_id\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"document_id\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "El id del path no es un UUID: FastAPI lo rechaza con **422 VALIDATION_ERROR**.",
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/no-es-uuid?clienteId={{clienteId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "no-es-uuid"
+              ],
+              "query": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Borrar documento (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204 sin cuerpo\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "    pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Borra `documentIdPdf` y sus chunks. Responde **204** sin cuerpo.",
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdPdf}}?clienteId={{clienteId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdPdf}}"
+              ],
+              "query": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Borrar el mismo documento otra vez (404 DOCUMENT_NOT_FOUND)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error DOCUMENT_NOT_FOUND\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"DOCUMENT_NOT_FOUND\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Ya no existe: **404 DOCUMENT_NOT_FOUND**.",
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdPdf}}?clienteId={{clienteId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdPdf}}"
+              ],
+              "query": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Listar después de borrar (200, sin el documento)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"No incluye documentIdPdf\", function () {",
+                  "    const ids = pm.response.json().map(function (doc) { return doc.id; });",
+                  "    pm.expect(ids).to.not.include(pm.collectionVariables.get(\"documentIdPdf\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "El documento borrado ya no aparece en el listado.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents?clienteId={{clienteId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ],
+              "query": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Re-subir el PDF borrado (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201 (documento nuevo, no alreadyIndexed)\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"alreadyIndexed false y documentId nuevo\", function () {",
+                  "    pm.expect(cuerpo.alreadyIndexed).to.eql(false);",
+                  "    pm.expect(cuerpo.documentId).to.not.eql(pm.collectionVariables.get(\"documentIdPdf\"));",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set(\"documentIdPdf\", cuerpo.documentId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Vuelve a subir `postman/archivos/chico.pdf`: como se borró, se indexa de nuevo con **201**. Actualiza `documentIdPdf`, así la colección se puede volver a correr.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
               ]
             }
           },

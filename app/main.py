@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import models  # noqa: F401
+from app.api.documentos_cliente import router as documentos_cliente_router
 from app.api.documents import router as documents_router
 from app.database import get_db, init_db
 from app.errors import (
@@ -42,6 +43,7 @@ app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(Exception, unhandled_exception_handler)
 
 app.include_router(documents_router)
+app.include_router(documentos_cliente_router)
 
 
 @app.get("/health")
