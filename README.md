@@ -185,7 +185,7 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 
 ## Postman
 
-La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y tiene los casos de aceptación del MVP1, en tres carpetas: **Salud**, **Ingesta OK** y **Errores**. Cada pedido tiene tests en *Scripts > Post-response*.
+La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y tiene los casos de aceptación del MVP1, en cuatro carpetas: **Salud**, **Ingesta OK**, **Errores** y **Listar y borrar**. Cada pedido tiene tests en *Scripts > Post-response*.
 
 - Variables: `baseUrl` (`http://localhost:8000` por defecto) y `clienteId` (`omint`). Están en la colección y en el environment `postman/local.postman_environment.json`.
 - Archivos de prueba: `postman/archivos/` (PDF con texto, PDF sin texto, `.md`, `.txt` y un archivo vacío). Las rutas son relativas a la raíz del repo.
