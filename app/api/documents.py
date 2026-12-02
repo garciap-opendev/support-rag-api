@@ -8,11 +8,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 
+from app.api.cliente_actual import MENSAJE_CLIENTE_OBLIGATORIO, resolver_cliente_id
 from app.config import settings
 from app.database import get_db
 from app.errors import MENSAJE_ERROR_INTERNO, ApiError, ErrorCode
 from app.schemas import DocumentIngestionResponse
-from app.services.clientes import ClienteDesconocidoError, obtener_cliente_activo
 from app.services.ingestion import (
     IngestionError,
     ingest_markdown_document,
@@ -146,7 +146,7 @@ def upload_document(
             raise ApiError(
                 status.HTTP_400_BAD_REQUEST,
                 ErrorCode.BAD_REQUEST,
-                "El campo 'clienteId' es obligatorio y no puede estar vacío.",
+                MENSAJE_CLIENTE_OBLIGATORIO,
             )
 
         if file is None or not file.filename or not file.filename.strip():
@@ -156,12 +156,7 @@ def upload_document(
                 "Debe adjuntar un archivo PDF válido.",
             )
 
-        try:
-            obtener_cliente_activo(db, clienteId.strip())
-        except ClienteDesconocidoError as exc:
-            raise ApiError(
-                status.HTTP_400_BAD_REQUEST, ErrorCode.UNKNOWN_CLIENT, str(exc)
-            ) from exc
+        cliente_id = resolver_cliente_id(db, clienteId)
 
         # Tipo por extensión: solo mira el nombre, así se rechaza antes de leer el archivo.
         try:
@@ -187,7 +182,7 @@ def upload_document(
             )
             result = ingestar(
                 db=db,
-                client_id=clienteId.strip(),
+                client_id=cliente_id,
                 filename=file.filename,
                 file_bytes=file_bytes,
             )

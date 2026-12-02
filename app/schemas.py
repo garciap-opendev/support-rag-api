@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -10,3 +11,14 @@ class DocumentIngestionResponse(BaseModel):
     chunksCount: int
     alreadyIndexed: bool
     message: str
+
+
+class DocumentoResumen(BaseModel):
+    """Documento en el listado de GET /api/documents (sin texto completo ni embeddings)."""
+
+    id: UUID
+    filename: str
+    fileHash: str
+    source: str
+    chunksCount: int
+    createdAt: datetime
