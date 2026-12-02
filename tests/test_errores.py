@@ -109,7 +109,7 @@ def test_404_ruta_inexistente(client: TestClient) -> None:
 
 def test_405_metodo_no_permitido(client: TestClient) -> None:
     """Método no soportado en una ruta existente -> 405 METHOD_NOT_ALLOWED."""
-    respuesta = client.get("/api/documents")
+    respuesta = client.put("/api/documents")
 
     _assert_formato_error(respuesta, 405, "METHOD_NOT_ALLOWED")
     assert "POST" in respuesta.headers.get("allow", "")
