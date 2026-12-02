@@ -226,3 +226,24 @@ docker compose exec db psql -U postgres -d rag_db -c "INSERT INTO clientes (id, 
 - Para darlo de baja sin borrar sus documentos: `UPDATE clientes SET activo = false WHERE id = 'nuevo-cliente';`
 
 > **Base local existente:** `create_all` no agrega la clave foránea a una tabla `documents` que ya existe. Después de este cambio hay que recrear la base local con `docker compose down -v` (se pierden los documentos indexados y hay que volver a subirlos).
+
+## Tiempos de ingesta (manuales de Omint)
+
+Mediciones realizadas contra `POST http://localhost:8000/api/documents` con `clienteId=omint`, registrando ingestas nuevas (`201 Created`) con el modelo ya cargado en memoria (*warm*). El PDF ya figuraba indexado previamente con el mismo SHA-256, por lo que se eliminó antes con `DELETE /api/documents/{id}?clienteId=omint` para medir una ingesta nueva real y no un `200 OK` idempotente.
+
+### Entorno de medición
+
+- **Máquina host:** Windows 11 Pro (`10.0.26200`, 64 bits) · Intel Core i7-1255U (10 núcleos / 12 hilos) · 15.73 GB RAM.
+- **Docker:** Docker Desktop `4.55.0` (Engine `29.1.3`, contenedores `linux/amd64` con `12 vCPU` y `7.62 GiB` RAM asignados; servicios `api` y `db` `pgvector/pgvector:pg16` vía `docker compose`).
+- **Configuración activa:** `EMBEDDING_PROVIDER=sentence-transformers` (CPU), `EMBEDDING_MODEL=intfloat/multilingual-e5-small` (`EMBEDDING_DIMENSION=384`), `CHUNK_SIZE=500`, `CHUNK_OVERLAP=100`, `MAX_UPLOAD_MB=12`.
+
+### Resultados por manual (`201 Created`)
+
+| Archivo / tipo | Tamaño | Fragmentos | Tiempo total (HTTP / API) | Tiempo por fragmento |
+| --- | --- | ---: | --- | --- |
+| `test_manual_auditoria.md` (`.md`) | 17.6 KB (`18 021 B`) | 47 | **1.41 s** (`1383.33 ms` en API) | **30.0 ms** (`29.4 ms` en API) |
+| `Manual_OMINT_Auditor (5).pdf` (`.pdf`) | 420.3 KB (`430 392 B`) | 45 | **1.87 s** (`1846.13 ms` en API) | **41.6 ms** (`41.0 ms` en API) |
+
+> **Nota (*cold start*):** la primera ingesta después de levantar el contenedor `api` (`test_manual_auditoria.md`, `201 Created`) tardó **11.57 s** (`11 554.86 ms` en API, `246.2 ms/fragmento`) porque el modelo `intfloat/multilingual-e5-small` se carga de forma perezosa en RAM en el primer request (`~10.2 s` de overhead único por proceso, incluyendo consultas de verificación al Hub de Hugging Face).
+
+> **Riesgo de latencia (> 30 s):** ninguno de los dos manuales de prueba superó el umbral de **30 segundos** (ambos finalizaron en `< 2 s` con el modelo cargado, y en `11.57 s` en frío). Sin embargo, como la ingesta es **síncrona dentro del request HTTP** y calcula embeddings en **CPU**, documentos más extensos (~750–1000 fragmentos, o varios cientos de páginas aún por debajo de `MAX_UPLOAD_MB=12`) o ejecuciones en hardware con menos CPU pueden **superar los 30 segundos** y provocar timeouts en clientes/proxies (especialmente si coinciden con un *cold start*). Como mitigación futura conviene precargar el modelo al iniciar la API (con `HF_HUB_OFFLINE=1`) y/o mover ingestas pesadas a procesamiento asíncrono.
