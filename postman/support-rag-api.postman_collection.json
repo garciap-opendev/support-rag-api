@@ -215,6 +215,64 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Subir .md de rag-docs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201 (nuevo) o 200 (ya indexado)\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200]);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"alreadyIndexed coherente con el status\", function () {",
+                  "    pm.expect(cuerpo.documentId).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.alreadyIndexed).to.eql(pm.response.code === 200);",
+                  "});",
+                  "",
+                  "pm.test(\"Se fragmentó por secciones ## (más de un chunk)\", function () {",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/rag-docs-01-introduccion.md` para `{{clienteId}}`: es una copia de `docs/omint/auditor/01-introduccion.md` del repo support-rag-docs (Manual del Auditor de OMINT en Markdown, issue #2).\n\nEl archivo tiene un `#` y varias secciones `##`, así que se fragmenta en más de un chunk. La primera vez da **201**; si ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "clienteId",
+                  "value": "{{clienteId}}",
+                  "type": "text"
+                },
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/rag-docs-01-introduccion.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },
