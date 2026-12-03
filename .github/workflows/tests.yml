@@ -22,10 +22,12 @@ jobs:
 
     # Los tests actuales no necesitan Postgres: tests/conftest.py reemplaza
     # get_db por un MagicMock y no levanta el lifespan (init_db).
-    # DATABASE_URL solo se exige al importar app.config; no se conecta.
+    # DATABASE_URL y JWT_SECRET se exigen al importar app.config (valores solo de test).
     env:
       DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/test
       EMBEDDING_PROVIDER: fake
+      JWT_SECRET: ci-test-only-jwt-secret-key-at-least-32-chars
+      JWT_ALGORITHM: HS256
 
     steps:
       - name: Checkout

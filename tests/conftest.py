@@ -4,6 +4,8 @@ import os
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://test:test@localhost:5432/test")
 # Proveedor liviano por defecto para tests que no ejercitan el modelo real.
 os.environ.setdefault("EMBEDDING_PROVIDER", "fake")
+# Secreto ficticio solo para tests: config.py lo exige al importar.
+os.environ.setdefault("JWT_SECRET", "test-only-jwt-secret-key-with-at-least-32-bytes")
 
 from collections.abc import Generator  # noqa: E402
 from unittest.mock import MagicMock  # noqa: E402
