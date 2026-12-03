@@ -1,7 +1,7 @@
 """Métricas de base de datos por request: conteo de consultas, bytes y línea de log."""
 
 from collections.abc import Generator
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 import logging
 import re
@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-import jwt
 from pgvector.sqlalchemy import Vector
 import pytest
 from sqlalchemy import create_engine, event, text
@@ -250,6 +249,7 @@ def client_sqlite(engine_sqlite: Engine) -> Generator[TestClient, None, None]:
 
 def test_post_emite_una_linea_sin_cliente_ni_archivo(
     client: TestClient,
+    auth_headers,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -261,7 +261,7 @@ def test_post_emite_una_linea_sin_cliente_ni_archivo(
     with caplog.at_level(logging.INFO, logger="app.metricas_db"):
         respuesta = client.post(
             "/api/documents",
-            data={"clienteId": "cliente-reservado-xyz"},
+            headers=auth_headers("cliente-reservado-xyz"),
             files={"file": ("manual-privado.pdf", b"%PDF-1.4 texto", "application/pdf")},
         )
 
@@ -279,26 +279,14 @@ def test_post_emite_una_linea_sin_cliente_ni_archivo(
     assert "clienteId" not in mensaje
 
 
-def _auth_headers(cliente_id: str) -> dict[str, str]:
-    token = jwt.encode(
-        {
-            "clienteId": cliente_id,
-            "exp": int((datetime.now(UTC) + timedelta(minutes=15)).timestamp()),
-        },
-        settings.jwt_secret.get_secret_value(),
-        algorithm=settings.jwt_algorithm,
-    )
-    return {"Authorization": f"Bearer {token}"}
-
-
 def test_delete_loguea_la_plantilla_sin_id_ni_query(
-    client: TestClient, caplog: pytest.LogCaptureFixture
+    client: TestClient, auth_headers, caplog: pytest.LogCaptureFixture
 ) -> None:
     document_id = uuid4()
 
     with caplog.at_level(logging.INFO, logger="app.metricas_db"):
         respuesta = client.delete(
-            f"/api/documents/{document_id}", headers=_auth_headers("omint")
+            f"/api/documents/{document_id}", headers=auth_headers("omint")
         )
 
     assert respuesta.status_code == 204
@@ -353,12 +341,12 @@ def test_ruta_inexistente_404_sin_consultas(
 
 
 def test_error_400_tambien_emite_la_linea(
-    client: TestClient, caplog: pytest.LogCaptureFixture
+    client: TestClient, auth_headers, caplog: pytest.LogCaptureFixture
 ) -> None:
     with caplog.at_level(logging.INFO, logger="app.metricas_db"):
         respuesta = client.post(
             "/api/documents",
-            files={"file": ("manual.pdf", b"%PDF-1.4 texto", "application/pdf")},
+            headers=auth_headers("omint"),
         )
 
     assert respuesta.status_code == 400
@@ -369,6 +357,7 @@ def test_error_400_tambien_emite_la_linea(
 
 def test_error_500_no_controlado_emite_status_500(
     db_falsa: object,
+    auth_headers,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -381,7 +370,7 @@ def test_error_500_no_controlado_emite_status_500(
         with caplog.at_level(logging.INFO, logger="app.metricas_db"):
             respuesta = TestClient(app, raise_server_exceptions=False).post(
                 "/api/documents",
-                data={"clienteId": "omint"},
+                headers=auth_headers("omint"),
                 files={"file": ("manual.pdf", b"%PDF-1.4 texto", "application/pdf")},
             )
     finally:

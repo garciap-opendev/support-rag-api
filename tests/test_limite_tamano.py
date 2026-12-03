@@ -30,21 +30,21 @@ def ingesta_falsa(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return mock
 
 
-def _subir(client: TestClient, contenido: bytes):
+def _subir(client: TestClient, auth_headers, contenido: bytes):
     return client.post(
         "/api/documents",
-        data={"clienteId": "cliente-demo"},
+        headers=auth_headers("cliente-demo"),
         files={"file": ("grande.pdf", contenido, "application/pdf")},
     )
 
 
 def test_413_archivo_mayor_al_limite(
-    client: TestClient, db_falsa: MagicMock, ingesta_falsa: MagicMock
+    client: TestClient, auth_headers, db_falsa: MagicMock, ingesta_falsa: MagicMock
 ) -> None:
     """MAX_UPLOAD_MB + 1 byte -> 413 FILE_TOO_LARGE y no se ingesta ni se toca la base."""
     contenido = _pdf_de(settings.max_upload_mb * MB + 1)
 
-    respuesta = _subir(client, contenido)
+    respuesta = _subir(client, auth_headers, contenido)
 
     assert respuesta.status_code == 413
     cuerpo = respuesta.json()
@@ -57,12 +57,12 @@ def test_413_archivo_mayor_al_limite(
 
 
 def test_archivo_justo_en_el_limite_no_da_413(
-    client: TestClient, ingesta_falsa: MagicMock
+    client: TestClient, auth_headers, ingesta_falsa: MagicMock
 ) -> None:
     """Exactamente MAX_UPLOAD_MB -> se procesa normalmente."""
     contenido = _pdf_de(settings.max_upload_mb * MB)
 
-    respuesta = _subir(client, contenido)
+    respuesta = _subir(client, auth_headers, contenido)
 
     assert respuesta.status_code == 201
     ingesta_falsa.assert_called_once()
@@ -71,6 +71,7 @@ def test_archivo_justo_en_el_limite_no_da_413(
 
 def test_respeta_limite_configurado(
     client: TestClient,
+    auth_headers,
     db_falsa: MagicMock,
     ingesta_falsa: MagicMock,
     monkeypatch: pytest.MonkeyPatch,
@@ -78,7 +79,7 @@ def test_respeta_limite_configurado(
     """Con el límite en 1 MB: 1 MB + 1 byte -> 413; 1 MB exacto -> pasa."""
     monkeypatch.setattr(settings, "max_upload_mb", 1)
 
-    respuesta = _subir(client, _pdf_de(MB + 1))
+    respuesta = _subir(client, auth_headers, _pdf_de(MB + 1))
     assert respuesta.status_code == 413
     assert respuesta.json()["error"] == "FILE_TOO_LARGE"
     assert "1 MB" in respuesta.json()["mensaje"]
@@ -86,7 +87,7 @@ def test_respeta_limite_configurado(
     # Solo se consultó el cliente (#16): no se escribió nada en la base.
     assert [nombre for nombre, *_ in db_falsa.method_calls] == ["get"]
 
-    respuesta = _subir(client, _pdf_de(MB))
+    respuesta = _subir(client, auth_headers, _pdf_de(MB))
     assert respuesta.status_code == 201
     ingesta_falsa.assert_called_once()
 

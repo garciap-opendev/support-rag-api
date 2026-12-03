@@ -36,10 +36,16 @@ def ingestas(monkeypatch: pytest.MonkeyPatch) -> dict[str, MagicMock]:
     return {"pdf": pdf, "md": md}
 
 
-def _subir(client: TestClient, nombre: str, contenido: bytes, content_type: str = "application/octet-stream"):
+def _subir(
+    client: TestClient,
+    auth_headers,
+    nombre: str,
+    contenido: bytes,
+    content_type: str = "application/octet-stream",
+):
     return client.post(
         "/api/documents",
-        data={"clienteId": "omint"},
+        headers=auth_headers("omint"),
         files={"file": (nombre, contenido, content_type)},
     )
 
@@ -57,9 +63,9 @@ def _assert_error(respuesta, codigo: str) -> dict:
 
 @pytest.mark.parametrize("nombre", ["manual.pdf", "MANUAL.PDF", "Manual.Pdf"])
 def test_pdf_valido_va_a_la_ingesta_de_pdf(
-    client: TestClient, ingestas: dict[str, MagicMock], nombre: str
+    client: TestClient, auth_headers, ingestas: dict[str, MagicMock], nombre: str
 ) -> None:
-    respuesta = _subir(client, nombre, PDF)
+    respuesta = _subir(client, auth_headers, nombre, PDF)
 
     assert respuesta.status_code == 201
     ingestas["pdf"].assert_called_once()
@@ -69,9 +75,9 @@ def test_pdf_valido_va_a_la_ingesta_de_pdf(
 
 @pytest.mark.parametrize("nombre", ["manual.md", "MANUAL.MD"])
 def test_md_valido_va_a_la_ingesta_de_md(
-    client: TestClient, ingestas: dict[str, MagicMock], nombre: str
+    client: TestClient, auth_headers, ingestas: dict[str, MagicMock], nombre: str
 ) -> None:
-    respuesta = _subir(client, nombre, MD, "text/markdown")
+    respuesta = _subir(client, auth_headers, nombre, MD, "text/markdown")
 
     assert respuesta.status_code == 201
     ingestas["md"].assert_called_once()
@@ -80,10 +86,10 @@ def test_md_valido_va_a_la_ingesta_de_md(
 
 
 def test_no_confia_en_el_content_type(
-    client: TestClient, ingestas: dict[str, MagicMock]
+    client: TestClient, auth_headers, ingestas: dict[str, MagicMock]
 ) -> None:
     """Un .txt con Content-Type application/pdf igual se rechaza: manda la extensión."""
-    respuesta = _subir(client, "notas.txt", PDF, "application/pdf")
+    respuesta = _subir(client, auth_headers, "notas.txt", PDF, "application/pdf")
 
     _assert_error(respuesta, "UNSUPPORTED_FILE_TYPE")
 
@@ -95,9 +101,9 @@ def test_no_confia_en_el_content_type(
     "nombre", ["notas.txt", "informe.docx", "foto.png", "sin-extension", "manual.pdf.exe", "datos.markdown"]
 )
 def test_tipo_no_permitido_400_y_no_ingesta(
-    client: TestClient, ingestas: dict[str, MagicMock], nombre: str
+    client: TestClient, auth_headers, ingestas: dict[str, MagicMock], nombre: str
 ) -> None:
-    respuesta = _subir(client, nombre, b"cualquier cosa")
+    respuesta = _subir(client, auth_headers, nombre, b"cualquier cosa")
 
     cuerpo = _assert_error(respuesta, "UNSUPPORTED_FILE_TYPE")
     assert cuerpo["mensaje"] == MENSAJE_TIPO
@@ -106,9 +112,9 @@ def test_tipo_no_permitido_400_y_no_ingesta(
 
 
 def test_pdf_con_contenido_que_no_es_pdf_400_invalid_pdf(
-    client: TestClient, ingestas: dict[str, MagicMock]
+    client: TestClient, auth_headers, ingestas: dict[str, MagicMock]
 ) -> None:
-    respuesta = _subir(client, "falso.pdf", b"esto es texto, no un PDF")
+    respuesta = _subir(client, auth_headers, "falso.pdf", b"esto es texto, no un PDF")
 
     _assert_error(respuesta, "INVALID_PDF")
     ingestas["pdf"].assert_not_called()
@@ -116,41 +122,44 @@ def test_pdf_con_contenido_que_no_es_pdf_400_invalid_pdf(
 
 @pytest.mark.parametrize("contenido", [MD_BINARIO, b"\xff\xfe\xfa texto latin-1 roto \xe9"])
 def test_md_binario_o_utf8_invalido_400_invalid_md(
-    client: TestClient, ingestas: dict[str, MagicMock], contenido: bytes
+    client: TestClient, auth_headers, ingestas: dict[str, MagicMock], contenido: bytes
 ) -> None:
-    respuesta = _subir(client, "binario.md", contenido)
+    respuesta = _subir(client, auth_headers, "binario.md", contenido)
 
     _assert_error(respuesta, "INVALID_MD")
     ingestas["md"].assert_not_called()
 
 
 def test_extension_se_valida_antes_del_413(
-    client: TestClient, ingestas: dict[str, MagicMock], monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    auth_headers,
+    ingestas: dict[str, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Un .txt que además supera el límite da UNSUPPORTED_FILE_TYPE, no 413."""
     monkeypatch.setattr("app.config.settings.max_upload_mb", 1)
 
-    respuesta = _subir(client, "enorme.txt", b"0" * (1024 * 1024 + 1))
+    respuesta = _subir(client, auth_headers, "enorme.txt", b"0" * (1024 * 1024 + 1))
 
     _assert_error(respuesta, "UNSUPPORTED_FILE_TYPE")
 
 
 def test_vacio_se_valida_antes_que_el_contenido(
-    client: TestClient, ingestas: dict[str, MagicMock]
+    client: TestClient, auth_headers, ingestas: dict[str, MagicMock]
 ) -> None:
     """Un .pdf de 0 bytes da EMPTY_FILE (no INVALID_PDF)."""
-    respuesta = _subir(client, "vacio.pdf", b"")
+    respuesta = _subir(client, auth_headers, "vacio.pdf", b"")
 
     _assert_error(respuesta, "EMPTY_FILE")
 
 
 def test_cliente_desconocido_se_valida_antes_que_el_tipo(
-    client: TestClient, db_falsa: MagicMock, ingestas: dict[str, MagicMock]
+    client: TestClient, auth_headers, db_falsa: MagicMock, ingestas: dict[str, MagicMock]
 ) -> None:
     db_falsa.get.side_effect = None
     db_falsa.get.return_value = None
 
-    respuesta = _subir(client, "notas.txt", b"x")
+    respuesta = _subir(client, auth_headers, "notas.txt", b"x")
 
     _assert_error(respuesta, "UNKNOWN_CLIENT")
 
@@ -195,7 +204,7 @@ def test_lector_md_sin_texto_devuelve_lista_vacia() -> None:
 
 
 def test_md_valido_se_ingesta_de_punta_a_punta(
-    client: TestClient, db_falsa: MagicMock
+    client: TestClient, auth_headers, db_falsa: MagicMock
 ) -> None:
     """Sin mockear la ingesta: el .md llega a guardarse como Document con su texto."""
     db_falsa.scalar.return_value = None  # no estaba indexado
@@ -205,7 +214,7 @@ def test_md_valido_se_ingesta_de_punta_a_punta(
 
     db_falsa.flush.side_effect = _flush
 
-    respuesta = _subir(client, "manual.md", MD, "text/markdown")
+    respuesta = _subir(client, auth_headers, "manual.md", MD, "text/markdown")
 
     assert respuesta.status_code == 201
     documento = db_falsa.add.call_args.args[0]

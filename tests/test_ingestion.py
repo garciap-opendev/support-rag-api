@@ -141,6 +141,7 @@ def test_ingesta_hace_rollback_si_falla_persistencia(
 
 def test_post_documents_crea_documento_con_content_y_source_upload(
     client: TestClient,
+    auth_headers,
     db_falsa: MagicMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -153,7 +154,7 @@ def test_post_documents_crea_documento_con_content_y_source_upload(
 
     respuesta = client.post(
         "/api/documents",
-        data={"clienteId": "cliente-demo"},
+        headers=auth_headers("cliente-demo"),
         files={"file": ("guia.pdf", b"%PDF-1.4 guia", "application/pdf")},
     )
 
