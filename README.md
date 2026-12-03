@@ -257,6 +257,53 @@ Por ahora el `clienteId` va como parámetro de query y se valida igual que en la
   ```
 - `DELETE /api/documents/{id}?clienteId=omint` borra el documento y sus chunks y responde **204** sin cuerpo. Si el documento no existe o es de otro cliente, responde 404 `DOCUMENT_NOT_FOUND`, sin revelar si existe para otro cliente. Si el `id` no es un UUID, responde 422 `VALIDATION_ERROR`. Después de borrarlo, volver a subir el mismo archivo da 201.
 
+## Métricas de base de datos
+
+Cada request HTTP emite una línea de log (logger `app.metricas_db`, nivel INFO) con cuántas consultas hizo a la base y cuántos bytes viajaron entre la API y la base. Se miden con eventos de SQLAlchemy sobre el engine y un middleware que abre un contexto por request (`app/metricas_db.py`).
+
+```text
+Metricas DB metodo=POST ruta=/api/documents status=201 consultas=5 bytes_enviados=46428 bytes_recibidos=2201 duracion_ms=334.38
+```
+
+- `consultas`: ejecuciones en el cursor. Un `INSERT` de varias filas en un solo `VALUES` (como el de los chunks) cuenta 1. `BEGIN`, `COMMIT` y `ROLLBACK` no cuentan, y las consultas del arranque (`init_db`) no se asignan a ningún request.
+- `bytes_enviados`: largo en UTF-8 del SQL más el tamaño de los parámetros (texto en UTF-8, bytes, números como texto, UUID 36). Los embeddings se miden como el texto que manda pgvector (`[0.0123,...]`): unos 7,4 KB por chunk con `intfloat/multilingual-e5-small`.
+- `bytes_recibidos`: suma del largo de cada valor de las filas tal como llega del servidor (`cursor.pgresult`). **Solo se mide con psycopg (Postgres)**; con otro driver (por ejemplo, SQLite en los tests) da 0.
+- `ruta` es la plantilla (`/api/documents/{document_id}`), nunca la URL real: no incluye ids ni query string. Si la ruta no existe, `ruta=-`.
+- Se emite también para `/health`, para los errores 4xx/5xx y para los requests sin consultas (`consultas=0`).
+- Nunca se loguea el SQL, los parámetros, el `clienteId`, el nombre ni el contenido del archivo, los embeddings ni la `DATABASE_URL`.
+- Se apaga con `METRICAS_DB=false` (por defecto `true`).
+
+> Los bytes son una **estimación del contenido** (SQL, parámetros y valores de las filas), no los bytes reales de red: no incluyen el overhead del protocolo de Postgres ni TLS.
+
+Para verlas:
+
+```powershell
+docker compose logs api | Select-String "Metricas DB"
+```
+
+### Valores medidos
+
+Base local recién creada, cliente `omint`, `EMBEDDING_PROVIDER=sentence-transformers`, `CHUNK_SIZE=500` y `CHUNK_OVERLAP=100`:
+
+| Operación | Status | Consultas | Bytes enviados | Bytes recibidos |
+|---|---|---:|---:|---:|
+| `GET /health` | 200 | 1 | 8 | 1 |
+| `POST /api/documents` con `chico.pdf` nuevo (1 chunk) | 201 | 5 | 9921 | 400 |
+| `POST /api/documents` con `chico.pdf` repetido | 200 | 3 | 651 | 372 |
+| `POST /api/documents` con `rag-docs-01-introduccion.md` nuevo (5 chunks) | 201 | 5 | 46428 | 2201 |
+| `POST /api/documents` con `rag-docs-01-introduccion.md` repetido | 200 | 3 | 651 | 2173 |
+| `GET /api/documents` (2 documentos) | 200 | 2 | 467 | 348 |
+| `DELETE /api/documents/{document_id}` | 204 | 4 | 550 | 76 |
+| `POST /api/documents` sin `clienteId` | 400 | 0 | 0 | 0 |
+| `POST /api/documents` con cliente desconocido | 400 | 1 | 132 | 0 |
+| Ruta inexistente | 404 | 0 | 0 | 0 |
+
+- **POST nuevo:** cliente, documento por hash, `INSERT documents`, `INSERT chunks` (una sola ejecución con todas las filas; en el `.md`, 5) y un `SELECT` del documento (ver la mejora de abajo). Casi todo lo enviado son los embeddings.
+- **POST repetido:** cliente, documento por hash y cantidad de chunks. La búsqueda por hash trae la fila entera, con `content`; por eso el `.md` repetido recibe unos 2 KB.
+- **DELETE:** cliente, `SELECT` del id, `DELETE chunks` y `DELETE documents`.
+
+> **Mejora detectada:** después del `db.commit()`, `_ingest_document` (`app/services/ingestion.py`) lee `doc.id`. Como la sesión expira los objetos al commitear (`expire_on_commit=True`), eso dispara un `SELECT` extra que vuelve a traer el documento entero, con `content`: es la quinta consulta del POST nuevo y la mayor parte de sus bytes recibidos (2201 en el `.md`). Se resuelve guardando el id antes del commit; queda para una tarjeta aparte.
+
 ## Errores
 
 Todos los errores de la API (incluidos los 422 de validación y los 500) responden con el mismo formato:
