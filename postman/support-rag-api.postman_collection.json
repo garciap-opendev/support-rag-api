@@ -1,9 +1,64 @@
 {
   "info": {
     "name": "support-rag-api",
-    "description": "Casos de aceptación del MVP1 de support-rag-api.\n\n- Variables: `baseUrl` (por defecto `http://localhost:8000`) y `clienteId` (`omint`).\n- Los archivos de prueba están en `postman/archivos/` y se referencian con rutas relativas a la raíz del repo: en Postman, configurar *Settings > General > Working directory* con la carpeta del repo; con newman, correrlo desde la raíz del repo.\n- `grande.pdf` (13 MB) no se versiona: ver el pedido del 413.",
+    "description": "Casos de aceptación del MVP1 de support-rag-api.\n\n- Variables: `baseUrl` (por defecto `http://localhost:8000`), `clienteId` (`omint`), `jwtSecret` (solo en el *Current Value* del environment local o vía `--env-var` en newman; nunca versionado) y `token` (generado automáticamente por el script Pre-request de la colección si `jwtSecret` está definido, o pegado a mano para pruebas puntuales).\n- Autenticación a nivel colección: Bearer Token (`{{token}}`). Los pedidos de `/health`, 404 y 405 usan `No Auth`.\n- Los archivos de prueba están en `postman/archivos/` y se referencian con rutas relativas a la raíz del repo: en Postman, configurar *Settings > General > Working directory* con la carpeta del repo; con newman, correrlo desde la raíz del repo.\n- `grande.pdf` (13 MB) no se versiona: ver los pedidos de 413 y de 13 MB sin token.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const secret = pm.variables.get(\"jwtSecret\");",
+          "if (secret) {",
+          "    const CryptoJS = require(\"crypto-js\");",
+          "    const b64url = (wordArray) =>",
+          "        CryptoJS.enc.Base64.stringify(wordArray)",
+          "            .replace(/=+$/, \"\")",
+          "            .replace(/\\+/g, \"-\")",
+          "            .replace(/\\//g, \"_\");",
+          "",
+          "    const firmarJwt = (payload) => {",
+          "        const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: \"HS256\", typ: \"JWT\" })));",
+          "        const body = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+          "        const data = `${header}.${body}`;",
+          "        const firma = b64url(CryptoJS.HmacSHA256(data, secret));",
+          "        return `${data}.${firma}`;",
+          "    };",
+          "",
+          "    const ahora = Math.floor(Date.now() / 1000);",
+          "    const clienteId = pm.variables.get(\"clienteId\") || \"omint\";",
+          "    const tokenValido = firmarJwt({ clienteId, exp: ahora + 1800 });",
+          "    const partes = tokenValido.split(\".\");",
+          "    const firmaAlterada = (partes[2][0] === \"A\" ? \"B\" : \"A\") + partes[2].slice(1);",
+          "",
+          "    pm.variables.set(\"token\", tokenValido);",
+          "    pm.variables.set(\"tokenAlterado\", `${partes[0]}.${partes[1]}.${firmaAlterada}`);",
+          "    pm.variables.set(\"tokenExpirado\", firmarJwt({ clienteId, exp: ahora - 60 }));",
+          "    pm.variables.set(\"tokenClienteDesconocido\", firmarJwt({ clienteId: \"no-existe\", exp: ahora + 1800 }));",
+          "} else {",
+          "    const tokenManual = pm.variables.get(\"token\");",
+          "    if (tokenManual && tokenManual.split(\".\").length === 3) {",
+          "        const partes = tokenManual.split(\".\");",
+          "        const firmaAlterada = (partes[2][0] === \"A\" ? \"B\" : \"A\") + partes[2].slice(1);",
+          "        pm.variables.set(\"tokenAlterado\", `${partes[0]}.${partes[1]}.${firmaAlterada}`);",
+          "    }",
+          "}"
+        ]
+      }
+    }
+  ],
   "item": [
     {
       "name": "Salud",
@@ -30,7 +85,10 @@
             }
           ],
           "request": {
-            "description": "Verifica que la API esté levantada y conectada a la base.",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Verifica que la API esté levantada y conectada a la base. Endpoint público (sin token).",
             "method": "GET",
             "header": [],
             "url": {
@@ -49,7 +107,7 @@
     },
     {
       "name": "Ingesta OK",
-      "description": "Correr en orden: \"PDF repetido\" usa el `documentId` que guarda \"PDF válido\".",
+      "description": "Correr en orden: \"PDF repetido\" usa el `documentId` que guarda \"PDF válido\". El `clienteId` sale del token Bearer.",
       "item": [
         {
           "name": "PDF válido (201 o 200)",
@@ -77,17 +135,12 @@
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/chico.pdf` para `{{clienteId}}`.\n\nLa ingesta es idempotente por cliente + hash del archivo: la primera vez da **201** (`alreadyIndexed: false`); si ese PDF ya estaba indexado para el cliente (por ejemplo, de una corrida anterior) da **200** con `alreadyIndexed: true`.\n\nGuarda el `documentId` en la variable de colección `documentIdPdf`.",
+            "description": "Sube `postman/archivos/chico.pdf` para el cliente autenticado en el token (`{{clienteId}}`).\n\nLa ingesta es idempotente por cliente + hash del archivo: la primera vez da **201** (`alreadyIndexed: false`); si ese PDF ya estaba indexado para el cliente (por ejemplo, de una corrida anterior) da **200** con `alreadyIndexed: true`.\n\nGuarda el `documentId` en la variable de colección `documentIdPdf`.",
             "method": "POST",
             "header": [],
             "body": {
               "mode": "formdata",
               "formdata": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
                 {
                   "key": "file",
                   "type": "file",
@@ -130,17 +183,12 @@
             }
           ],
           "request": {
-            "description": "Vuelve a subir `postman/archivos/chico.pdf` para `{{clienteId}}`. Debe dar **200** con `alreadyIndexed: true` y el mismo `documentId` que guardó \"PDF válido\" (`documentIdPdf`).",
+            "description": "Vuelve a subir `postman/archivos/chico.pdf` para el cliente autenticado. Debe dar **200** con `alreadyIndexed: true` y el mismo `documentId` que guardó \"PDF válido\" (`documentIdPdf`).",
             "method": "POST",
             "header": [],
             "body": {
               "mode": "formdata",
               "formdata": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
                 {
                   "key": "file",
                   "type": "file",
@@ -185,17 +233,12 @@
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/chico.md` para `{{clienteId}}`. Se aceptan `.pdf` y `.md` (MVP1).\n\nLa primera vez da **201**; si ese .md ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.\n\nHoy el texto se lee con un lector mínimo (UTF-8, una sola página); el issue #7 lo reemplaza por el lector definitivo.",
+            "description": "Sube `postman/archivos/chico.md` para el cliente autenticado. Se aceptan `.pdf` y `.md` (MVP1).\n\nLa primera vez da **201**; si ese .md ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
             "method": "POST",
             "header": [],
             "body": {
               "mode": "formdata",
               "formdata": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
                 {
                   "key": "file",
                   "type": "file",
@@ -243,17 +286,12 @@
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/rag-docs-01-introduccion.md` para `{{clienteId}}`: es una copia de `docs/omint/auditor/01-introduccion.md` del repo support-rag-docs (Manual del Auditor de OMINT en Markdown, issue #2).\n\nEl archivo tiene un `#` y varias secciones `##`, así que se fragmenta en más de un chunk. La primera vez da **201**; si ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
+            "description": "Sube `postman/archivos/rag-docs-01-introduccion.md` para el cliente autenticado: es una copia de `docs/omint/auditor/01-introduccion.md` del repo support-rag-docs (Manual del Auditor de OMINT en Markdown, issue #2).\n\nEl archivo tiene un `#` y varias secciones `##`, así que se fragmenta en más de un chunk. La primera vez da **201**; si ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
             "method": "POST",
             "header": [],
             "body": {
               "mode": "formdata",
               "formdata": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
                 {
                   "key": "file",
                   "type": "file",
@@ -277,25 +315,26 @@
       ]
     },
     {
-      "name": "Errores",
-      "description": "Todos los errores responden `{\"error\": \"CODIGO\", \"mensaje\": \"...\"}`.\n\n**500 INTERNAL_ERROR (no reproducible desde Postman):** ocurre cuando falla la base de datos o el modelo de embeddings durante la ingesta. No se puede provocar con un pedido normal, así que no hay pedido para ese caso. Lo cubren los tests de pytest `test_post_documents_devuelve_500_generico_si_fallan_embeddings` y `test_500_error_no_controlado_no_expone_detalle`.",
+      "name": "Token",
+      "description": "Casos de autenticación Bearer JWT (HS256): ausencia de token, firma alterada, expiración, cliente inexistente y precedencia de 401 sobre 413.",
       "item": [
         {
-          "name": "Sin clienteId (400 BAD_REQUEST)",
+          "name": "Sin token (401 TOKEN_MISSING)",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status 400\", function () {",
-                  "    pm.response.to.have.status(400);",
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
                   "});",
                   "",
-                  "pm.test(\"Body con formato {error, mensaje} y error BAD_REQUEST\", function () {",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
                   "    const cuerpo = pm.response.json();",
                   "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
-                  "    pm.expect(cuerpo.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
                   "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
                   "});"
                 ]
@@ -303,7 +342,10 @@
             }
           ],
           "request": {
-            "description": "Sube un PDF sin el campo `clienteId`.",
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `POST /api/documents` con `chico.pdf` pero sin header `Authorization`.",
             "method": "POST",
             "header": [],
             "body": {
@@ -330,21 +372,22 @@
           "response": []
         },
         {
-          "name": "Sin archivo (400 BAD_REQUEST)",
+          "name": "Firma alterada (401 TOKEN_INVALID)",
           "event": [
             {
               "listen": "test",
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test(\"Status 400\", function () {",
-                  "    pm.response.to.have.status(400);",
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
                   "});",
                   "",
-                  "pm.test(\"Body con formato {error, mensaje} y error BAD_REQUEST\", function () {",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_INVALID\", function () {",
                   "    const cuerpo = pm.response.json();",
                   "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
-                  "    pm.expect(cuerpo.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_INVALID\");",
                   "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
                   "});"
                 ]
@@ -352,16 +395,26 @@
             }
           ],
           "request": {
-            "description": "Envía solo `clienteId`, sin el campo `file`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAlterado}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Envía un JWT con un carácter modificado en la firma (equivalente a alterar la firma en JWT.io).",
             "method": "POST",
             "header": [],
             "body": {
               "mode": "formdata",
               "formdata": [
                 {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
                 }
               ]
             },
@@ -379,7 +432,67 @@
           "response": []
         },
         {
-          "name": "Cliente desconocido (400 UNKNOWN_CLIENT)",
+          "name": "Token vencido (401 TOKEN_EXPIRED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_EXPIRED\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_EXPIRED\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenExpirado}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Envía un JWT correctamente firmado con `jwtSecret` pero con `exp` en el pasado.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cliente inexistente en el token (400 UNKNOWN_CLIENT)",
           "event": [
             {
               "listen": "test",
@@ -405,23 +518,130 @@
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/chico.pdf` con `clienteId = no-existe`, que no está en la tabla `clientes`. Responde **400 UNKNOWN_CLIENT** y no guarda nada. Lo mismo pasa con un cliente que existe pero está inactivo (`activo = false`).",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenClienteDesconocido}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Envía un JWT válido cuyo `clienteId` (`no-existe`) no está en la tabla `clientes`. Responde **400 UNKNOWN_CLIENT** y no guarda nada. Lo mismo ocurre con un cliente inactivo (`activo = false`).",
             "method": "POST",
             "header": [],
             "body": {
               "mode": "formdata",
               "formdata": [
                 {
-                  "key": "clienteId",
-                  "value": "no-existe",
-                  "type": "text"
-                },
-                {
                   "key": "file",
                   "type": "file",
                   "src": "postman/archivos/chico.pdf"
                 }
               ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "13 MB sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 (no 413) con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Sube `postman/archivos/grande.pdf` (13 MB) sin header `Authorization`. Debe responder **401 TOKEN_MISSING** y no 413 `FILE_TOO_LARGE`. Generar `grande.pdf` antes de correr la colección (ver README).",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/grande.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Errores",
+      "description": "Todos los errores responden `{\"error\": \"CODIGO\", \"mensaje\": \"...\"}`.\n\n**500 INTERNAL_ERROR (no reproducible desde Postman):** ocurre cuando falla la base de datos o el modelo de embeddings durante la ingesta. No se puede provocar con un pedido normal, así que no hay pedido para ese caso. Lo cubren los tests de pytest `test_post_documents_devuelve_500_generico_si_fallan_embeddings` y `test_500_error_no_controlado_no_expone_detalle`.",
+      "item": [
+        {
+          "name": "Sin archivo (400 BAD_REQUEST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error BAD_REQUEST\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `POST /api/documents` autenticado, pero sin el campo `file`.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": []
             },
             "url": {
               "raw": "{{baseUrl}}/api/documents",
@@ -465,11 +685,6 @@
             "body": {
               "mode": "formdata",
               "formdata": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
                 {
                   "key": "file",
                   "type": "file",
@@ -524,11 +739,6 @@
               "mode": "formdata",
               "formdata": [
                 {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
-                {
                   "key": "file",
                   "type": "file",
                   "src": "postman/archivos/invalido.txt"
@@ -577,11 +787,6 @@
             "body": {
               "mode": "formdata",
               "formdata": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
                 {
                   "key": "file",
                   "type": "file",
@@ -632,11 +837,6 @@
               "mode": "formdata",
               "formdata": [
                 {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
-                {
                   "key": "file",
                   "type": "file",
                   "src": "postman/archivos/binario.md"
@@ -686,11 +886,6 @@
               "mode": "formdata",
               "formdata": [
                 {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
-                {
                   "key": "file",
                   "type": "file",
                   "src": "postman/archivos/sin-texto.pdf"
@@ -733,17 +928,12 @@
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/grande.pdf` (13 MB). **Ese archivo no está en el repo** (está en el .gitignore): hay que generarlo antes, desde la raíz del repo.\n\nWindows:\n\n```\nfsutil file createnew postman\\archivos\\grande.pdf 13631488\n```\n\nLinux/macOS:\n\n```\ntruncate -s 13M postman/archivos/grande.pdf\n```\n\nSi el archivo no existe, el pedido sale sin archivo y da 400 BAD_REQUEST.",
+            "description": "Sube `postman/archivos/grande.pdf` (13 MB) autenticado. **Ese archivo no está en el repo** (está en el .gitignore): hay que generarlo antes, desde la raíz del repo.\n\nWindows:\n\n```\nfsutil file createnew postman\\archivos\\grande.pdf 13631488\n```\n\nLinux/macOS:\n\n```\ntruncate -s 13M postman/archivos/grande.pdf\n```\n\nSi el archivo no existe, el pedido sale sin archivo y da 400 BAD_REQUEST.",
             "method": "POST",
             "header": [],
             "body": {
               "mode": "formdata",
               "formdata": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
                 {
                   "key": "file",
                   "type": "file",
@@ -791,17 +981,12 @@
             }
           ],
           "request": {
-            "description": "Envía `file` como **texto** en lugar de archivo. FastAPI lo rechaza antes de entrar al endpoint: **422 VALIDATION_ERROR**, con el campo que falló en el mensaje.",
+            "description": "Envía `file` como **texto** en lugar de archivo (con token válido). FastAPI lo rechaza antes de entrar al endpoint: **422 VALIDATION_ERROR**, con el campo que falló en el mensaje.",
             "method": "POST",
             "header": [],
             "body": {
               "mode": "formdata",
               "formdata": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
                 {
                   "key": "file",
                   "value": "no-soy-un-archivo",
@@ -845,6 +1030,9 @@
             }
           ],
           "request": {
+            "auth": {
+              "type": "noauth"
+            },
             "description": "`PUT /api/documents`: la ruta existe pero solo acepta GET (listar) y POST (subir).",
             "method": "PUT",
             "header": [],
@@ -884,6 +1072,9 @@
             }
           ],
           "request": {
+            "auth": {
+              "type": "noauth"
+            },
             "description": "GET a una ruta que no existe.",
             "method": "GET",
             "header": [],
@@ -904,7 +1095,7 @@
     },
     {
       "name": "Listar y borrar",
-      "description": "`GET /api/documents` y `DELETE /api/documents/{id}` (#22). Usa el `documentIdPdf` que guarda \"PDF válido\": correr la colección en orden. Los casos \"otro cliente\" y \"lista vacía\" están cubiertos en pytest (solo hay un cliente cargado).",
+      "description": "`GET /api/documents` y `DELETE /api/documents/{id}` (#22), autenticados con Bearer Token. Usa el `documentIdPdf` que guarda \"PDF válido\": correr la colección en orden. Los casos \"otro cliente\" y \"lista vacía\" están cubiertos en pytest (solo hay un cliente cargado).",
       "item": [
         {
           "name": "Listar documentos (200)",
@@ -942,52 +1133,7 @@
             }
           ],
           "request": {
-            "description": "Lista los documentos de `{{clienteId}}` (del más nuevo al más viejo), sin el texto completo ni los embeddings. Debe incluir el PDF que subió \"PDF válido\" (`documentIdPdf`).",
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/documents?clienteId={{clienteId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "documents"
-              ],
-              "query": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}"
-                }
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Listar sin clienteId (400 BAD_REQUEST)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status 400\", function () {",
-                  "    pm.response.to.have.status(400);",
-                  "});",
-                  "",
-                  "pm.test(\"Body con formato {error, mensaje} y error BAD_REQUEST\", function () {",
-                  "    const cuerpo = pm.response.json();",
-                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
-                  "    pm.expect(cuerpo.error).to.eql(\"BAD_REQUEST\");",
-                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "description": "`GET /api/documents` sin el parámetro `clienteId`.",
+            "description": "Lista los documentos del cliente autenticado (del más nuevo al más viejo), sin el texto completo ni los embeddings. Debe incluir el PDF que subió \"PDF válido\" (`documentIdPdf`).",
             "method": "GET",
             "header": [],
             "url": {
@@ -998,51 +1144,6 @@
               "path": [
                 "api",
                 "documents"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Listar con cliente desconocido (400 UNKNOWN_CLIENT)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "pm.test(\"Status 400\", function () {",
-                  "    pm.response.to.have.status(400);",
-                  "});",
-                  "",
-                  "pm.test(\"Body con formato {error, mensaje} y error UNKNOWN_CLIENT\", function () {",
-                  "    const cuerpo = pm.response.json();",
-                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
-                  "    pm.expect(cuerpo.error).to.eql(\"UNKNOWN_CLIENT\");",
-                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
-                  "});"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "description": "`clienteId` que no existe en la tabla `clientes`.",
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/documents?clienteId=cliente-que-no-existe",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "documents"
-              ],
-              "query": [
-                {
-                  "key": "clienteId",
-                  "value": "cliente-que-no-existe"
-                }
               ]
             }
           },
@@ -1075,7 +1176,7 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/documents/00000000-0000-4000-8000-000000000000?clienteId={{clienteId}}",
+              "raw": "{{baseUrl}}/api/documents/00000000-0000-4000-8000-000000000000",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1083,12 +1184,6 @@
                 "api",
                 "documents",
                 "00000000-0000-4000-8000-000000000000"
-              ],
-              "query": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}"
-                }
               ]
             }
           },
@@ -1125,7 +1220,7 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/documents/no-es-uuid?clienteId={{clienteId}}",
+              "raw": "{{baseUrl}}/api/documents/no-es-uuid",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1133,12 +1228,6 @@
                 "api",
                 "documents",
                 "no-es-uuid"
-              ],
-              "query": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}"
-                }
               ]
             }
           },
@@ -1165,7 +1254,7 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/documents/{{documentIdPdf}}?clienteId={{clienteId}}",
+              "raw": "{{baseUrl}}/api/documents/{{documentIdPdf}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1173,12 +1262,6 @@
                 "api",
                 "documents",
                 "{{documentIdPdf}}"
-              ],
-              "query": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}"
-                }
               ]
             }
           },
@@ -1211,7 +1294,7 @@
             "method": "DELETE",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/documents/{{documentIdPdf}}?clienteId={{clienteId}}",
+              "raw": "{{baseUrl}}/api/documents/{{documentIdPdf}}",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -1219,12 +1302,6 @@
                 "api",
                 "documents",
                 "{{documentIdPdf}}"
-              ],
-              "query": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}"
-                }
               ]
             }
           },
@@ -1255,19 +1332,13 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/api/documents?clienteId={{clienteId}}",
+              "raw": "{{baseUrl}}/api/documents",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "api",
                 "documents"
-              ],
-              "query": [
-                {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}"
-                }
               ]
             }
           },
@@ -1305,11 +1376,6 @@
               "mode": "formdata",
               "formdata": [
                 {
-                  "key": "clienteId",
-                  "value": "{{clienteId}}",
-                  "type": "text"
-                },
-                {
                   "key": "file",
                   "type": "file",
                   "src": "postman/archivos/chico.pdf"
@@ -1340,6 +1406,10 @@
     {
       "key": "clienteId",
       "value": "omint"
+    },
+    {
+      "key": "token",
+      "value": ""
     },
     {
       "key": "documentIdPdf",
