@@ -30,6 +30,8 @@ Copy-Item .env.example .env
    - `EMBEDDING_DIMENSION` (`384` por defecto, correspondiente a `intfloat/multilingual-e5-small`)
    - `CHUNK_SIZE` (`500` por defecto) y `CHUNK_OVERLAP` (`100` por defecto)
    - `MAX_UPLOAD_MB` (`12` por defecto): tamaño máximo del archivo subido, en MB; si se supera, la API responde 413 `FILE_TOO_LARGE`
+   - `JWT_SECRET` (obligatoria, sin valor por defecto; mínimo 32 caracteres/bytes para `HS256`): clave secreta simétrica para JWT. Reemplazar el placeholder de `.env.example` por un secreto aleatorio local (por ejemplo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`) y nunca versionar `.env` ni compartir el valor en logs o repositorios
+   - `JWT_ALGORITHM` (`HS256` por defecto): algoritmo simétrico usado para JWT
 
 ## Levantar el proyecto
 
