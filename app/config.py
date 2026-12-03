@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     chunk_size: int = 500
     chunk_overlap: int = 100
     max_upload_mb: int = Field(12, gt=0)
+    # Una línea de log por request con consultas y bytes a la base (app/metricas_db.py).
+    metricas_db: bool = True
 
 
 settings = Settings()

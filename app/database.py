@@ -4,8 +4,11 @@ from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
+from app.metricas_db import registrar_listeners
 
 engine = create_engine(settings.database_url)
+# Cuenta consultas y bytes por request (ver app/metricas_db.py).
+registrar_listeners(engine)
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
 

@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app import models  # noqa: F401
 from app.api.documentos_cliente import router as documentos_cliente_router
 from app.api.documents import router as documents_router
+from app.config import settings
 from app.database import get_db, init_db
 from app.errors import (
     ApiError,
@@ -19,6 +20,7 @@ from app.errors import (
     unhandled_exception_handler,
     validation_exception_handler,
 )
+from app.metricas_db import MiddlewareMetricasDB
 
 # Habilita logs INFO de `app.*` bajo uvicorn/Docker sin pisar handlers existentes (ej. pytest).
 logging.basicConfig(
@@ -41,6 +43,9 @@ app.add_exception_handler(ApiError, api_error_handler)
 app.add_exception_handler(StarletteHTTPException, http_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 app.add_exception_handler(Exception, unhandled_exception_handler)
+
+# Una línea `Metricas DB ...` por request; se apaga con METRICAS_DB=false.
+app.add_middleware(MiddlewareMetricasDB, habilitado=lambda: settings.metricas_db)
 
 app.include_router(documents_router)
 app.include_router(documentos_cliente_router)
