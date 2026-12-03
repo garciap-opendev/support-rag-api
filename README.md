@@ -71,21 +71,47 @@ Puedes verificar que la API y la base de datos responden consultando:
 
 - `GET http://localhost:8000/health` → `{"status": "ok", "database": "connected"}`
 
+## Autenticación
+
+Todos los endpoints de documentos (`POST /api/documents`, `GET /api/documents` y `DELETE /api/documents/{id}`) requieren un JWT en el header `Authorization`:
+
+```http
+Authorization: Bearer <token>
+```
+
+`GET /health` sigue siendo público.
+
+- **Algoritmo y clave:** `HS256` firmado con `JWT_SECRET` (rechaza `alg: none` y cualquier otro algoritmo).
+- **Payload esperado:** `{"clienteId": "omint", "exp": <timestamp_unix>}` (`exp` es obligatorio). La API opera siempre con el `clienteId` del token (ignora cualquier `clienteId` en form o query) y valida que exista activo en la tabla `clientes`.
+- **Orden en `POST /api/documents`:** primero se valida el token y el cliente activo (`Depends(cliente_id_actual)`), y recién después el archivo (presencia, tipo, tamaño 413, vacío y contenido). Así, un archivo de 13 MB o un `.txt` sin token responde **401 `TOKEN_MISSING`** y nuestro código no lo lee ni lo valida (FastAPI parsea el multipart antes de la dependencia; cortarlo antes por `Content-Length` queda como mejora pendiente).
+
+### Generar un token de prueba (30 minutos)
+
+En PowerShell, desde la raíz del repo (lee `JWT_SECRET` de `.env` sin mostrarlo):
+
+```powershell
+$TOKEN = .venv\Scripts\python -c "from datetime import UTC, datetime, timedelta; import jwt; s = next(l.split('=',1)[1].strip() for l in open('.env', encoding='utf-8') if l.startswith('JWT_SECRET=')); print(jwt.encode({'clienteId': 'omint', 'exp': int((datetime.now(UTC) + timedelta(minutes=30)).timestamp())}, s, algorithm='HS256'))"
+```
+
+### Probar el token en JWT.io
+
+1. Abrí [jwt.io](https://jwt.io/), pegá el valor de `$TOKEN` en **Encoded** y pegá el valor de `JWT_SECRET` de tu `.env` en **Verify Signature** → debe mostrar **"Signature Verified"** y en **Payload** se ven `clienteId` y `exp`.
+2. Modificá un carácter de la firma (el tercer bloque después del segundo `.`) y enviá ese token alterado a la API en `Authorization: Bearer <token_alterado>` → responde **401 `TOKEN_INVALID`** con header `WWW-Authenticate: Bearer`.
+
 ## Probar `POST /api/documents` en Postman
 
 1. Crear una nueva request en Postman:
    - Método: `POST`
    - URL: `http://localhost:8000/api/documents`
-2. Ir a la pestaña **Body** y seleccionar **form-data**.
-3. Agregar los siguientes campos:
-   - Key: `clienteId` | Tipo: **Text** | Value: por ejemplo `cliente-demo`
-   - Key: `file` | Tipo: **File** | Value: seleccionar un archivo `.pdf` con texto extraíble
+2. Ir a la pestaña **Authorization**, seleccionar **Bearer Token** y pegar un JWT válido (o usar la colección y el environment del repo, que lo generan automáticamente).
+3. Ir a la pestaña **Body**, seleccionar **form-data** y agregar el campo:
+   - Key: `file` | Tipo: **File** | Value: seleccionar un archivo `.pdf` o `.md` con texto extraíble
 4. Enviar la petición (**Send**).
 
 ### Casos de respuesta esperados
 
 - **201 Created (documento nuevo):**
-  Primera vez que se sube ese PDF para ese `clienteId`. Devuelve:
+  Primera vez que se sube ese archivo para el `clienteId` del token. Devuelve:
   ```json
   {
     "documentId": "uuid-generado",
@@ -96,7 +122,7 @@ Puedes verificar que la API y la base de datos responden consultando:
   ```
 
 - **200 OK (documento ya indexado):**
-  Si se vuelve a enviar el mismo archivo PDF (mismo hash SHA-256) para el mismo `clienteId`, no se reprocesa ni duplica y devuelve:
+  Si se vuelve a enviar el mismo archivo (mismo hash SHA-256) para el mismo cliente, no se reprocesa ni duplica y devuelve:
   ```json
   {
     "documentId": "mismo-uuid",
@@ -106,8 +132,11 @@ Puedes verificar que la API y la base de datos responden consultando:
   }
   ```
 
-- **400 Bad Request (validación / PDF inválido):**
-  Ocurre si falta `clienteId` o está vacío, si no se adjunta `file`, si el archivo está vacío o si el archivo no es un PDF válido / está corrupto. Ejemplo:
+- **401 Unauthorized (token faltante, inválido o vencido):**
+  Ocurre si falta el header `Authorization: Bearer <token>`, si la firma o el payload son inválidos o si `exp` está vencido. Responde `TOKEN_MISSING`, `TOKEN_INVALID` o `TOKEN_EXPIRED` con header `WWW-Authenticate: Bearer`.
+
+- **400 Bad Request (validación / cliente / archivo inválido):**
+  Ocurre si el `clienteId` del token no existe o está inactivo (`UNKNOWN_CLIENT`), si no se adjunta `file`, si el tipo no está permitido, si el archivo está vacío o si el archivo no es un PDF/MD válido. Ejemplo:
   ```json
   {
     "error": "INVALID_PDF",
@@ -147,13 +176,13 @@ docker compose up --build -d
 fsutil file createnew postman\archivos\grande.pdf 13631488
 fsutil file createnew "$env:TEMP\justo12.pdf" 12582912
 $API = "http://localhost:8000/api/documents"
+$TOKEN = .venv\Scripts\python -c "from datetime import UTC, datetime, timedelta; import jwt; s = next(l.split('=',1)[1].strip() for l in open('.env', encoding='utf-8') if l.startswith('JWT_SECRET=')); print(jwt.encode({'clienteId': 'omint', 'exp': int((datetime.now(UTC) + timedelta(minutes=30)).timestamp())}, s, algorithm='HS256'))"
 ```
 
 > **`docker compose down -v` borra la base local** (documentos, chunks y clientes agregados a mano). Para no perderla, se pueden correr los casos en un proyecto aparte: bajar el stack normal con `docker compose down`, levantar `docker compose -p casos-de-oro up --build -d`, correr los casos (las consultas a la base con `docker compose -p casos-de-oro exec db ...`) y al terminar `docker compose -p casos-de-oro down -v` y `docker compose up -d`. Usa los mismos puertos (`5432` y `8000`), así que no puede haber otro stack levantado en ellos.
 
 - `grande.pdf` (13 MB, más que el límite) y `justo12.pdf` (12 MB exactos, `12582912` bytes) son archivos llenos de ceros y **no se versionan**. `justo12.pdf` se genera en una carpeta temporal (`$env:TEMP`) para no dejarlo en el repo. En Linux/macOS: `truncate -s 13M postman/archivos/grande.pdf` y `truncate -s 12M /tmp/justo12.pdf`.
 - En PowerShell se usa `curl.exe`: `curl` a secas es un alias de `Invoke-WebRequest`. Con `-si` se ve el status en la primera línea de la respuesta.
-- Dentro de comillas, una variable seguida de `?` va con llaves: `"$API/${ID}?clienteId=omint"`. Sin llaves, PowerShell toma el `?` como parte del nombre de la variable y la URL queda rota.
 
 ### Casos
 
@@ -161,29 +190,34 @@ Se corren en orden, sobre una base recién creada: CO-03 depende de CO-02, CO-05
 
 | ID | Qué valida | Cómo se corre | Resultado esperado | Cubierto por |
 |---|---|---|---|---|
-| CO-01 | API levantada y conectada a la base | `curl.exe -si http://localhost:8000/health` | 200 `{"status":"ok","database":"connected"}` | Postman: Salud / GET /health (200). pytest: `test_health_ok`, `test_health_consulta_la_base` |
-| CO-02 | Ingesta de un PDF nuevo | `curl.exe -si -F clienteId=omint -F file=@postman/archivos/chico.pdf $API` | 201, `chunksCount: 1`, `alreadyIndexed: false`, `"message": "Documento indexado correctamente."` | Postman (parcial): Ingesta OK / PDF válido (201 o 200). pytest: `test_post_documents_crea_documento_con_content_y_source_upload`, `test_log_ingesta_documento_nuevo_201` |
+| CO-01 | API levantada y conectada a la base (sin token) | `curl.exe -si http://localhost:8000/health` | 200 `{"status":"ok","database":"connected"}` | Postman: Salud / GET /health (200). pytest: `test_health_ok`, `test_health_consulta_la_base` |
+| CO-02 | Ingesta de un PDF nuevo | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/chico.pdf $API` | 201, `chunksCount: 1`, `alreadyIndexed: false`, `"message": "Documento indexado correctamente."` | Postman (parcial): Ingesta OK / PDF válido (201 o 200). pytest: `test_post_documents_crea_documento_con_content_y_source_upload`, `test_log_ingesta_documento_nuevo_201` |
 | CO-03 | Deduplicación idempotente | El mismo comando de CO-02 | 200, el mismo `documentId` de CO-02, `chunksCount: 1`, `alreadyIndexed: true`, `"message": "El documento ya estaba indexado para este cliente."` | Postman: Ingesta OK / PDF repetido (200). pytest: `test_ingesta_idempotente_no_duplica_documento`, `test_log_ingesta_documento_duplicado_200` |
-| CO-04 | Ingesta de un `.md` con secciones `##` | `curl.exe -si -F clienteId=omint -F file=@postman/archivos/rag-docs-01-introduccion.md $API` | 201, `chunksCount: 5` (introducción + 4 secciones `##`, con `CHUNK_SIZE=500` y `CHUNK_OVERLAP=100`), `alreadyIndexed: false` | Postman (parcial): Ingesta OK / Subir .md de rag-docs. pytest: `test_ingesta_md_con_secciones_h2_persiste_documento_y_chunks_por_seccion`, `test_md_valido_se_ingesta_de_punta_a_punta` |
+| CO-04 | Ingesta de un `.md` con secciones `##` | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/rag-docs-01-introduccion.md $API` | 201, `chunksCount: 5` (introducción + 4 secciones `##`, con `CHUNK_SIZE=500` y `CHUNK_OVERLAP=100`), `alreadyIndexed: false` | Postman (parcial): Ingesta OK / Subir .md de rag-docs. pytest: `test_ingesta_md_con_secciones_h2_persiste_documento_y_chunks_por_seccion`, `test_md_valido_se_ingesta_de_punta_a_punta` |
 | CO-05 | Vectores guardados, de dimensión 384 (`intfloat/multilingual-e5-small`) | Consultas 1 y 2 de "Verificación en la base", después de CO-04 | Consulta 1: `total = con_vector` y `dims = 384` (con CO-02 y CO-04: total 6, con_vector 6, dims 384). Consulta 2: `chico.pdf` 1 chunk, `rag-docs-01-introduccion.md` 5 chunks | Solo manual. pytest, sin base real: `test_chunk_mantiene_embedding_384_y_define_indice_hnsw`, `test_sentence_transformer_provider_dimension_normalizacion_y_prefijo` |
-| CO-06 | Tipo de archivo no permitido | `curl.exe -si -F clienteId=omint -F file=@postman/archivos/invalido.txt $API` | 400 `{"error":"UNSUPPORTED_FILE_TYPE","mensaje":"Tipo de archivo no permitido. Se aceptan .pdf y .md."}` | Postman: Errores / Tipo no permitido .txt. pytest: `test_tipo_no_permitido_400_y_no_ingesta[notas.txt]` |
-| CO-07 | Contenido que no coincide con la extensión | `curl.exe -si -F clienteId=omint -F file=@postman/archivos/falso.pdf $API` y lo mismo con `file=@postman/archivos/binario.md` | `falso.pdf`: 400 `INVALID_PDF` `"El archivo no es un PDF válido."`. `binario.md`: 400 `INVALID_MD` `"El archivo .md no es texto UTF-8 válido."` | Postman: Errores / .pdf que no es PDF y .md binario. pytest: `test_pdf_con_contenido_que_no_es_pdf_400_invalid_pdf`, `test_md_binario_o_utf8_invalido_400_invalid_md` |
-| CO-08 | Archivos sin contenido útil | `curl.exe -si -F clienteId=omint -F file=@postman/archivos/vacio.pdf $API` y lo mismo con `file=@postman/archivos/sin-texto.pdf` | `vacio.pdf`: 400 `EMPTY_FILE` `"El archivo enviado está vacío."`. `sin-texto.pdf`: 400 `PDF_WITHOUT_TEXT` `"El PDF no contiene texto extraíble."` | Postman: Errores / Archivo vacío y PDF sin texto. pytest: `test_400_archivo_vacio`, `test_400_pdf_sin_texto` |
-| CO-09 | Límite de tamaño (12 MB) | `curl.exe -si -F clienteId=omint -F file=@postman/archivos/grande.pdf $API` y `curl.exe -si -F clienteId=omint -F "file=@$env:TEMP\justo12.pdf" $API` | `grande.pdf`: 413 `FILE_TOO_LARGE` `"El archivo supera el tamaño máximo de 12 MB."`. `justo12.pdf`: 400 `INVALID_PDF` `"El archivo no es un PDF válido."`, porque pasa el límite y falla recién en el contenido (está lleno de ceros) | Postman: Errores / Archivo de más de 12 MB (solo `grande.pdf`; `justo12.pdf` es manual). pytest: `test_413_archivo_mayor_al_limite`, `test_archivo_justo_en_el_limite_no_da_413` |
-| CO-10 | Cliente obligatorio y válido | `curl.exe -si -F file=@postman/archivos/chico.pdf $API` y `curl.exe -si -F clienteId=omimt -F file=@postman/archivos/chico.pdf $API` | Sin `clienteId`: 400 `BAD_REQUEST` `"El campo 'clienteId' es obligatorio y no puede estar vacío."`. `omimt`: 400 `UNKNOWN_CLIENT` `"El cliente 'omimt' no existe o está inactivo."` | Postman (parcial, usa `no-existe`): Errores / Sin clienteId y Cliente desconocido. pytest: `test_400_sin_cliente_id`, `test_cliente_desconocido_400_y_no_ingesta` |
-| CO-11 | Aislamiento por cliente | Pasos de CO-11, abajo | Subida para `demo`: 201 con **otro** `documentId` (distinto del de `omint`). Listado de `demo`: un solo documento, `chico.pdf`. Consulta 3: una fila de `omint` y una de `demo`. Borrar el documento de `omint` con `clienteId=demo`: 404 `DOCUMENT_NOT_FOUND` `"El documento no existe."` | Solo manual. pytest, sin base real: `test_borrar_de_otro_cliente_404_igual_que_inexistente`, `test_listar_consulta_filtra_por_cliente_ordena_y_no_trae_content` |
+| CO-06 | Tipo de archivo no permitido | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/invalido.txt $API` | 400 `{"error":"UNSUPPORTED_FILE_TYPE","mensaje":"Tipo de archivo no permitido. Se aceptan .pdf y .md."}` | Postman: Errores / Tipo no permitido .txt. pytest: `test_tipo_no_permitido_400_y_no_ingesta[notas.txt]` |
+| CO-07 | Contenido que no coincide con la extensión | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/falso.pdf $API` y lo mismo con `file=@postman/archivos/binario.md` | `falso.pdf`: 400 `INVALID_PDF` `"El archivo no es un PDF válido."`. `binario.md`: 400 `INVALID_MD` `"El archivo .md no es texto UTF-8 válido."` | Postman: Errores / .pdf que no es PDF y .md binario. pytest: `test_pdf_con_contenido_que_no_es_pdf_400_invalid_pdf`, `test_md_binario_o_utf8_invalido_400_invalid_md` |
+| CO-08 | Archivos sin contenido útil | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/vacio.pdf $API` y lo mismo con `file=@postman/archivos/sin-texto.pdf` | `vacio.pdf`: 400 `EMPTY_FILE` `"El archivo enviado está vacío."`. `sin-texto.pdf`: 400 `PDF_WITHOUT_TEXT` `"El PDF no contiene texto extraíble."` | Postman: Errores / Archivo vacío y PDF sin texto. pytest: `test_400_archivo_vacio`, `test_400_pdf_sin_texto` |
+| CO-09 | Límite de tamaño (12 MB) | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/grande.pdf $API` y `curl.exe -si -H "Authorization: Bearer $TOKEN" -F "file=@$env:TEMP\justo12.pdf" $API` | `grande.pdf`: 413 `FILE_TOO_LARGE` `"El archivo supera el tamaño máximo de 12 MB."`. `justo12.pdf`: 400 `INVALID_PDF` `"El archivo no es un PDF válido."`, porque pasa el límite y falla recién en el contenido (está lleno de ceros) | Postman: Errores / Archivo de más de 12 MB (solo `grande.pdf`; `justo12.pdf` es manual). pytest: `test_413_archivo_mayor_al_limite`, `test_archivo_justo_en_el_limite_no_da_413` |
+| CO-10 | Cliente inexistente en el token | Generar `$TOKEN_OMIMT` (igual que `$TOKEN`, con `clienteId: 'omimt'`) y correr `curl.exe -si -H "Authorization: Bearer $TOKEN_OMIMT" -F file=@postman/archivos/chico.pdf $API` | 400 `UNKNOWN_CLIENT` `"El cliente 'omimt' no existe o está inactivo."` | Postman (parcial, usa `no-existe`): Token / Cliente inexistente en el token. pytest: `test_cliente_desconocido_400_y_no_ingesta`, `test_post_token_cliente_inexistente_400_unknown_client` |
+| CO-11 | Aislamiento por cliente (token de otro cliente) | Pasos de CO-11, abajo | Subida para `demo`: 201 con **otro** `documentId` (distinto del de `omint`). Listado de `demo`: un solo documento, `chico.pdf`. Consulta 3: una fila de `omint` y una de `demo`. Borrar el documento de `omint` con token de `demo`: 404 `DOCUMENT_NOT_FOUND` `"El documento no existe."` | Solo manual. pytest, sin base real: `test_borrar_de_otro_cliente_404_igual_que_inexistente`, `test_listar_consulta_filtra_por_cliente_ordena_y_no_trae_content` |
 | CO-12 | Borrar y volver a subir | Pasos de CO-12, abajo | DELETE: 204 sin cuerpo. El mismo DELETE otra vez: 404 `DOCUMENT_NOT_FOUND`. Consulta 4: 0 chunks de ese documento. Volver a subir: 201, `alreadyIndexed: false`, `documentId` nuevo | Postman: Listar y borrar / Borrar documento (204), Borrar el mismo documento otra vez (404) y Re-subir el PDF borrado (201); los 0 chunks son manuales. pytest: `test_borrar_ok_204_borra_chunks_y_documento`, `test_borrar_inexistente_404`, `test_resubir_despues_de_borrar_da_201` |
+| CO-13 | Pedido sin token | `curl.exe -si -F file=@postman/archivos/chico.pdf $API` | 401 `{"error":"TOKEN_MISSING","mensaje":"Se requiere un token Bearer en el header Authorization."}` y header `WWW-Authenticate: Bearer` | Postman: Token / Sin token (401 TOKEN_MISSING). pytest: `test_post_sin_token_401_token_missing`, `test_listar_sin_token_401`, `test_borrar_sin_token_401` |
+| CO-14 | Token con firma alterada (ej. en JWT.io) | Cambiar 1 carácter de la firma de `$TOKEN` en `$TOKEN_MALO` y correr `curl.exe -si -H "Authorization: Bearer $TOKEN_MALO" -F file=@postman/archivos/chico.pdf $API` | 401 `{"error":"TOKEN_INVALID","mensaje":"El token de autenticación es inválido."}` y header `WWW-Authenticate: Bearer` | Postman: Token / Firma alterada (401 TOKEN_INVALID). pytest: `test_post_token_firma_alterada_401_token_invalid`, `test_token_firma_alterada_401_token_invalid` |
+| CO-15 | Token vencido | Generar `$TOKEN_VENCIDO` con `timedelta(minutes=-5)` y correr `curl.exe -si -H "Authorization: Bearer $TOKEN_VENCIDO" -F file=@postman/archivos/chico.pdf $API` | 401 `{"error":"TOKEN_EXPIRED","mensaje":"El token de autenticación está vencido."}` y header `WWW-Authenticate: Bearer` | Postman: Token / Token vencido (401 TOKEN_EXPIRED). pytest: `test_post_token_expirado_401_token_expired`, `test_token_expirado_401_token_expired` |
+| CO-16 | Archivo de 13 MB sin token (401, no 413) | `curl.exe -si -F file=@postman/archivos/grande.pdf $API` | 401 `{"error":"TOKEN_MISSING","mensaje":"Se requiere un token Bearer en el header Authorization."}` y header `WWW-Authenticate: Bearer` (no 413 `FILE_TOO_LARGE`) | Postman: Token / 13 MB sin token (401 TOKEN_MISSING). pytest: `test_post_archivo_13mb_sin_token_da_401_no_413` |
 
 "(parcial)" quiere decir que el pedido de Postman cubre el caso pero no mira el valor exacto (acepta 200 en la primera subida, pide `chunksCount > 1` o usa otro `clienteId`); el valor exacto se confirma con el comando de la tabla.
 
-Pasos de CO-11 (crea el cliente `demo` como en la sección "Clientes"):
+Pasos de CO-11 (crea el cliente `demo` como en la sección "Clientes" y firma un token para `demo`):
 
 ```powershell
 docker compose exec db psql -U postgres -d rag_db -c "INSERT INTO clientes (id, nombre) VALUES ('demo', 'Demo');"
-curl.exe -si -F clienteId=demo -F file=@postman/archivos/chico.pdf $API
-curl.exe -s "${API}?clienteId=demo"
-$ID = ((curl.exe -s "${API}?clienteId=omint" | ConvertFrom-Json) | Where-Object filename -eq 'chico.pdf').id
-curl.exe -si -X DELETE "$API/${ID}?clienteId=demo"
+$TOKEN_DEMO = .venv\Scripts\python -c "from datetime import UTC, datetime, timedelta; import jwt; s = next(l.split('=',1)[1].strip() for l in open('.env', encoding='utf-8') if l.startswith('JWT_SECRET=')); print(jwt.encode({'clienteId': 'demo', 'exp': int((datetime.now(UTC) + timedelta(minutes=30)).timestamp())}, s, algorithm='HS256'))"
+curl.exe -si -H "Authorization: Bearer $TOKEN_DEMO" -F file=@postman/archivos/chico.pdf $API
+curl.exe -s -H "Authorization: Bearer $TOKEN_DEMO" $API
+$ID = ((curl.exe -s -H "Authorization: Bearer $TOKEN" $API | ConvertFrom-Json) | Where-Object filename -eq 'chico.pdf').id
+curl.exe -si -X DELETE -H "Authorization: Bearer $TOKEN_DEMO" "$API/$ID"
 ```
 
 `$ID` es el `documentId` del `chico.pdf` de `omint`. Los paréntesis alrededor de `ConvertFrom-Json` hacen falta en Windows PowerShell 5.1: sin ellos, el filtro no recorre la lista y `$ID` queda vacío.
@@ -191,10 +225,10 @@ curl.exe -si -X DELETE "$API/${ID}?clienteId=demo"
 Pasos de CO-12 (sigue con el `$ID` de CO-11):
 
 ```powershell
-curl.exe -si -X DELETE "$API/${ID}?clienteId=omint"
-curl.exe -si -X DELETE "$API/${ID}?clienteId=omint"
+curl.exe -si -X DELETE -H "Authorization: Bearer $TOKEN" "$API/$ID"
+curl.exe -si -X DELETE -H "Authorization: Bearer $TOKEN" "$API/$ID"
 docker compose exec db psql -U postgres -d rag_db -c "select count(*) chunks from chunks where document_id = '$ID';"
-curl.exe -si -F clienteId=omint -F file=@postman/archivos/chico.pdf $API
+curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/chico.pdf $API
 ```
 
 ### Verificación en la base
@@ -221,30 +255,28 @@ O, si no importa perder lo indexado, `docker compose down -v`.
 
 ### Correr de una sola vez los casos que están en Postman
 
-Con la API levantada, desde la raíz del repo:
+Con la API levantada, desde la raíz del repo (en PowerShell, pasando `JWT_SECRET` desde `.env` sin mostrarlo):
 
-```bash
-npx newman run postman/support-rag-api.postman_collection.json -e postman/local.postman_environment.json
+```powershell
+$s = (Select-String '^JWT_SECRET=' .env).Line.Split('=',2)[1]
+npx newman run postman/support-rag-api.postman_collection.json -e postman/local.postman_environment.json --env-var "jwtSecret=$s"
 ```
 
-Cubre CO-01 a CO-04, CO-06 a CO-08, CO-09 con `grande.pdf`, CO-10 y CO-12 (sin el conteo de chunks), con las salvedades de "(parcial)". Quedan solo manuales CO-05, CO-09 con `justo12.pdf` y CO-11. La colección borra y vuelve a subir el `chico.pdf` de `omint`, así que conviene correrla después de los casos manuales o sobre una base limpia.
+Cubre CO-01 a CO-04, CO-06 a CO-08, CO-09 con `grande.pdf`, CO-10, CO-12 (sin el conteo de chunks) y CO-13 a CO-16, con las salvedades de "(parcial)". Quedan solo manuales CO-05, CO-09 con `justo12.pdf` y CO-11. La colección borra y vuelve a subir el `chico.pdf` de `omint`, así que conviene correrla después de los casos manuales o sobre una base limpia.
 
 ### Casos de oro pendientes
 
-La autenticación por token y la consulta (`GET /api/query`) todavía no existen. Estos casos se completan, con comando y resultado exacto, en JWT-3 (token) y M2-22 (consulta):
+La consulta (`GET /api/query`) todavía no existe y se completa, con comando y resultado exacto, en M2-22:
 
 | Caso | Resultado esperado |
 |---|---|
-| Pedido sin token | 401 `UNAUTHORIZED` |
-| Token con la firma alterada o vencido | 401 |
-| Token de otro cliente | 403 o 404, según lo que se defina en JWT-0 |
 | `GET /api/query` con una pregunta como "¿cómo registro un débito?" | Devuelve chunks del documento esperado (`05-alertas-y-debitos.md`) |
 
 ## Listar y borrar documentos
 
-Por ahora el `clienteId` va como parámetro de query y se valida igual que en la subida: si falta da 400 `BAD_REQUEST` y, si no existe o está inactivo, 400 `UNKNOWN_CLIENT`. Se obtiene en un solo lugar (`app/api/cliente_actual.py`); cuando llegue el JWT, se va a leer del token.
+El `clienteId` se obtiene siempre del header `Authorization: Bearer <token>` en un único lugar (`app/api/cliente_actual.py`): si el token falta, es inválido o está vencido responde `401` (`TOKEN_MISSING`, `TOKEN_INVALID` o `TOKEN_EXPIRED` con `WWW-Authenticate: Bearer`); si el cliente no existe o está inactivo responde `400 UNKNOWN_CLIENT`.
 
-- `GET /api/documents?clienteId=omint` devuelve **200** con los documentos del cliente, del más nuevo al más viejo, sin el texto completo ni los embeddings. Si no tiene ninguno, devuelve `[]`.
+- `GET /api/documents` (con `Authorization: Bearer <token>`) devuelve **200** con los documentos del cliente, del más nuevo al más viejo, sin el texto completo ni los embeddings. Si no tiene ninguno, devuelve `[]`.
   ```json
   [
     {
@@ -257,7 +289,7 @@ Por ahora el `clienteId` va como parámetro de query y se valida igual que en la
     }
   ]
   ```
-- `DELETE /api/documents/{id}?clienteId=omint` borra el documento y sus chunks y responde **204** sin cuerpo. Si el documento no existe o es de otro cliente, responde 404 `DOCUMENT_NOT_FOUND`, sin revelar si existe para otro cliente. Si el `id` no es un UUID, responde 422 `VALIDATION_ERROR`. Después de borrarlo, volver a subir el mismo archivo da 201.
+- `DELETE /api/documents/{id}` (con `Authorization: Bearer <token>`) borra el documento y sus chunks y responde **204** sin cuerpo. Si el documento no existe o es de otro cliente, responde 404 `DOCUMENT_NOT_FOUND`, sin revelar si existe para otro cliente. Si el `id` no es un UUID, responde 422 `VALIDATION_ERROR`. Después de borrarlo, volver a subir el mismo archivo da 201.
 
 ## Métricas de base de datos
 
@@ -323,15 +355,18 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 
 | Código | Status | Cuándo pasa |
 |---|---|---|
-| `BAD_REQUEST` | 400 | Falta `clienteId` (o está vacío) o falta el archivo `file`. |
+| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents`. |
 | `EMPTY_FILE` | 400 | El archivo enviado está vacío (o el `.md` solo contiene espacios/saltos de línea). |
 | `UNSUPPORTED_FILE_TYPE` | 400 | El archivo no es `.pdf` ni `.md`. |
 | `INVALID_PDF` | 400 | El archivo `.pdf` no es un PDF válido o está corrupto. |
 | `INVALID_MD` | 400 | El archivo `.md` no es texto UTF-8 válido (por ejemplo, es binario). |
 | `PDF_WITHOUT_TEXT` | 400 | El PDF no tiene texto extraíble (por ejemplo, escaneado sin OCR). |
-| `UNKNOWN_CLIENT` | 400 | El `clienteId` no existe en la tabla `clientes` o está inactivo. |
-| `UNAUTHORIZED` | 401 | Reservado: falta autenticación (todavía no hay auth). |
-| `FORBIDDEN` | 403 | Reservado: sin permiso sobre el recurso (todavía no hay auth). |
+| `UNKNOWN_CLIENT` | 400 | El `clienteId` del token no existe en la tabla `clientes` o está inactivo. |
+| `TOKEN_MISSING` | 401 | Falta el header `Authorization: Bearer <token>` o está vacío (incluye `WWW-Authenticate: Bearer`). |
+| `TOKEN_INVALID` | 401 | Token mal formado, algoritmo distinto de `HS256` (incluido `alg: none`), firma inválida, falta `exp` o `clienteId` inválido (incluye `WWW-Authenticate: Bearer`). |
+| `TOKEN_EXPIRED` | 401 | El token tiene firma válida pero está vencido según su claim `exp` (incluye `WWW-Authenticate: Bearer`). |
+| `UNAUTHORIZED` | 401 | Error genérico de autenticación (`HTTPException` 401); los rechazos de token Bearer usan `TOKEN_MISSING`, `TOKEN_INVALID` o `TOKEN_EXPIRED`. |
+| `FORBIDDEN` | 403 | Reservado para permisos sobre recursos. |
 | `NOT_FOUND` | 404 | La ruta no existe. |
 | `DOCUMENT_NOT_FOUND` | 404 | `DELETE /api/documents/{id}`: el documento no existe o es de otro cliente. |
 | `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |
@@ -341,11 +376,12 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 
 ## Postman
 
-La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y tiene los casos de aceptación del MVP1, en cuatro carpetas: **Salud**, **Ingesta OK**, **Errores** y **Listar y borrar**. Cada pedido tiene tests en *Scripts > Post-response*.
+La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y tiene los casos de aceptación del MVP1, en cinco carpetas: **Salud**, **Ingesta OK**, **Token**, **Errores** y **Listar y borrar**. Cada pedido tiene tests en *Scripts > Post-response*.
 
-- Variables: `baseUrl` (`http://localhost:8000` por defecto) y `clienteId` (`omint`). Están en la colección y en el environment `postman/local.postman_environment.json`.
+- Autenticación a nivel colección: **Bearer Token** con `{{token}}` (`/health`, 404 y 405 usan `No Auth`). Un script *Pre-request* a nivel colección firma con `CryptoJS` (HS256) los tokens necesarios (`token`, `tokenAlterado`, `tokenExpirado`, `tokenClienteDesconocido`) cuando `jwtSecret` está cargado en el environment local.
+- Variables: `baseUrl` (`http://localhost:8000`), `clienteId` (`omint`), `jwtSecret` y `token`. En `postman/local.postman_environment.json` tanto `jwtSecret` como `token` están vacíos: nunca se versionan secretos ni tokens reales.
 - Archivos de prueba: `postman/archivos/` (PDF con texto, PDF sin texto, `.md`, `.txt` y un archivo vacío). Las rutas son relativas a la raíz del repo.
-- El archivo de 13 MB para el caso 413 **no se versiona**. Generarlo desde la raíz del repo antes de correr la colección:
+- El archivo de 13 MB para los casos de 413 y de 13 MB sin token **no se versiona**. Generarlo desde la raíz del repo antes de correr la colección:
 
 ```powershell
 fsutil file createnew postman\archivos\grande.pdf 13631488
@@ -357,20 +393,22 @@ En Linux/macOS: `truncate -s 13M postman/archivos/grande.pdf`.
 
 1. Levantar la API con `docker compose up --build -d`.
 2. En Postman: **Import** y elegir `postman/support-rag-api.postman_collection.json` y `postman/local.postman_environment.json`.
-3. En **Settings > General > Working directory**, poner la carpeta del repo, para que encuentre los archivos de `postman/archivos/`.
-4. Seleccionar el environment **support-rag-api local** y correr la colección con **Run collection**, en orden: "PDF repetido" usa el `documentId` que guarda "PDF válido".
+3. En el environment **support-rag-api local**, pegar el `JWT_SECRET` de tu `.env` **solo en el *Current Value*** de `jwtSecret` (nunca en *Initial Value* ni en el JSON del repo). Si preferís probar un pedido suelto con un token manual, dejá `jwtSecret` vacío y pegá el JWT en el *Current Value* de `token`.
+4. En **Settings > General > Working directory**, poner la carpeta del repo, para que encuentre los archivos de `postman/archivos/`.
+5. Seleccionar el environment **support-rag-api local** y correr la colección con **Run collection**, en orden: "PDF repetido" usa el `documentId` que guarda "PDF válido".
 
 ### Correr con newman
 
-Desde la raíz del repo, con la API levantada:
+Desde la raíz del repo, con la API levantada (en PowerShell, pasando `JWT_SECRET` desde `.env` sin mostrarlo):
 
-```bash
-npx newman run postman/support-rag-api.postman_collection.json -e postman/local.postman_environment.json
+```powershell
+$s = (Select-String '^JWT_SECRET=' .env).Line.Split('=',2)[1]
+npx newman run postman/support-rag-api.postman_collection.json -e postman/local.postman_environment.json --env-var "jwtSecret=$s"
 ```
 
 ## Clientes
 
-`POST /api/documents` solo acepta un `clienteId` que exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responde 400 `UNKNOWN_CLIENT` y no guarda nada. `documents.client_id` tiene clave foránea a `clientes.id`.
+Todos los endpoints protegidos (`POST`, `GET` y `DELETE /api/documents`) validan que el `clienteId` del token exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responden 400 `UNKNOWN_CLIENT` y no guardan ni modifican nada. `documents.client_id` tiene clave foránea a `clientes.id`.
 
 - La tabla se crea sola al levantar la API y se carga el cliente `omint` (`OMINT`, activo). La carga es idempotente: levantar varias veces no lo duplica.
 - No hay endpoints para administrar clientes. Para agregar uno a mano:
