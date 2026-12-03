@@ -282,6 +282,7 @@ def test_load_sentence_transformer_cachea_modelo(
 
 def test_post_documents_devuelve_500_generico_si_fallan_embeddings(
     client: TestClient,
+    auth_headers,
     db_falsa: MagicMock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -303,7 +304,7 @@ def test_post_documents_devuelve_500_generico_si_fallan_embeddings(
 
     respuesta = client.post(
         "/api/documents",
-        data={"clienteId": "cliente-demo"},
+        headers=auth_headers("cliente-demo"),
         files={"file": ("manual.pdf", b"%PDF-1.4 contenido", "application/pdf")},
     )
 

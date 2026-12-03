@@ -90,6 +90,7 @@ def test_ingesta_md_solo_espacios_lanza_md_without_text_error(
 
 def test_post_documents_md_solo_espacios_devuelve_400_empty_file(
     client: TestClient,
+    auth_headers,
     db_falsa: MagicMock,
 ) -> None:
     """POST /api/documents con .md solo de espacios responde 400 EMPTY_FILE sin mencionar PDF."""
@@ -97,7 +98,7 @@ def test_post_documents_md_solo_espacios_devuelve_400_empty_file(
 
     respuesta = client.post(
         "/api/documents",
-        data={"clienteId": "omint"},
+        headers=auth_headers("omint"),
         files={"file": ("espacios.md", b"   \n\t\r\n  ", "text/markdown")},
     )
 
@@ -234,6 +235,7 @@ def test_md_seccion_larga_respeta_chunk_size_overlap_y_no_corta_palabras() -> No
 
 def test_ingesta_md_con_secciones_h2_persiste_documento_y_chunks_por_seccion(
     client: TestClient,
+    auth_headers,
     db_falsa: MagicMock,
 ) -> None:
     """POST /api/documents con .md multiparte guarda content completo y chunks por sección `##`."""
@@ -249,7 +251,7 @@ def test_ingesta_md_con_secciones_h2_persiste_documento_y_chunks_por_seccion(
 
     respuesta = client.post(
         "/api/documents",
-        data={"clienteId": "omint"},
+        headers=auth_headers("omint"),
         files={"file": ("manual_atencion.md", md_bytes, "text/markdown")},
     )
 

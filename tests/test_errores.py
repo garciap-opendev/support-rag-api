@@ -25,53 +25,59 @@ def _assert_formato_error(respuesta, status: int, codigo: str) -> dict:
 # --- 422 ---------------------------------------------------------------------
 
 
-def test_422_validacion_indica_el_campo(client: TestClient) -> None:
+def test_422_validacion_indica_el_campo(client: TestClient, auth_headers) -> None:
     """Si `file` llega como texto en vez de archivo -> 422 VALIDATION_ERROR nombrando el campo."""
     respuesta = client.post(
         "/api/documents",
-        data={"clienteId": "cliente-demo", "file": "no-soy-un-archivo"},
+        headers=auth_headers("cliente-demo"),
+        data={"file": "no-soy-un-archivo"},
     )
 
     cuerpo = _assert_formato_error(respuesta, 422, "VALIDATION_ERROR")
     assert "'file'" in cuerpo["mensaje"]
 
 
+# --- 401 ---------------------------------------------------------------------
+
+
+def test_401_sin_token(client: TestClient) -> None:
+    """POST sin header Authorization -> 401 TOKEN_MISSING con WWW-Authenticate."""
+    respuesta = client.post("/api/documents", files={"file": PDF_FALSO})
+
+    _assert_formato_error(respuesta, 401, "TOKEN_MISSING")
+    assert respuesta.headers.get("www-authenticate") == "Bearer"
+
+
 # --- 400 ---------------------------------------------------------------------
 
 
-def test_400_sin_cliente_id(client: TestClient) -> None:
-    """POST sin clienteId -> 400 BAD_REQUEST."""
-    respuesta = client.post("/api/documents", files={"file": PDF_FALSO})
-
-    cuerpo = _assert_formato_error(respuesta, 400, "BAD_REQUEST")
-    assert "clienteId" in cuerpo["mensaje"]
-
-
-def test_400_sin_archivo(client: TestClient) -> None:
+def test_400_sin_archivo(client: TestClient, auth_headers) -> None:
     """POST sin archivo -> 400 BAD_REQUEST."""
-    respuesta = client.post("/api/documents", data={"clienteId": "cliente-demo"})
+    respuesta = client.post("/api/documents", headers=auth_headers("cliente-demo"))
 
     _assert_formato_error(respuesta, 400, "BAD_REQUEST")
 
 
-def test_400_archivo_vacio(client: TestClient) -> None:
+def test_400_archivo_vacio(client: TestClient, auth_headers) -> None:
     """POST con archivo vacío -> 400 EMPTY_FILE."""
     respuesta = client.post(
         "/api/documents",
-        data={"clienteId": "cliente-demo"},
+        headers=auth_headers("cliente-demo"),
         files={"file": ("vacio.pdf", b"", "application/pdf")},
     )
 
     _assert_formato_error(respuesta, 400, "EMPTY_FILE")
 
 
-def test_400_pdf_invalido(client: TestClient, db_falsa: MagicMock) -> None:
+def test_400_pdf_invalido(
+    client: TestClient, db_falsa: MagicMock, auth_headers
+) -> None:
     """POST con un archivo que no es PDF -> 400 INVALID_PDF."""
     db_falsa.scalar.return_value = None  # documento no indexado previamente
 
     respuesta = client.post(
         "/api/documents",
-        data={"clienteId": "cliente-demo"},
+        headers=auth_headers("cliente-demo"),
         files={"file": ("notas.pdf", b"esto no es un pdf", "application/pdf")},
     )
 
@@ -79,7 +85,10 @@ def test_400_pdf_invalido(client: TestClient, db_falsa: MagicMock) -> None:
 
 
 def test_400_pdf_sin_texto(
-    client: TestClient, db_falsa: MagicMock, monkeypatch: pytest.MonkeyPatch
+    client: TestClient,
+    db_falsa: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    auth_headers,
 ) -> None:
     """POST con un PDF sin texto extraíble -> 400 PDF_WITHOUT_TEXT (antes era 500)."""
     db_falsa.scalar.return_value = None
@@ -90,7 +99,7 @@ def test_400_pdf_sin_texto(
     monkeypatch.setattr("app.services.ingestion.extract_text_from_pdf", _sin_texto)
 
     respuesta = client.post(
-        "/api/documents", data={"clienteId": "cliente-demo"}, files={"file": PDF_FALSO}
+        "/api/documents", headers=auth_headers("cliente-demo"), files={"file": PDF_FALSO}
     )
 
     _assert_formato_error(respuesta, 400, "PDF_WITHOUT_TEXT")

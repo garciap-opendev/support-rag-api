@@ -1,33 +1,17 @@
 """Listar y borrar documentos de un cliente (#22)."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
-import jwt
 import pytest
 from sqlalchemy.sql.dml import Delete
 
-from app.api.cliente_actual import resolver_cliente_id
-from app.config import settings
-from app.errors import ApiError
 from app.models import Chunk, Cliente, Document
 from app.services.documentos import DocumentoNoEncontradoError, borrar_documento
 
 PDF = b"%PDF-1.4 contenido"
-
-
-def _auth_headers(cliente_id: str) -> dict[str, str]:
-    token = jwt.encode(
-        {
-            "clienteId": cliente_id,
-            "exp": int((datetime.now(UTC) + timedelta(minutes=15)).timestamp()),
-        },
-        settings.jwt_secret.get_secret_value(),
-        algorithm=settings.jwt_algorithm,
-    )
-    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture
@@ -60,7 +44,7 @@ def _deletes(db: MagicMock) -> list[Delete]:
 
 
 def test_listar_devuelve_documentos_del_cliente(
-    client: TestClient, cliente_activo: MagicMock
+    client: TestClient, auth_headers, cliente_activo: MagicMock
 ) -> None:
     nuevo, viejo = uuid4(), uuid4()
     cliente_activo.execute.return_value.all.return_value = [
@@ -68,7 +52,7 @@ def test_listar_devuelve_documentos_del_cliente(
         (viejo, "viejo.pdf", "a" * 64, "upload", 5, datetime(2026, 12, 1, tzinfo=UTC)),
     ]
 
-    respuesta = client.get("/api/documents", headers=_auth_headers(" omint "))
+    respuesta = client.get("/api/documents", headers=auth_headers(" omint "))
 
     assert respuesta.status_code == 200
     cuerpo = respuesta.json()
@@ -85,11 +69,11 @@ def test_listar_devuelve_documentos_del_cliente(
 
 
 def test_listar_consulta_filtra_por_cliente_ordena_y_no_trae_content(
-    client: TestClient, cliente_activo: MagicMock
+    client: TestClient, auth_headers, cliente_activo: MagicMock
 ) -> None:
     cliente_activo.execute.return_value.all.return_value = []
 
-    client.get("/api/documents", headers=_auth_headers("omint"))
+    client.get("/api/documents", headers=auth_headers("omint"))
 
     consulta = cliente_activo.execute.call_args.args[0]
     sql = str(consulta.compile(compile_kwargs={"literal_binds": True}))
@@ -101,11 +85,11 @@ def test_listar_consulta_filtra_por_cliente_ordena_y_no_trae_content(
 
 
 def test_listar_vacio_devuelve_lista_vacia(
-    client: TestClient, cliente_activo: MagicMock
+    client: TestClient, auth_headers, cliente_activo: MagicMock
 ) -> None:
     cliente_activo.execute.return_value.all.return_value = []
 
-    respuesta = client.get("/api/documents", headers=_auth_headers("omint"))
+    respuesta = client.get("/api/documents", headers=auth_headers("omint"))
 
     assert respuesta.status_code == 200
     assert respuesta.json() == []
@@ -122,10 +106,12 @@ def test_listar_sin_token_401(
     cliente_activo.execute.assert_not_called()
 
 
-def test_listar_cliente_desconocido_400(client: TestClient, db_falsa: MagicMock) -> None:
+def test_listar_cliente_desconocido_400(
+    client: TestClient, auth_headers, db_falsa: MagicMock
+) -> None:
     _cliente_desconocido(db_falsa)
 
-    respuesta = client.get("/api/documents", headers=_auth_headers("nadie"))
+    respuesta = client.get("/api/documents", headers=auth_headers("nadie"))
 
     cuerpo = _assert_error(respuesta, 400, "UNKNOWN_CLIENT")
     assert "nadie" in cuerpo["mensaje"]
@@ -136,12 +122,12 @@ def test_listar_cliente_desconocido_400(client: TestClient, db_falsa: MagicMock)
 
 
 def test_borrar_ok_204_borra_chunks_y_documento(
-    client: TestClient, cliente_activo: MagicMock
+    client: TestClient, auth_headers, cliente_activo: MagicMock
 ) -> None:
     documento = uuid4()
     cliente_activo.scalar.return_value = documento
 
-    respuesta = client.delete(f"/api/documents/{documento}", headers=_auth_headers("omint"))
+    respuesta = client.delete(f"/api/documents/{documento}", headers=auth_headers("omint"))
 
     assert respuesta.status_code == 204
     assert respuesta.content == b""
@@ -150,10 +136,12 @@ def test_borrar_ok_204_borra_chunks_y_documento(
     cliente_activo.commit.assert_called_once()
 
 
-def test_borrar_inexistente_404(client: TestClient, cliente_activo: MagicMock) -> None:
+def test_borrar_inexistente_404(
+    client: TestClient, auth_headers, cliente_activo: MagicMock
+) -> None:
     cliente_activo.scalar.return_value = None
 
-    respuesta = client.delete(f"/api/documents/{uuid4()}", headers=_auth_headers("omint"))
+    respuesta = client.delete(f"/api/documents/{uuid4()}", headers=auth_headers("omint"))
 
     cuerpo = _assert_error(respuesta, 404, "DOCUMENT_NOT_FOUND")
     assert cuerpo["mensaje"] == "El documento no existe."
@@ -162,12 +150,12 @@ def test_borrar_inexistente_404(client: TestClient, cliente_activo: MagicMock) -
 
 
 def test_borrar_de_otro_cliente_404_igual_que_inexistente(
-    client: TestClient, cliente_activo: MagicMock
+    client: TestClient, auth_headers, cliente_activo: MagicMock
 ) -> None:
     """La búsqueda filtra por id Y cliente: el de otro cliente no aparece y da el mismo 404."""
     cliente_activo.scalar.return_value = None
 
-    respuesta = client.delete(f"/api/documents/{uuid4()}", headers=_auth_headers("otro"))
+    respuesta = client.delete(f"/api/documents/{uuid4()}", headers=auth_headers("otro"))
 
     cuerpo = _assert_error(respuesta, 404, "DOCUMENT_NOT_FOUND")
     assert cuerpo["mensaje"] == "El documento no existe."
@@ -177,8 +165,10 @@ def test_borrar_de_otro_cliente_404_igual_que_inexistente(
     assert _deletes(cliente_activo) == []
 
 
-def test_borrar_id_que_no_es_uuid_422(client: TestClient, cliente_activo: MagicMock) -> None:
-    respuesta = client.delete("/api/documents/no-es-uuid", headers=_auth_headers("omint"))
+def test_borrar_id_que_no_es_uuid_422(
+    client: TestClient, auth_headers, cliente_activo: MagicMock
+) -> None:
+    respuesta = client.delete("/api/documents/no-es-uuid", headers=auth_headers("omint"))
 
     cuerpo = _assert_error(respuesta, 422, "VALIDATION_ERROR")
     assert "document_id" in cuerpo["mensaje"]
@@ -193,23 +183,25 @@ def test_borrar_sin_token_401(client: TestClient, cliente_activo: MagicMock) -> 
     cliente_activo.scalar.assert_not_called()
 
 
-def test_borrar_cliente_desconocido_400(client: TestClient, db_falsa: MagicMock) -> None:
+def test_borrar_cliente_desconocido_400(
+    client: TestClient, auth_headers, db_falsa: MagicMock
+) -> None:
     _cliente_desconocido(db_falsa)
 
-    respuesta = client.delete(f"/api/documents/{uuid4()}", headers=_auth_headers("nadie"))
+    respuesta = client.delete(f"/api/documents/{uuid4()}", headers=auth_headers("nadie"))
 
     _assert_error(respuesta, 400, "UNKNOWN_CLIENT")
     db_falsa.scalar.assert_not_called()
 
 
 def test_resubir_despues_de_borrar_da_201(
-    client: TestClient, cliente_activo: MagicMock
+    client: TestClient, auth_headers, cliente_activo: MagicMock
 ) -> None:
     """Tras borrar, la búsqueda por hash no encuentra nada y la ingesta crea un documento nuevo."""
     documento = uuid4()
     cliente_activo.scalar.return_value = documento
     assert client.delete(
-        f"/api/documents/{documento}", headers=_auth_headers("omint")
+        f"/api/documents/{documento}", headers=auth_headers("omint")
     ).status_code == 204
 
     cliente_activo.scalar.return_value = None  # ya no está indexado
@@ -221,7 +213,7 @@ def test_resubir_despues_de_borrar_da_201(
 
     respuesta = client.post(
         "/api/documents",
-        data={"clienteId": "omint"},
+        headers=auth_headers("omint"),
         files={"file": ("manual.md", b"# Manual\n\nTexto.\n", "text/markdown")},
     )
 
@@ -229,7 +221,7 @@ def test_resubir_despues_de_borrar_da_201(
     assert respuesta.json()["alreadyIndexed"] is False
 
 
-# --- Servicio y helper -------------------------------------------------------------------
+# --- Servicio ----------------------------------------------------------------------------
 
 
 def test_borrar_documento_servicio_no_encontrado() -> None:
@@ -253,19 +245,3 @@ def test_borrar_documento_servicio_filtra_por_id_y_cliente() -> None:
     sql = str(borrados[1].compile(compile_kwargs={"literal_binds": True}))
     assert "documents.client_id = 'omint'" in sql
     db.commit.assert_called_once()
-
-
-def test_resolver_cliente_id() -> None:
-    db = MagicMock()
-    db.get.return_value = Cliente(id="omint", nombre="OMINT", activo=True)
-    assert resolver_cliente_id(db, "  omint ") == "omint"
-
-    for valor in (None, "", "  "):
-        with pytest.raises(ApiError) as error:
-            resolver_cliente_id(db, valor)
-        assert error.value.error == "BAD_REQUEST"
-
-    db.get.return_value = Cliente(id="viejo", nombre="Viejo", activo=False)
-    with pytest.raises(ApiError) as error:
-        resolver_cliente_id(db, "viejo")
-    assert error.value.error == "UNKNOWN_CLIENT"

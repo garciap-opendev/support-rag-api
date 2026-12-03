@@ -25,9 +25,11 @@ def ingesta_falsa(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return mock
 
 
-def _subir(client: TestClient, cliente_id: str):
+def _subir(client: TestClient, auth_headers, cliente_id: str):
     return client.post(
-        "/api/documents", data={"clienteId": cliente_id}, files={"file": PDF_FALSO}
+        "/api/documents",
+        headers=auth_headers(cliente_id),
+        files={"file": PDF_FALSO},
     )
 
 
@@ -43,13 +45,13 @@ def _assert_unknown_client(respuesta, cliente_id: str) -> None:
 
 
 def test_cliente_desconocido_400_y_no_ingesta(
-    client: TestClient, db_falsa: MagicMock, ingesta_falsa: MagicMock
+    client: TestClient, auth_headers, db_falsa: MagicMock, ingesta_falsa: MagicMock
 ) -> None:
     """clienteId que no está en `clientes` -> 400 UNKNOWN_CLIENT, sin ingesta ni escrituras."""
     db_falsa.get.side_effect = None
     db_falsa.get.return_value = None
 
-    respuesta = _subir(client, "omimt")
+    respuesta = _subir(client, auth_headers, "omimt")
 
     _assert_unknown_client(respuesta, "omimt")
     ingesta_falsa.assert_not_called()
@@ -58,26 +60,26 @@ def test_cliente_desconocido_400_y_no_ingesta(
 
 
 def test_cliente_inactivo_400(
-    client: TestClient, db_falsa: MagicMock, ingesta_falsa: MagicMock
+    client: TestClient, auth_headers, db_falsa: MagicMock, ingesta_falsa: MagicMock
 ) -> None:
     """Cliente existente pero inactivo -> 400 UNKNOWN_CLIENT."""
     db_falsa.get.side_effect = None
     db_falsa.get.return_value = Cliente(id="viejo", nombre="Viejo", activo=False)
 
-    respuesta = _subir(client, "viejo")
+    respuesta = _subir(client, auth_headers, "viejo")
 
     _assert_unknown_client(respuesta, "viejo")
     ingesta_falsa.assert_not_called()
 
 
 def test_cliente_activo_pasa_a_la_ingesta(
-    client: TestClient, db_falsa: MagicMock, ingesta_falsa: MagicMock
+    client: TestClient, auth_headers, db_falsa: MagicMock, ingesta_falsa: MagicMock
 ) -> None:
     """omint activo -> pasa la validación y llega a la ingesta con ese client_id."""
     db_falsa.get.side_effect = None
     db_falsa.get.return_value = Cliente(id="omint", nombre="OMINT", activo=True)
 
-    respuesta = _subir(client, " omint ")
+    respuesta = _subir(client, auth_headers, " omint ")
 
     assert respuesta.status_code == 201
     db_falsa.get.assert_called_once_with(Cliente, "omint")
@@ -85,15 +87,17 @@ def test_cliente_activo_pasa_a_la_ingesta(
     assert ingesta_falsa.call_args.kwargs["client_id"] == "omint"
 
 
-def test_sin_archivo_se_valida_antes_que_el_cliente(
-    client: TestClient, db_falsa: MagicMock
+def test_cliente_desconocido_se_valida_antes_que_el_archivo(
+    client: TestClient, auth_headers, db_falsa: MagicMock
 ) -> None:
-    """Sin archivo -> 400 BAD_REQUEST sin consultar la base (orden de validaciones)."""
-    respuesta = client.post("/api/documents", data={"clienteId": "no-existe"})
+    """Token de cliente inexistente sin archivo -> 400 UNKNOWN_CLIENT (orden: token -> cliente -> archivo)."""
+    db_falsa.get.side_effect = None
+    db_falsa.get.return_value = None
 
-    assert respuesta.status_code == 400
-    assert respuesta.json()["error"] == "BAD_REQUEST"
-    db_falsa.get.assert_not_called()
+    respuesta = client.post("/api/documents", headers=auth_headers("no-existe"))
+
+    _assert_unknown_client(respuesta, "no-existe")
+    db_falsa.get.assert_called_once_with(Cliente, "no-existe")
 
 
 # --- Servicio reutilizable -------------------------------------------------------
