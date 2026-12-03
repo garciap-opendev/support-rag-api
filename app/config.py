@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     max_upload_mb: int = Field(12, gt=0)
     jwt_secret: SecretStr
     jwt_algorithm: str = "HS256"
+    # Una línea de log por request con consultas y bytes a la base (app/metricas_db.py).
+    metricas_db: bool = True
 
     @field_validator("jwt_algorithm")
     @classmethod
