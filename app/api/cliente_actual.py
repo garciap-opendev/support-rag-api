@@ -3,9 +3,6 @@
 La dependencia `cliente_id_actual` valida el header `Authorization: Bearer <token>`
 (JWT HS256), extrae `clienteId` del payload y verifica que el cliente exista y esté
 activo en la tabla `clientes`.
-
-`resolver_cliente_id` se mantiene temporalmente para compatibilidad con
-`POST /api/documents` hasta su migración en JWT-3.
 """
 
 from fastapi import Depends, Header, status
@@ -22,9 +19,6 @@ from app.database import get_db
 from app.errors import ApiError, ErrorCode
 from app.services.clientes import ClienteDesconocidoError, obtener_cliente_activo
 
-MENSAJE_CLIENTE_OBLIGATORIO = "El campo 'clienteId' es obligatorio y no puede estar vacío."
-
-
 def _validar_cliente_activo(db: Session, cliente_id: str) -> str:
     """Verifica que el cliente exista y esté activo; si no, lanza 400 UNKNOWN_CLIENT."""
     try:
@@ -34,20 +28,6 @@ def _validar_cliente_activo(db: Session, cliente_id: str) -> str:
             status.HTTP_400_BAD_REQUEST, ErrorCode.UNKNOWN_CLIENT, str(exc)
         ) from exc
     return cliente_id
-
-
-def resolver_cliente_id(db: Session, valor: str | None) -> str:
-    """Valida el clienteId recibido y lo devuelve sin espacios.
-
-    Sin valor -> 400 BAD_REQUEST. Cliente inexistente o inactivo -> 400 UNKNOWN_CLIENT.
-    """
-    if valor is None or not valor.strip():
-        raise ApiError(
-            status.HTTP_400_BAD_REQUEST,
-            ErrorCode.BAD_REQUEST,
-            MENSAJE_CLIENTE_OBLIGATORIO,
-        )
-    return _validar_cliente_activo(db, valor.strip())
 
 
 def resolver_cliente_id_desde_token(

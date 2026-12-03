@@ -3,12 +3,12 @@ import logging
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 
-from app.api.cliente_actual import MENSAJE_CLIENTE_OBLIGATORIO, resolver_cliente_id
+from app.api.cliente_actual import cliente_id_actual
 from app.config import settings
 from app.database import get_db
 from app.errors import MENSAJE_ERROR_INTERNO, ApiError, ErrorCode
@@ -78,7 +78,7 @@ def _log_ingesta(
 
 
 class _DocumentIngestionRoute(APIRoute):
-    """Registra también errores 422 de validación antes de entrar al endpoint."""
+    """Registra también errores (401/400/422/500) ocurridos antes de entrar al endpoint."""
 
     def get_route_handler(
         self,
@@ -87,6 +87,7 @@ class _DocumentIngestionRoute(APIRoute):
 
         async def custom_route_handler(request: Request) -> Response:
             inicio = time.perf_counter()
+            request.state.ingesta_logueada = False
             try:
                 return await original_route_handler(request)
             except RequestValidationError:
@@ -99,6 +100,30 @@ class _DocumentIngestionRoute(APIRoute):
                     codigo=422,
                     duracion_ms=duracion_ms,
                 )
+                raise
+            except ApiError as exc:
+                if not getattr(request.state, "ingesta_logueada", False):
+                    duracion_ms = (time.perf_counter() - inicio) * 1000
+                    _log_ingesta(
+                        cliente_id="-",
+                        archivo="-",
+                        fragmentos=0,
+                        estado="error",
+                        codigo=exc.status_code,
+                        duracion_ms=duracion_ms,
+                    )
+                raise
+            except Exception:
+                if not getattr(request.state, "ingesta_logueada", False):
+                    duracion_ms = (time.perf_counter() - inicio) * 1000
+                    _log_ingesta(
+                        cliente_id="-",
+                        archivo="-",
+                        fragmentos=0,
+                        estado="error",
+                        codigo=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        duracion_ms=duracion_ms,
+                    )
                 raise
 
         return custom_route_handler
@@ -128,35 +153,27 @@ def _leer_con_limite(file: UploadFile, max_mb: int) -> bytes:
 
 @router.post("/documents", response_model=DocumentIngestionResponse)
 def upload_document(
+    request: Request,
     response: Response,
-    clienteId: str | None = Form(default=None),
+    cliente_id: str = Depends(cliente_id_actual),
     file: UploadFile | None = File(default=None),
     db: Session = Depends(get_db),
 ) -> DocumentIngestionResponse:
-    """Ingest a PDF document for a given client."""
+    """Ingest a PDF or Markdown document for the authenticated client."""
     inicio = time.perf_counter()
-    cliente_log = _sanitizar_valor_log(clienteId)
+    cliente_log = _sanitizar_valor_log(cliente_id)
     archivo_log = _sanitizar_valor_log(file.filename if file is not None else None)
     fragmentos = 0
     estado = "error"
     codigo_http = status.HTTP_500_INTERNAL_SERVER_ERROR
 
     try:
-        if clienteId is None or not clienteId.strip():
-            raise ApiError(
-                status.HTTP_400_BAD_REQUEST,
-                ErrorCode.BAD_REQUEST,
-                MENSAJE_CLIENTE_OBLIGATORIO,
-            )
-
         if file is None or not file.filename or not file.filename.strip():
             raise ApiError(
                 status.HTTP_400_BAD_REQUEST,
                 ErrorCode.BAD_REQUEST,
                 "Debe adjuntar un archivo PDF válido.",
             )
-
-        cliente_id = resolver_cliente_id(db, clienteId)
 
         # Tipo por extensión: solo mira el nombre, así se rechaza antes de leer el archivo.
         try:
@@ -237,6 +254,7 @@ def upload_document(
         estado = "error"
         raise
     finally:
+        request.state.ingesta_logueada = True
         duracion_ms = (time.perf_counter() - inicio) * 1000
         _log_ingesta(
             cliente_id=cliente_log,
