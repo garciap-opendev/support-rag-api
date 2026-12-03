@@ -21,6 +21,9 @@ class ErrorCode(StrEnum):
     UNSUPPORTED_FILE_TYPE = "UNSUPPORTED_FILE_TYPE"
     PDF_WITHOUT_TEXT = "PDF_WITHOUT_TEXT"
     UNKNOWN_CLIENT = "UNKNOWN_CLIENT"
+    TOKEN_MISSING = "TOKEN_MISSING"
+    TOKEN_INVALID = "TOKEN_INVALID"
+    TOKEN_EXPIRED = "TOKEN_EXPIRED"
     UNAUTHORIZED = "UNAUTHORIZED"
     FORBIDDEN = "FORBIDDEN"
     NOT_FOUND = "NOT_FOUND"
@@ -57,11 +60,18 @@ _HTTP_STATUS_A_ERROR: dict[int, tuple[ErrorCode, str]] = {
 class ApiError(Exception):
     """Error de negocio que se devuelve al cliente con status, código y mensaje."""
 
-    def __init__(self, status_code: int, error: ErrorCode, mensaje: str) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        error: ErrorCode,
+        mensaje: str,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(mensaje)
         self.status_code = status_code
         self.error = error
         self.mensaje = mensaje
+        self.headers = headers
 
 
 def error_response(
@@ -80,7 +90,7 @@ def error_response(
 
 async def api_error_handler(_request: Request, exc: ApiError) -> JSONResponse:
     """ApiError -> su status con `{error, mensaje}`."""
-    return error_response(exc.status_code, exc.error, exc.mensaje)
+    return error_response(exc.status_code, exc.error, exc.mensaje, headers=exc.headers)
 
 
 async def http_exception_handler(
