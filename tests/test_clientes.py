@@ -157,20 +157,12 @@ def test_carga_inicial_inserta_omint_de_forma_idempotente() -> None:
     assert {"id": "omint", "nombre": "OMINT"} in parametros
 
 
-def test_init_db_aplica_migraciones_y_despues_carga_clientes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """init_db aplica las migraciones (upgrade head) y después carga los clientes iniciales."""
+def test_init_db_carga_clientes_despues_de_create_all(monkeypatch: pytest.MonkeyPatch) -> None:
+    """init_db crea las tablas y después carga los clientes iniciales."""
     orden: list[str] = []
     monkeypatch.setattr(database, "engine", MagicMock())
     monkeypatch.setattr(
-        database, "inspect", lambda _conn: MagicMock(get_table_names=lambda: [])
-    )
-    monkeypatch.setattr(
-        database.command, "stamp", lambda _cfg, rev: orden.append(f"stamp {rev}")
-    )
-    monkeypatch.setattr(
-        database.command, "upgrade", lambda _cfg, rev: orden.append(f"upgrade {rev}")
+        database.Base.metadata, "create_all", lambda **_: orden.append("create_all")
     )
     monkeypatch.setattr(
         database, "cargar_clientes_iniciales", lambda _conn: orden.append("clientes")
@@ -178,4 +170,4 @@ def test_init_db_aplica_migraciones_y_despues_carga_clientes(
 
     database.init_db()
 
-    assert orden == ["upgrade head", "clientes"]
+    assert orden == ["create_all", "clientes"]
