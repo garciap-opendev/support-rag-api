@@ -14,11 +14,31 @@ from unittest.mock import MagicMock  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 import jwt  # noqa: E402
 import pytest  # noqa: E402
+from sqlalchemy import create_engine, text  # noqa: E402
+from sqlalchemy.engine import Engine  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
 from app.config import settings  # noqa: E402
-from app.database import get_db  # noqa: E402
+from app.database import (  # noqa: E402
+    aplicar_migraciones,
+    cargar_clientes_iniciales,
+    get_db,
+)
 from app.main import app  # noqa: E402
+from app.metricas_db import registrar_listeners  # noqa: E402
 from app.models import Cliente  # noqa: E402
+
+
+def _url_base_integracion() -> str:
+    """Devuelve la URL de Postgres para tests de integración (`TEST_DATABASE_URL` o `DATABASE_URL`)."""
+    return os.environ.get("TEST_DATABASE_URL") or settings.database_url
+
+
+def _limpiar_tablas_integracion(engine: Engine) -> None:
+    """Vacía los datos de negocio y restaura los clientes iniciales entre tests."""
+    with engine.begin() as conn:
+        conn.execute(text("TRUNCATE TABLE chunks, documents, clientes CASCADE"))
+        cargar_clientes_iniciales(conn)
 
 
 @pytest.fixture
@@ -61,3 +81,77 @@ def client(db_falsa: MagicMock) -> Generator[TestClient, None, None]:
     yield TestClient(app)
     # Limpia los reemplazos para no afectar otros tests.
     app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="session")
+def engine_integracion() -> Generator[Engine, None, None]:
+    """Engine real contra PostgreSQL + pgvector con las migraciones de Alembic aplicadas.
+
+    Solo se inicializa en tests que solicitan fixtures de integración (no afecta unitarios).
+    """
+    engine = create_engine(_url_base_integracion(), pool_pre_ping=True)
+    registrar_listeners(engine)
+    try:
+        with engine.begin() as conn:
+            aplicar_migraciones(conn)
+        yield engine
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def db_integracion(engine_integracion: Engine) -> Generator[Session, None, None]:
+    """Sesión SQLAlchemy real contra Postgres, con tablas limpias antes y después de cada test."""
+    _limpiar_tablas_integracion(engine_integracion)
+    session_factory = sessionmaker(
+        bind=engine_integracion, autocommit=False, autoflush=False
+    )
+    db = session_factory()
+    try:
+        yield db
+    finally:
+        db.close()
+        _limpiar_tablas_integracion(engine_integracion)
+
+
+@pytest.fixture
+def client_integracion(
+    engine_integracion: Engine,
+    db_integracion: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Generator[TestClient, None, None]:
+    """TestClient HTTP conectado a PostgreSQL real con embeddings deterministas (`fake`)."""
+    del db_integracion  # garantiza limpieza y clientes iniciales antes y después del test
+    monkeypatch.setattr(settings, "embedding_provider", "fake")
+    session_factory = sessionmaker(
+        bind=engine_integracion, autocommit=False, autoflush=False
+    )
+
+    def _get_db_integracion() -> Generator[Session, None, None]:
+        db = session_factory()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _get_db_integracion
+    try:
+        # Sin "with": las migraciones ya corrieron en engine_integracion (evita usar app.database.engine).
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def crear_cliente(db_integracion: Session) -> Callable[..., Cliente]:
+    """Inserta un cliente en la base real de integración y hace commit."""
+
+    def _crear(
+        cliente_id: str, nombre: str | None = None, activo: bool = True
+    ) -> Cliente:
+        cliente = Cliente(id=cliente_id, nombre=nombre or cliente_id, activo=activo)
+        db_integracion.add(cliente)
+        db_integracion.commit()
+        return cliente
+
+    return _crear

@@ -180,13 +180,58 @@ Ingesta POST /api/documents clienteId=cliente-demo archivo=manual.pdf fragmentos
 
 ## Correr los tests
 
+El proyecto separa los **tests unitarios** (sin base de datos real) de los **tests de integración** (`tests/integracion/`, marcados con `@pytest.mark.integracion` contra PostgreSQL + `pgvector`). `pytest.ini` excluye `integracion` por defecto (`addopts = -m "not integracion"`).
+
+### Tests unitarios (sin Postgres)
+
+No necesitan la base levantada ni descargar el modelo de embeddings: usan una sesión simulada (`db_falsa`) y el proveedor `fake` / mocks.
+
 ```bash
-docker compose run --rm api pytest -v
+docker compose run --rm --no-deps -e EMBEDDING_PROVIDER=fake api pytest -v
 ```
 
-Los tests no necesitan la base de datos levantada ni descargar el modelo de embeddings: usan una sesión simulada y el proveedor `fake` / mocks por defecto.
+Sin Docker (Python 3.12): `pip install -r requirements.txt` y luego `pytest -v` (o explícitamente `pytest -m "not integracion" -v`).
 
-Sin Docker (Python 3.12): `pip install -r requirements.txt` y después `pytest -v`. Los mismos tests corren en GitHub Actions en cada PR hacia `dev`/`main` (ver `.github/workflows/tests.yml`).
+### Tests de integración (PostgreSQL + `pgvector`)
+
+Corren contra una base PostgreSQL real con `pgvector`, aplican las migraciones de Alembic (`alembic upgrade head`) y limpian las tablas (`TRUNCATE TABLE chunks, documents, clientes CASCADE`, restaurando el cliente inicial `omint`) antes y después de cada test. Usan `EMBEDDING_PROVIDER=fake` para mantener la suite rápida y determinista mientras validan vectores reales de dimensión 384 en `pgvector`.
+
+> **Ojo:** Nunca apuntes `TEST_DATABASE_URL` (ni `DATABASE_URL`) a tu base de desarrollo (`rag_db`) ni a Neon al correr `-m integracion`, porque el fixture vacía `chunks`, `documents` y `clientes` entre tests.
+
+Con Docker Compose, creando una base dedicada `rag_test` dentro del servicio `db` (sin tocar `rag_db`):
+
+```bash
+docker compose up -d db
+docker compose exec db psql -U postgres -c "CREATE DATABASE rag_test;"
+docker compose run --rm -e TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_test api pytest -m integracion -v
+```
+
+(`CREATE DATABASE rag_test;` solo hace falta la primera vez.)
+
+Para correr **todos los tests juntos** (unitarios + integración) contra esa misma base de pruebas:
+
+```bash
+docker compose run --rm -e EMBEDDING_PROVIDER=fake -e TEST_DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_test api pytest -m "integracion or not integracion" -v
+```
+
+Sin Docker (con Postgres + `pgvector` accesible en `localhost:5432` y la base `rag_test` creada):
+
+```powershell
+$env:TEST_DATABASE_URL = "postgresql+psycopg://postgres:postgres@localhost:5432/rag_test"
+pytest -m integracion -v
+```
+
+### CI (GitHub Actions y prueba local con `act`)
+
+En cada PR o push hacia `dev`/`main`, `.github/workflows/tests.yml` levanta un servicio `pgvector/pgvector:pg16` con healthcheck y ejecuta:
+1. `pytest -m "not integracion" -v` (unitarios, sin depender de Postgres).
+2. `pytest -m integracion -v` (integración contra `rag_test` en Postgres + `pgvector`).
+
+Si tenés [`act`](https://github.com/nektos/act) instalado junto a Docker, podés reproducir el workflow de PR localmente desde la raíz del repo con:
+
+```bash
+act pull_request
+```
 
 ## Casos de oro
 
