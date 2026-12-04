@@ -168,7 +168,7 @@ Sin Docker (Python 3.12): `pip install -r requirements.txt` y luego `pytest -v` 
 
 ### Tests de integración (PostgreSQL + `pgvector`)
 
-Corren contra una base PostgreSQL real con `pgvector`, aplican las migraciones de Alembic (`alembic upgrade head`) y limpian las tablas (`TRUNCATE TABLE chunks, documents, clientes CASCADE`, restaurando el cliente inicial `omint`) antes y después de cada test. Usan `EMBEDDING_PROVIDER=fake` para mantener la suite rápida y determinista mientras validan vectores reales de dimensión 384 en `pgvector`.
+Corren contra una base PostgreSQL real con `pgvector`, crean las tablas con `create_all` (igual que la API al arrancar) y limpian las tablas (`TRUNCATE TABLE chunks, documents, clientes CASCADE`, restaurando el cliente inicial `omint`) antes y después de cada test. Usan `EMBEDDING_PROVIDER=fake` para mantener la suite rápida y determinista mientras validan vectores reales de dimensión 384 en `pgvector`.
 
 > **Ojo:** Nunca apuntes `TEST_DATABASE_URL` (ni `DATABASE_URL`) a tu base de desarrollo (`rag_db`) ni a Neon al correr `-m integracion`, porque el fixture vacía `chunks`, `documents` y `clientes` entre tests.
 

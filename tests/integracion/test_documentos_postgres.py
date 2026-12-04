@@ -1,4 +1,4 @@
-"""Tests de integración contra PostgreSQL + pgvector real (migraciones Alembic).
+"""Tests de integración contra PostgreSQL + pgvector real (tablas creadas con create_all).
 
 Se ejecutan con `pytest -m integracion -v` apuntando `TEST_DATABASE_URL` (o `DATABASE_URL`)
 a una base PostgreSQL de pruebas con extensión `pgvector`.
@@ -15,7 +15,6 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.database import REVISION_INICIAL
 from app.models import Chunk, Cliente, Document
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -36,15 +35,10 @@ def test_health_y_esquema_migrado_con_pgvector(
     client_integracion: TestClient,
     db_integracion: Session,
 ) -> None:
-    """/health responde 200 y el esquema migrado por Alembic tiene pgvector, HNSW y cliente inicial."""
+    """/health responde 200 y el esquema tiene pgvector, HNSW y cliente inicial."""
     respuesta = client_integracion.get("/health")
     assert respuesta.status_code == 200
     assert respuesta.json() == {"status": "ok", "database": "connected"}
-
-    revision = db_integracion.execute(
-        text("SELECT version_num FROM alembic_version")
-    ).scalar_one()
-    assert revision == REVISION_INICIAL
 
     extension_vector = db_integracion.execute(
         text("SELECT extname FROM pg_extension WHERE extname = 'vector'")
