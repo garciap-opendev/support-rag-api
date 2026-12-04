@@ -1,0 +1,73 @@
+# Set de preguntas de Omint
+
+`preguntas_omint.jsonl` es el set fijo de preguntas para evaluar la búsqueda (M2-08) y el clasificador Nivel 1 / Nivel 2 (M2-09 y M2-11). Las respuestas salen de los dos manuales de OMINT – Auditoría de Terreno, versión 3.0 del 17/11/2026: `Manual_OMINT_Auditor.pdf` (18 páginas) y `Manual_OMINT_Supervisor.pdf` (30 páginas).
+
+- **Nivel 1:** la respuesta está en los manuales. Se indica dónde: documento, página, capítulo y una cita literal.
+- **Nivel 2:** hay que abrir un ticket. Se indica el motivo.
+
+Los PDF **no se versionan** (son documentos del cliente): el set solo los nombra.
+
+## Formato
+
+Una pregunta por línea, en JSON, UTF-8 sin BOM y con LF (`.gitattributes` fuerza el LF).
+
+| Campo | Contenido |
+|---|---|
+| `id` | `"P001"`, `"P002"`… únicos y correlativos. |
+| `pregunta` | Texto como lo escribiría un usuario (voseo, sin tildes, con errores de tipeo, etc.). |
+| `nivel` | `1` (respuesta en los manuales) o `2` (ticket). |
+| `rol` | `"auditor"`, `"supervisor"` o `"ambos"`. |
+| `categoria` | Tema corto: `"debitos"`, `"dictamen"`, `"importar_censo"`, `"acceso"`… |
+| `respuestas` | Nivel 1: una entrada por cada lugar donde está la respuesta. Nivel 2: `[]`. |
+| `motivo` | Nivel 1: `null`. Nivel 2: `"pedido_accion"`, `"acceso"`, `"error_sistema"`, `"sin_informacion"` o `"fuera_de_tema"`. |
+| `notas` | Opcional. Por qué la pregunta es difícil o ambigua. Los **casos trampa** empiezan con `"Trampa:"`. |
+
+Cada entrada de `respuestas`:
+
+| Campo | Contenido |
+|---|---|
+| `documento` | Nombre exacto del PDF: es el `filename` con el que M2-08 lo sube. |
+| `paginas` | Páginas del PDF como las numera la extracción (`page_number` en `chunks`, desde 1). No es el número del índice ni el pie "3 / 17". |
+| `seccion` | Capítulo tal como figura en el índice del manual. |
+| `evidencia` | Cita literal de 8 a 25 palabras, tal como queda en `chunks.content`, entera dentro de una de las `paginas`. |
+
+- Si la respuesta está en los dos manuales, o en dos capítulos del mismo manual (por ejemplo, un capítulo y su anexo), hay una entrada por cada lugar, aunque se repita el documento.
+- **M2-08 cuenta un acierto** si un fragmento devuelto por la búsqueda contiene la `evidencia` de **cualquiera** de las entradas (comparando con los espacios normalizados). Así no depende del `CHUNK_SIZE`.
+- Los casos trampa son pedidos de acción, problemas de acceso o errores que se parecen mucho a un texto del manual. Son los que un umbral por score puede clasificar mal.
+
+## Validar el set
+
+Desde la raíz del repo, sin base ni API:
+
+```powershell
+.venv\Scripts\python -m eval.validar_preguntas
+```
+
+- Valida el formato de cada línea: campos y tipos, `id` únicos y correlativos, coherencia entre `nivel`, `motivo` y `respuestas`, documentos y capítulos existentes, evidencias de 8 a 25 palabras y que no haya preguntas repetidas.
+- Imprime un resumen: total, por nivel, por motivo, por rol, por documento y por capítulo, y la cantidad de casos trampa.
+- Sale con código 1 si hay errores. `tests/test_set_preguntas.py` corre la misma validación en pytest y en CI.
+
+Para verificar además que cada `evidencia` esté en su página, con la misma extracción que la ingesta (`extract_text_from_pdf`), pasá la carpeta de los manuales. Los PDF tienen que llamarse exactamente `Manual_OMINT_Auditor.pdf` y `Manual_OMINT_Supervisor.pdf`:
+
+```powershell
+.venv\Scripts\python -m eval.validar_preguntas --manuales C:\dev\manuales-omint
+```
+
+## Muestra para revisión
+
+Tabla Markdown con N preguntas al azar, con Nivel 1 y Nivel 2 en la misma proporción que el set. Con la misma semilla sale siempre la misma muestra:
+
+```powershell
+.venv\Scripts\python -m eval.validar_preguntas --muestra 20 --semilla 7
+```
+
+## Agregar o corregir preguntas
+
+1. Leé el texto del manual con la extracción de la ingesta, para usar el mismo texto y las mismas páginas que quedan en `chunks`:
+   ```powershell
+   .venv\Scripts\python -c "from pathlib import Path; from app.services.pdf_extractor import extract_text_from_pdf; [print(f'--- pagina {p.page_number}\n{p.text}\n') for p in extract_text_from_pdf(Path(r'C:\dev\manuales-omint\Manual_OMINT_Auditor.pdf').read_bytes())]"
+   ```
+2. Agregá la línea al final, con el `id` siguiente.
+3. Antes de etiquetar una pregunta como Nivel 2 (`acceso` o `sin_informacion`), buscá sus palabras clave en el texto: si el manual la responde, es Nivel 1. Si se parece al manual pero no la responde, explicalo en `notas`.
+4. No uses datos personales reales: si hace falta un dato, que sea claramente ficticio ("la habitación 12", "credencial 0000").
+5. Corré la validación con `--manuales`.
