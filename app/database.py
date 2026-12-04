@@ -6,7 +6,9 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from app.config import settings
 from app.metricas_db import registrar_listeners
 
-engine = create_engine(settings.database_url)
+# pool_pre_ping: antes de prestar una conexión del pool verifica que siga viva y, si la
+# base la cortó (reinicio, idle timeout de Neon), la reemplaza en lugar de dar un 500.
+engine = create_engine(settings.database_url, pool_pre_ping=True)
 # Cuenta consultas y bytes por request (ver app/metricas_db.py).
 registrar_listeners(engine)
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
