@@ -298,6 +298,8 @@ La consulta (`GET /api/query`) todavía no existe y se completa, con comando y r
 |---|---|
 | `GET /api/query` con una pregunta como "¿cómo registro un débito?" | Devuelve chunks del documento esperado (`05-alertas-y-debitos.md`) |
 
+El set de preguntas de Omint para evaluar la búsqueda y el clasificador Nivel 1 / Nivel 2, y cómo validarlo, está en [`eval/README.md`](eval/README.md).
+
 ## Listar y borrar documentos
 
 El `clienteId` se obtiene siempre del header `Authorization: Bearer <token>` en un único lugar (`app/api/cliente_actual.py`): si el token falta, es inválido o está vencido responde `401` (`TOKEN_MISSING`, `TOKEN_INVALID` o `TOKEN_EXPIRED` con `WWW-Authenticate: Bearer`); si el cliente no existe o está inactivo responde `400 UNKNOWN_CLIENT`.
