@@ -630,6 +630,10 @@
                   "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
                   "    pm.expect(cuerpo.error).to.eql(\"BAD_REQUEST\");",
                   "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje menciona los formatos .pdf y .md\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.eql(\"Debe adjuntar un archivo .pdf o .md.\");",
                   "});"
                 ]
               }
