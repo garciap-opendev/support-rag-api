@@ -20,11 +20,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
-    # Los tests actuales no necesitan Postgres: tests/conftest.py reemplaza
-    # get_db por un MagicMock y no levanta el lifespan (init_db).
-    # DATABASE_URL y JWT_SECRET se exigen al importar app.config (valores solo de test).
+    # Servicio real de PostgreSQL + pgvector para los tests de integración (`-m integracion`).
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rag_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rag_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    # EMBEDDING_PROVIDER=fake evita descargar/cargar el modelo real en CI.
+    # JWT_SECRET se exige al importar app.config (valor solo de test).
     env:
-      DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/test
       EMBEDDING_PROVIDER: fake
       JWT_SECRET: ci-test-only-jwt-secret-key-at-least-32-chars
       JWT_ALGORITHM: HS256
@@ -46,5 +60,13 @@ jobs:
           pip install --index-url https://download.pytorch.org/whl/cpu torch
           pip install -r requirements.txt
 
-      - name: Correr pytest
-        run: pytest -v
+      - name: Correr tests unitarios (sin Postgres)
+        env:
+          DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/no_existe
+        run: pytest -m "not integracion" -v
+
+      - name: Correr tests de integración (Postgres + pgvector)
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/rag_test
+          TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/rag_test
+        run: pytest -m integracion -v
