@@ -216,6 +216,11 @@ def test_el_engine_de_la_app_tiene_los_listeners() -> None:
     assert event.contains(engine_app, "after_cursor_execute", _despues_de_ejecutar)
 
 
+def test_el_engine_de_la_app_tiene_pool_pre_ping() -> None:
+    """Reconecta si la base cortó la conexión (por ejemplo, tras reiniciar Postgres)."""
+    assert engine_app.pool._pre_ping is True
+
+
 # --- Línea de log por request ---------------------------------------------------------
 
 
