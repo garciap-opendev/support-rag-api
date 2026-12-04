@@ -52,10 +52,11 @@ def test_401_sin_token(client: TestClient) -> None:
 
 
 def test_400_sin_archivo(client: TestClient, auth_headers) -> None:
-    """POST sin archivo -> 400 BAD_REQUEST."""
+    """POST sin archivo -> 400 BAD_REQUEST mencionando .pdf y .md."""
     respuesta = client.post("/api/documents", headers=auth_headers("cliente-demo"))
 
-    _assert_formato_error(respuesta, 400, "BAD_REQUEST")
+    cuerpo = _assert_formato_error(respuesta, 400, "BAD_REQUEST")
+    assert cuerpo["mensaje"] == "Debe adjuntar un archivo .pdf o .md."
 
 
 def test_400_archivo_vacio(client: TestClient, auth_headers) -> None:

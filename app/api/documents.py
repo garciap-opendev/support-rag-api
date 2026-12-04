@@ -172,7 +172,7 @@ def upload_document(
             raise ApiError(
                 status.HTTP_400_BAD_REQUEST,
                 ErrorCode.BAD_REQUEST,
-                "Debe adjuntar un archivo PDF válido.",
+                "Debe adjuntar un archivo .pdf o .md.",
             )
 
         # Tipo por extensión: solo mira el nombre, así se rechaza antes de leer el archivo.
