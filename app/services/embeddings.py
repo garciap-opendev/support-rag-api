@@ -8,6 +8,7 @@ from typing import Any
 from app.config import settings
 
 E5_PASSAGE_PREFIX = "passage: "
+E5_QUERY_PREFIX = "query: "
 
 
 class EmbeddingError(Exception):
@@ -20,6 +21,10 @@ class EmbeddingProvider(ABC):
     @abstractmethod
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         """Generate embedding vectors for a list of texts."""
+
+    @abstractmethod
+    def embed_query(self, text: str) -> list[float]:
+        """Generate an embedding vector for a query text."""
 
 
 class FakeEmbeddingProvider(EmbeddingProvider):
@@ -44,9 +49,22 @@ class FakeEmbeddingProvider(EmbeddingProvider):
             embeddings.append([value / norm for value in vector])
         return embeddings
 
+    def embed_query(self, text: str) -> list[float]:
+        """Generate a deterministic unit-norm vector for a query text."""
+        if not isinstance(text, str):
+            raise EmbeddingError("El texto de consulta debe ser una cadena de texto.")
+        return self.embed_texts([text])[0]
+
 
 def format_passage_text(text: str, prefix: str = E5_PASSAGE_PREFIX) -> str:
     """Prepend the E5 passage prefix unless already present."""
+    if not prefix or text.startswith(prefix):
+        return text
+    return f"{prefix}{text}"
+
+
+def format_query_text(text: str, prefix: str = E5_QUERY_PREFIX) -> str:
+    """Prepend the E5 query prefix unless already present."""
     if not prefix or text.startswith(prefix):
         return text
     return f"{prefix}{text}"
@@ -79,6 +97,7 @@ class SentenceTransformerEmbeddingProvider(EmbeddingProvider):
         expected_dimension: int | None = None,
         passage_prefix: str = E5_PASSAGE_PREFIX,
         model: Any | None = None,
+        query_prefix: str = E5_QUERY_PREFIX,
     ) -> None:
         cleaned_model_name = model_name.strip()
         if not cleaned_model_name:
@@ -91,6 +110,7 @@ class SentenceTransformerEmbeddingProvider(EmbeddingProvider):
         self.model_name = cleaned_model_name
         self.expected_dimension = expected_dimension
         self.passage_prefix = passage_prefix
+        self.query_prefix = query_prefix
         self._model = model
 
     def _get_model(self) -> Any:
@@ -99,15 +119,9 @@ class SentenceTransformerEmbeddingProvider(EmbeddingProvider):
             self._model = _load_sentence_transformer(self.model_name)
         return self._model
 
-    def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        """Generate L2-normalized embedding vectors for a list of passage texts."""
-        if not texts:
-            return []
-
+    def _encode_prepared_texts(self, prepared_texts: list[str]) -> list[list[float]]:
+        """Encode already-formatted texts and validate output dimensions and values."""
         model = self._get_model()
-        prepared_texts = [
-            format_passage_text(text, prefix=self.passage_prefix) for text in texts
-        ]
 
         try:
             raw_embeddings = model.encode(
@@ -122,6 +136,11 @@ class SentenceTransformerEmbeddingProvider(EmbeddingProvider):
         if hasattr(raw_embeddings, "tolist"):
             raw_embeddings = raw_embeddings.tolist()
 
+        if isinstance(raw_embeddings, (str, bytes)):
+            raise EmbeddingError(
+                f"Formato de embeddings inválido devuelto por el modelo '{self.model_name}'."
+            )
+
         try:
             vectors = [[float(value) for value in vector] for vector in raw_embeddings]
         except Exception as exc:
@@ -129,13 +148,17 @@ class SentenceTransformerEmbeddingProvider(EmbeddingProvider):
                 f"Formato de embeddings inválido devuelto por el modelo '{self.model_name}': {exc}"
             ) from exc
 
-        if len(vectors) != len(texts):
+        if len(vectors) != len(prepared_texts):
             raise EmbeddingError(
                 f"Cantidad de embeddings inesperada para el modelo '{self.model_name}': "
-                f"se esperaban {len(texts)}, pero se obtuvieron {len(vectors)}."
+                f"se esperaban {len(prepared_texts)}, pero se obtuvieron {len(vectors)}."
             )
 
         for vector in vectors:
+            if not vector:
+                raise EmbeddingError(
+                    f"El modelo '{self.model_name}' devolvió un embedding vacío."
+                )
             if (
                 self.expected_dimension is not None
                 and len(vector) != self.expected_dimension
@@ -150,6 +173,24 @@ class SentenceTransformerEmbeddingProvider(EmbeddingProvider):
                 )
 
         return vectors
+
+    def embed_texts(self, texts: list[str]) -> list[list[float]]:
+        """Generate L2-normalized embedding vectors for a list of passage texts."""
+        if not texts:
+            return []
+
+        prepared_texts = [
+            format_passage_text(text, prefix=self.passage_prefix) for text in texts
+        ]
+        return self._encode_prepared_texts(prepared_texts)
+
+    def embed_query(self, text: str) -> list[float]:
+        """Generate an L2-normalized embedding vector for a query text."""
+        if not isinstance(text, str):
+            raise EmbeddingError("El texto de consulta debe ser una cadena de texto.")
+
+        prepared_text = format_query_text(text, prefix=self.query_prefix)
+        return self._encode_prepared_texts([prepared_text])[0]
 
 
 def get_embedding_provider() -> EmbeddingProvider:

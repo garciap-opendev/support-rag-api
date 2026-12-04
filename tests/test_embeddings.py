@@ -9,11 +9,13 @@ import pytest
 from app.config import Settings, settings
 from app.services.embeddings import (
     E5_PASSAGE_PREFIX,
+    E5_QUERY_PREFIX,
     EmbeddingError,
     FakeEmbeddingProvider,
     SentenceTransformerEmbeddingProvider,
     _load_sentence_transformer,
     format_passage_text,
+    format_query_text,
     get_embedding_provider,
 )
 from app.services.ingestion import IngestionError, ingest_pdf_document
@@ -314,3 +316,139 @@ def test_post_documents_devuelve_500_generico_si_fallan_embeddings(
     assert cuerpo["error"] == "INTERNAL_ERROR"
     assert "intfloat/multilingual-e5-small" not in cuerpo["mensaje"]
     assert "fallo simulado" not in cuerpo["mensaje"]
+
+
+def test_format_query_text_antepone_y_no_duplica_prefijo() -> None:
+    """format_query_text agrega 'query: ' sin duplicarlo si ya existe."""
+    assert (
+        format_query_text("¿Cómo reinicio el equipo?")
+        == f"{E5_QUERY_PREFIX}¿Cómo reinicio el equipo?"
+    )
+    assert (
+        format_query_text(f"{E5_QUERY_PREFIX}¿Cómo reinicio el equipo?")
+        == f"{E5_QUERY_PREFIX}¿Cómo reinicio el equipo?"
+    )
+
+
+def test_fake_provider_embed_query_dimension_384_y_determinismo() -> None:
+    """FakeEmbeddingProvider.embed_query genera vectores deterministas de 384 dims con norma L2 = 1."""
+    provider = FakeEmbeddingProvider(dimension=384)
+
+    vector_a = provider.embed_query("¿Cuál es el horario de soporte?")
+    vector_b = provider.embed_query("¿Cuál es el horario de soporte?")
+    vector_otro = provider.embed_query("¿Cómo solicito una devolución?")
+
+    assert len(vector_a) == 384
+    assert all(isinstance(value, float) for value in vector_a)
+    assert math.isclose(_l2_norm(vector_a), 1.0, rel_tol=1e-6)
+    assert vector_a == vector_b
+    assert vector_a != vector_otro
+
+
+def test_sentence_transformer_provider_embed_query_prefijo_dimension_y_normalizacion() -> None:
+    """embed_query agrega 'query: ' una sola vez, normaliza (L2) y devuelve 384 dims."""
+    stub_model = _StubSentenceTransformerModel(dimension=384)
+    provider = SentenceTransformerEmbeddingProvider(
+        model_name="intfloat/multilingual-e5-small",
+        expected_dimension=384,
+        model=stub_model,
+    )
+
+    vector_sin_prefijo = provider.embed_query("¿Cómo configuro la red?")
+    vector_con_prefijo = provider.embed_query("query: ¿Cómo configuro la red?")
+
+    assert stub_model.calls == [
+        (["query: ¿Cómo configuro la red?"], True),
+        (["query: ¿Cómo configuro la red?"], True),
+    ]
+
+    for vector in (vector_sin_prefijo, vector_con_prefijo):
+        assert len(vector) == 384
+        assert all(isinstance(value, float) for value in vector)
+        assert math.isclose(_l2_norm(vector), 1.0, rel_tol=1e-6)
+
+    assert vector_sin_prefijo == vector_con_prefijo
+
+
+def test_sentence_transformer_provider_embed_query_error_dimension_inesperada() -> None:
+    """embed_query lanza EmbeddingError si la dimensión devuelta no coincide con la esperada."""
+    stub_model = _StubSentenceTransformerModel(dimension=128)
+    provider = SentenceTransformerEmbeddingProvider(
+        model_name="intfloat/multilingual-e5-small",
+        expected_dimension=384,
+        model=stub_model,
+    )
+
+    with pytest.raises(EmbeddingError, match="384"):
+        provider.embed_query("Consulta de prueba")
+
+
+def test_sentence_transformer_provider_embed_query_error_al_cargar_modelo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """embed_query lanza EmbeddingError descriptivo si falla la carga del modelo."""
+    _load_sentence_transformer.cache_clear()
+
+    def _failing_sentence_transformer(model_name: str) -> None:
+        raise RuntimeError(f"No se encontró el repositorio {model_name}")
+
+    fake_module = types.SimpleNamespace(
+        SentenceTransformer=_failing_sentence_transformer
+    )
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+
+    provider = SentenceTransformerEmbeddingProvider(
+        model_name="modelo/inexistente",
+        expected_dimension=384,
+    )
+
+    with pytest.raises(
+        EmbeddingError,
+        match="No se pudo cargar el modelo de embeddings 'modelo/inexistente'",
+    ):
+        provider.embed_query("Consulta de prueba")
+
+    _load_sentence_transformer.cache_clear()
+
+
+def test_sentence_transformer_provider_embed_query_error_al_generar_embedding() -> None:
+    """embed_query lanza EmbeddingError descriptivo si falla el modelo al codificar."""
+    broken_model = MagicMock()
+    broken_model.encode.side_effect = RuntimeError("Memoria insuficiente")
+
+    provider = SentenceTransformerEmbeddingProvider(
+        model_name="intfloat/multilingual-e5-small",
+        expected_dimension=384,
+        model=broken_model,
+    )
+
+    with pytest.raises(
+        EmbeddingError,
+        match="Error al generar embeddings con el modelo 'intfloat/multilingual-e5-small'",
+    ):
+        provider.embed_query("Consulta de prueba")
+
+
+@pytest.mark.parametrize(
+    "raw_output",
+    [
+        [],
+        "salida-invalida",
+        [[float("nan")] * 384],
+    ],
+)
+def test_sentence_transformer_provider_embed_query_error_salida_invalida(
+    raw_output: object,
+) -> None:
+    """embed_query lanza EmbeddingError ante salidas vacías, con formato inválido o no finitas."""
+    broken_model = MagicMock()
+    broken_model.encode.return_value = raw_output
+
+    provider = SentenceTransformerEmbeddingProvider(
+        model_name="intfloat/multilingual-e5-small",
+        expected_dimension=384,
+        model=broken_model,
+    )
+
+    with pytest.raises(EmbeddingError):
+        provider.embed_query("Consulta de prueba")
