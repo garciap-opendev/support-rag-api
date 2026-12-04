@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
 from app.config import settings  # noqa: E402
 from app.database import (  # noqa: E402
-    aplicar_migraciones,
+    Base,
     cargar_clientes_iniciales,
     get_db,
 )
@@ -85,7 +85,7 @@ def client(db_falsa: MagicMock) -> Generator[TestClient, None, None]:
 
 @pytest.fixture(scope="session")
 def engine_integracion() -> Generator[Engine, None, None]:
-    """Engine real contra PostgreSQL + pgvector con las migraciones de Alembic aplicadas.
+    """Engine real contra PostgreSQL + pgvector con las tablas creadas por `create_all`.
 
     Solo se inicializa en tests que solicitan fixtures de integración (no afecta unitarios).
     """
@@ -93,7 +93,8 @@ def engine_integracion() -> Generator[Engine, None, None]:
     registrar_listeners(engine)
     try:
         with engine.begin() as conn:
-            aplicar_migraciones(conn)
+            conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            Base.metadata.create_all(conn)
         yield engine
     finally:
         engine.dispose()
@@ -136,7 +137,7 @@ def client_integracion(
 
     app.dependency_overrides[get_db] = _get_db_integracion
     try:
-        # Sin "with": las migraciones ya corrieron en engine_integracion (evita usar app.database.engine).
+        # Sin "with": las tablas ya se crearon en engine_integracion (evita usar app.database.engine).
         yield TestClient(app)
     finally:
         app.dependency_overrides.clear()

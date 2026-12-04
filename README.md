@@ -45,38 +45,12 @@ Esto iniciará PostgreSQL con `pgvector` en el puerto `5432` y la API FastAPI en
 
 > **Nota sobre el modelo de embeddings y el volumen de PostgreSQL:**
 > - El modelo definido en `EMBEDDING_MODEL` (`intfloat/multilingual-e5-small` por defecto) se descarga y precarga **durante el build de la imagen Docker** en `/opt/huggingface/hub` (`HF_HOME=/opt/huggingface`, `HF_HUB_CACHE=/opt/huggingface/hub`, `SENTENCE_TRANSFORMERS_HOME=/opt/huggingface/hub`, fuera de `/app` para no verse afectado por el volumen `.:/app`). De este modo, `docker compose up` arranca e ingesta documentos sin descargar el modelo en runtime.
-> - Las tablas e índices los crean las migraciones de Alembic, que la API aplica sola al arrancar (ver [Migraciones (Alembic)](#migraciones-alembic)). Un cambio en los modelos ya no obliga a `docker compose down -v`: se agrega una migración nueva. Solo un volumen muy viejo (por ejemplo, con otra dimensión de embeddings o sin las columnas `content`/`source`/`repo`/`path`/`commit_sha`) hace que la API no arranque y pida recrear la base.
+> - Las tablas e índices se crean automáticamente al iniciar la API (`Base.metadata.create_all`). Si ya tenías un volumen previo de PostgreSQL creado con un esquema anterior (por ejemplo otra dimensión de embeddings o sin las columnas `content`/`source`/`repo`/`path`/`commit_sha` ni el índice `HNSW`), ejecutá `docker compose down -v` antes de volver a levantar para recrear las tablas e índices desde cero.
 
 ### Esquema de base de datos
 
 - **`documents`**: guarda metadatos y texto completo del documento (`id`, `client_id` indexado, `filename`, `file_hash`, `content`, `source` (`"upload"` / `"github"`), `repo`, `path`, `commit_sha`, `created_at`). Mantiene `UNIQUE (client_id, file_hash)` y un índice único parcial por `(client_id, repo, path)` para documentos de GitHub (`WHERE repo IS NOT NULL AND path IS NOT NULL`), permitiendo múltiples uploads con `repo`/`path` en `NULL`.
 - **`chunks`**: guarda los fragmentos del documento (`id`, `document_id`, `chunk_index`, `page_number`, `content`, `embedding` `VECTOR(384)`) junto a un índice `HNSW` sobre `embedding` con clase de operador `vector_cosine_ops`.
-
-### Migraciones (Alembic)
-
-Las migraciones son scripts versionados (`migrations/versions/`) que llevan el esquema de la base de una versión a la siguiente sin borrar los datos. Alembic guarda en la tabla `alembic_version` cuál es la última que se aplicó.
-
-- **Al arrancar, la API las aplica sola** (`alembic upgrade head` desde `init_db`) y después carga los clientes iniciales. En el log de `docker compose logs api` se ve `Running upgrade  -> 0001, ...` la primera vez; en los arranques siguientes, nada nuevo.
-- La URL de la base sale de `DATABASE_URL` (`migrations/env.py`); nunca se escribe en `alembic.ini`. **Ojo:** los comandos de abajo corren contra la base a la que apunte el `.env`, sea la local o Neon.
-- La migración inicial `0001` crea la extensión `vector` y las tablas `clientes`, `documents` y `chunks`, igual que lo hacía `create_all`. La dimensión del vector está fija en 384: cambiarla es una migración nueva, no un cambio de `EMBEDDING_DIMENSION`.
-
-Crear una migración después de cambiar `app/models.py`:
-
-```powershell
-docker compose exec api alembic revision --autogenerate --rev-id 0002 -m "descripcion corta"
-```
-
-Autogenerate no detecta todo (por ejemplo, renombres de columnas o cambios en índices parciales): **revisar a mano** el archivo nuevo de `migrations/versions/` y commitearlo junto con el cambio de modelos. Se aplica solo al reiniciar la API (o con `docker compose exec api alembic upgrade head`).
-
-Ver el estado:
-
-```powershell
-docker compose exec api alembic current   # migración aplicada en la base
-docker compose exec api alembic history   # todas las migraciones
-docker compose exec api alembic check     # "No new upgrade operations detected." si los modelos y las migraciones coinciden
-```
-
-**Bases que ya existían antes de Alembic** (tienen las tablas pero no `alembic_version`): al arrancar, la API revisa que el esquema sea el de `0001` (columnas, clave foránea `documents.client_id → clientes.id` y `embedding vector(384)`). Si coincide, la marca como `0001` sin tocar las tablas (`alembic stamp 0001`, con un WARNING en el log) y sigue con las migraciones nuevas. Si no coincide, o si faltan algunas de las tablas, no toca nada y no arranca, con un error que dice qué falta: hay que recrear la base (`docker compose down -v` en local) o corregirla a mano.
 
 ### Métricas del build de la imagen Docker (modelo precargado)
 
@@ -194,7 +168,7 @@ Sin Docker (Python 3.12): `pip install -r requirements.txt` y luego `pytest -v` 
 
 ### Tests de integración (PostgreSQL + `pgvector`)
 
-Corren contra una base PostgreSQL real con `pgvector`, aplican las migraciones de Alembic (`alembic upgrade head`) y limpian las tablas (`TRUNCATE TABLE chunks, documents, clientes CASCADE`, restaurando el cliente inicial `omint`) antes y después de cada test. Usan `EMBEDDING_PROVIDER=fake` para mantener la suite rápida y determinista mientras validan vectores reales de dimensión 384 en `pgvector`.
+Corren contra una base PostgreSQL real con `pgvector`, crean las tablas con `create_all` (igual que la API al arrancar) y limpian las tablas (`TRUNCATE TABLE chunks, documents, clientes CASCADE`, restaurando el cliente inicial `omint`) antes y después de cada test. Usan `EMBEDDING_PROVIDER=fake` para mantener la suite rápida y determinista mientras validan vectores reales de dimensión 384 en `pgvector`.
 
 > **Ojo:** Nunca apuntes `TEST_DATABASE_URL` (ni `DATABASE_URL`) a tu base de desarrollo (`rag_db`) ni a Neon al correr `-m integracion`, porque el fixture vacía `chunks`, `documents` y `clientes` entre tests.
 
@@ -372,7 +346,7 @@ Cada request HTTP emite una línea de log (logger `app.metricas_db`, nivel INFO)
 Metricas DB metodo=POST ruta=/api/documents status=201 consultas=5 bytes_enviados=46428 bytes_recibidos=2201 duracion_ms=334.38
 ```
 
-- `consultas`: ejecuciones en el cursor. Un `INSERT` de varias filas en un solo `VALUES` (como el de los chunks) cuenta 1. `BEGIN`, `COMMIT` y `ROLLBACK` no cuentan, y las consultas del arranque (`init_db` y las migraciones) no se asignan a ningún request. El ping de `pool_pre_ping` (verifica que la conexión del pool siga viva antes de usarla) tampoco cuenta: va directo al driver.
+- `consultas`: ejecuciones en el cursor. Un `INSERT` de varias filas en un solo `VALUES` (como el de los chunks) cuenta 1. `BEGIN`, `COMMIT` y `ROLLBACK` no cuentan, y las consultas del arranque (`init_db`) no se asignan a ningún request.
 - `bytes_enviados`: largo en UTF-8 del SQL más el tamaño de los parámetros (texto en UTF-8, bytes, números como texto, UUID 36). Los embeddings se miden como el texto que manda pgvector (`[0.0123,...]`): unos 7,4 KB por chunk con `intfloat/multilingual-e5-small`.
 - `bytes_recibidos`: suma del largo de cada valor de las filas tal como llega del servidor (`cursor.pgresult`). **Solo se mide con psycopg (Postgres)**; con otro driver (por ejemplo, SQLite en los tests) da 0.
 - `ruta` es la plantilla (`/api/documents/{document_id}`), nunca la URL real: no incluye ids ni query string. Si la ruta no existe, `ruta=-`.
@@ -483,7 +457,7 @@ npx newman run postman/support-rag-api.postman_collection.json -e postman/local.
 
 Todos los endpoints protegidos (`POST`, `GET` y `DELETE /api/documents`) validan que el `clienteId` del token exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responden 400 `UNKNOWN_CLIENT` y no guardan ni modifican nada. `documents.client_id` tiene clave foránea a `clientes.id`.
 
-- La tabla la crea la migración `0001` al levantar la API y se carga el cliente `omint` (`OMINT`, activo). La carga es idempotente: levantar varias veces no lo duplica.
+- La tabla se crea sola al levantar la API y se carga el cliente `omint` (`OMINT`, activo). La carga es idempotente: levantar varias veces no lo duplica.
 - No hay endpoints para administrar clientes. Para agregar uno a mano:
 
 ```bash
@@ -492,7 +466,7 @@ docker compose exec db psql -U postgres -d rag_db -c "INSERT INTO clientes (id, 
 
 - Para darlo de baja sin borrar sus documentos: `UPDATE clientes SET activo = false WHERE id = 'nuevo-cliente';`
 
-> **Base local existente:** una base creada antes de la tabla `clientes` (sin la clave foránea en `documents`) no coincide con la migración `0001` y la API no arranca; hay que recrearla una vez con `docker compose down -v`. Los cambios de esquema futuros llegan como migraciones y ya no hace falta.
+> **Base local existente:** `create_all` no agrega la clave foránea a una tabla `documents` que ya existe. Después de este cambio hay que recrear la base local con `docker compose down -v` (se pierden los documentos indexados y hay que volver a subirlos).
 
 ## Tiempos de ingesta (manuales de Omint)
 
