@@ -4,6 +4,7 @@ python-multipart
 pydantic-settings
 PyJWT
 sqlalchemy
+alembic
 psycopg[binary]
 pgvector
 pypdf
