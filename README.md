@@ -28,6 +28,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
   - [Correr de una sola vez los casos que están en Postman](#correr-de-una-sola-vez-los-casos-que-están-en-postman)
   - [Casos de oro pendientes](#casos-de-oro-pendientes)
 - [Listar y borrar documentos](#listar-y-borrar-documentos)
+- [Búsqueda vectorial](#búsqueda-vectorial)
 - [Métricas de base de datos](#métricas-de-base-de-datos)
   - [Valores medidos](#valores-medidos)
 - [Errores](#errores)
@@ -377,6 +378,15 @@ El `clienteId` se obtiene siempre del header `Authorization: Bearer <token>` en 
   ]
   ```
 - `DELETE /api/documents/{id}` (con `Authorization: Bearer <token>`) borra el documento y sus chunks y responde **204** sin cuerpo. Si el documento no existe o es de otro cliente, responde 404 `DOCUMENT_NOT_FOUND`, sin revelar si existe para otro cliente. Si el `id` no es un UUID, responde 422 `VALIDATION_ERROR`. Después de borrarlo, volver a subir el mismo archivo da 201.
+
+## Búsqueda vectorial
+
+El servicio `buscar_fragmentos` (`app/services/busqueda.py`) resuelve la recuperación de fragmentos por cliente sin depender de HTTP (recibe el `cliente_id` ya validado):
+
+- **Flujo:** genera el vector de la pregunta con `get_embedding_provider().embed_query(pregunta)` (que antepone `"query: "` para `intfloat/multilingual-e5-small`), consulta `chunks` en join con `documents` usando distancia coseno de `pgvector` (`<=>`), filtra por `documents.client_id = :cliente_id` (y opcionalmente por `documents.repo IN (...)` si se pasa `repos`) y devuelve hasta `k` objetos `ResultadoBusqueda` ordenados de mayor a menor `score` (o `[]` si el cliente no tiene fragmentos).
+- **`score`:** se calcula como `1 - distancia_coseno`. Con embeddings normalizados L2, un valor más cercano a `1.0` indica mayor similitud semántica (una coincidencia exacta da distancia `0` y `score = 1.0`).
+- **Escaneo iterativo HNSW (`pgvector >= 0.8`):** por defecto, un índice HNSW recupera solo los ~`ef_search` (`40`) vecinos más cercanos de toda la tabla antes de aplicar el filtro por cliente; en una tabla multicliente eso puede devolver menos de `k` resultados (o ninguno) aunque el cliente tenga fragmentos. Por eso el servicio ejecuta `SET LOCAL hnsw.iterative_scan = strict_order` (orden exacto por distancia) y `SET LOCAL hnsw.ef_search = max(40, k)` antes de la consulta.
+- **Alcance y límite:** los `SET LOCAL` aplican únicamente hasta el fin de la transacción activa de la sesión (no se filtran a otras sesiones del pool). El escaneo iterativo tiene un tope configurado en `hnsw.max_scan_tuples` (`20000` por defecto), por lo que un cliente con muy pocos chunks dentro de una tabla enorme podría recibir menos de `k` resultados.
 
 ## Métricas de base de datos
 
