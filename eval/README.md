@@ -71,3 +71,19 @@ Tabla Markdown con N preguntas al azar, con Nivel 1 y Nivel 2 en la misma propor
 3. Antes de etiquetar una pregunta como Nivel 2 (`acceso` o `sin_informacion`), buscá sus palabras clave en el texto: si el manual la responde, es Nivel 1. Si se parece al manual pero no la responde, explicalo en `notas`.
 4. No uses datos personales reales: si hace falta un dato, que sea claramente ficticio ("la habitación 12", "credencial 0000").
 5. Corré la validación con `--manuales`.
+
+## Spike de Laya y baseline por umbral (M2-11)
+
+El informe comparativo con resultados, licencias y recomendación para MVP2 está en [`docs/spike-laya.md`](../docs/spike-laya.md). Las métricas puras (`eval/metricas.py`) no requieren Laya ni base de datos.
+
+1. **Baseline por umbral** (corre dentro del contenedor `api`, solo lectura contra `rag_db` con los manuales de `omint` ya indexados):
+   ```powershell
+   docker compose exec api python -m eval.baseline_umbral
+   ```
+   Genera `eval/resultados/baseline_umbral.csv` (sin texto de los manuales) y `eval/resultados/fragmentos_top3.jsonl` (ignorado en `.gitignore` por contener fragmentos de los manuales del cliente).
+
+2. **Laya sin entrenar en CPU** (corre con el entorno aislado `C:\dev\venv-laya`, sin enviar datos a servicios externos):
+   ```powershell
+   C:\dev\venv-laya\Scripts\python -m eval.spike_laya
+   ```
+   Evalúa las variantes A (solo pregunta) y B (pregunta + top 3 fragmentos de `fragmentos_top3.jsonl`) en español e inglés, y guarda las predicciones con probabilidades en `eval/resultados/laya_*.csv`.
