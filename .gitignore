@@ -14,3 +14,6 @@ postman/*
 !postman/local.postman_environment.json
 !postman/archivos/
 postman/archivos/grande.pdf
+
+# Fragmentos extraídos de manuales del cliente para el spike de Laya (no versionar contenido del cliente)
+eval/resultados/fragmentos_top3.jsonl
