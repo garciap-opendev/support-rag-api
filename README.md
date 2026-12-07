@@ -375,21 +375,25 @@ El `clienteId` se obtiene siempre del header `Authorization: Bearer <token>` en 
 
 ## Métricas de base de datos
 
-Cada request HTTP emite una línea de log (logger `app.metricas_db`, nivel INFO) con cuántas consultas hizo a la base y cuántos bytes viajaron entre la API y la base. Se miden con eventos de SQLAlchemy sobre el engine y un middleware que abre un contexto por request (`app/metricas_db.py`).
+Cada request HTTP emite una línea de log (logger `app.metricas_db`, nivel INFO) con cuántas consultas hizo a la base, cuántos megabytes (**MB**) viajaron entre la API y la base, el rendimiento (**MB/s**) y los tiempos asociados (`duracion_ms` y `duracion_s`). Se miden con eventos de SQLAlchemy sobre el engine y un middleware que abre un contexto por request (`app/metricas_db.py`).
 
 ```text
-Metricas DB metodo=POST ruta=/api/documents status=201 consultas=5 bytes_enviados=46428 bytes_recibidos=2201 duracion_ms=334.38
+Metricas DB metodo=POST ruta=/api/documents status=201 consultas=5 mb_enviados=0.044277 mb_recibidos=0.002099 mb_totales=0.046376 mb_por_segundo=0.138693 duracion_ms=334.38 duracion_s=0.3344
 ```
 
+- **Criterio de conversión:** se usa megabyte binario (**`1 MB = 1 048 576 bytes = 1024 * 1024`**), el mismo criterio que `MAX_UPLOAD_MB` en `app/api/documents.py`.
 - `consultas`: ejecuciones en el cursor. Un `INSERT` de varias filas en un solo `VALUES` (como el de los chunks) cuenta 1. `BEGIN`, `COMMIT` y `ROLLBACK` no cuentan, y las consultas del arranque (`init_db`) no se asignan a ningún request.
-- `bytes_enviados`: largo en UTF-8 del SQL más el tamaño de los parámetros (texto en UTF-8, bytes, números como texto, UUID 36). Los embeddings se miden como el texto que manda pgvector (`[0.0123,...]`): unos 7,4 KB por chunk con `intfloat/multilingual-e5-small`.
-- `bytes_recibidos`: suma del largo de cada valor de las filas tal como llega del servidor (`cursor.pgresult`). **Solo se mide con psycopg (Postgres)**; con otro driver (por ejemplo, SQLite en los tests) da 0.
+- `mb_enviados`: tráfico enviado a la base en MB (largo en UTF-8 del SQL más el tamaño de los parámetros: texto en UTF-8, bytes, números como texto, UUID 36). Los embeddings se miden como el texto que manda pgvector (`[0.0123,...]`): unos `0.007057 MB` (~7,4 KB) por chunk con `intfloat/multilingual-e5-small`.
+- `mb_recibidos`: tráfico recibido desde la base en MB, calculado a partir de la suma del largo de cada valor de las filas tal como llega del servidor (`cursor.pgresult`). **Solo se mide con psycopg (Postgres)**; con otro driver (por ejemplo, SQLite en los tests) da `0.000000`.
+- `mb_totales`: suma de `mb_enviados + mb_recibidos` en el request.
+- `mb_por_segundo`: rendimiento total del tráfico DB (`mb_totales / duracion_s`) en **MB/s**. Si el volumen es `0` o la duración es menor a `1 µs` (`1e-6 s`), devuelve `0.000000` para evitar división por cero o tasas artificialmente infladas.
+- `duracion_ms` y `duracion_s`: duración total del request en milisegundos (`%.2f`) y segundos (`%.4f`).
 - `ruta` es la plantilla (`/api/documents/{document_id}`), nunca la URL real: no incluye ids ni query string. Si la ruta no existe, `ruta=-`.
 - Se emite también para `/health`, para los errores 4xx/5xx y para los requests sin consultas (`consultas=0`).
 - Nunca se loguea el SQL, los parámetros, el `clienteId`, el nombre ni el contenido del archivo, los embeddings ni la `DATABASE_URL`.
 - Se apaga con `METRICAS_DB=false` (por defecto `true`).
 
-> Los bytes son una **estimación del contenido** (SQL, parámetros y valores de las filas), no los bytes reales de red: no incluyen el overhead del protocolo de Postgres ni TLS.
+> Los valores en MB son una **estimación del contenido** (SQL, parámetros y valores de las filas), no el tráfico real de red: no incluyen el overhead del protocolo de Postgres ni TLS.
 
 Para verlas:
 
@@ -399,26 +403,27 @@ docker compose logs api | Select-String "Metricas DB"
 
 ### Valores medidos
 
-Base local recién creada, cliente `omint`, `EMBEDDING_PROVIDER=sentence-transformers`, `CHUNK_SIZE=500` y `CHUNK_OVERLAP=100`:
+Base local recién creada, cliente `omint`, `EMBEDDING_PROVIDER=sentence-transformers`, `CHUNK_SIZE=500` y `CHUNK_OVERLAP=100` (conversión binaria `1 MB = 1 048 576 bytes`):
 
-| Operación | Status | Consultas | Bytes enviados | Bytes recibidos |
-|---|---|---:|---:|---:|
-| `GET /health` | 200 | 1 | 8 | 1 |
-| `POST /api/documents` con `chico.pdf` nuevo (1 chunk) | 201 | 5 | 9921 | 400 |
-| `POST /api/documents` con `chico.pdf` repetido | 200 | 3 | 651 | 372 |
-| `POST /api/documents` con `rag-docs-01-introduccion.md` nuevo (5 chunks) | 201 | 5 | 46428 | 2201 |
-| `POST /api/documents` con `rag-docs-01-introduccion.md` repetido | 200 | 3 | 651 | 2173 |
-| `GET /api/documents` (2 documentos) | 200 | 2 | 467 | 348 |
-| `DELETE /api/documents/{document_id}` | 204 | 4 | 550 | 76 |
-| `POST /api/documents` sin `clienteId` | 400 | 0 | 0 | 0 |
-| `POST /api/documents` con cliente desconocido | 400 | 1 | 132 | 0 |
-| Ruta inexistente | 404 | 0 | 0 | 0 |
+| Operación | Status | Consultas | MB enviados | MB recibidos | MB totales |
+|---|---|---:|---:|---:|---:|
+| `GET /health` | 200 | 1 | 0.000008 | 0.000001 | 0.000009 |
+| `POST /api/documents` con `chico.pdf` nuevo (1 chunk) | 201 | 5 | 0.009461 | 0.000381 | 0.009843 |
+| `POST /api/documents` con `chico.pdf` repetido | 200 | 3 | 0.000621 | 0.000355 | 0.000976 |
+| `POST /api/documents` con `rag-docs-01-introduccion.md` nuevo (5 chunks) | 201 | 5 | 0.044277 | 0.002099 | 0.046376 |
+| `POST /api/documents` con `rag-docs-01-introduccion.md` repetido | 200 | 3 | 0.000621 | 0.002072 | 0.002693 |
+| `GET /api/documents` (2 documentos) | 200 | 2 | 0.000445 | 0.000332 | 0.000777 |
+| `DELETE /api/documents/{document_id}` | 204 | 4 | 0.000525 | 0.000072 | 0.000597 |
+| `POST /api/documents` sin `clienteId` | 400 | 0 | 0.000000 | 0.000000 | 0.000000 |
+| `POST /api/documents` con cliente desconocido | 400 | 1 | 0.000126 | 0.000000 | 0.000126 |
+| Ruta inexistente | 404 | 0 | 0.000000 | 0.000000 | 0.000000 |
 
+- **Rendimiento (`MB/s`):** varía con la duración de cada request (por ejemplo, en el `POST` nuevo de `rag-docs-01-introduccion.md` con `duracion_ms=334.38` / `duracion_s=0.3344`, el rendimiento registrado es **`0.138693 MB/s`**).
 - **POST nuevo:** cliente, documento por hash, `INSERT documents`, `INSERT chunks` (una sola ejecución con todas las filas; en el `.md`, 5) y un `SELECT` del documento (ver la mejora de abajo). Casi todo lo enviado son los embeddings.
-- **POST repetido:** cliente, documento por hash y cantidad de chunks. La búsqueda por hash trae la fila entera, con `content`; por eso el `.md` repetido recibe unos 2 KB.
+- **POST repetido:** cliente, documento por hash y cantidad de chunks. La búsqueda por hash trae la fila entera, con `content`; por eso el `.md` repetido recibe unos `0.002072 MB`.
 - **DELETE:** cliente, `SELECT` del id, `DELETE chunks` y `DELETE documents`.
 
-> **Mejora detectada:** después del `db.commit()`, `_ingest_document` (`app/services/ingestion.py`) lee `doc.id`. Como la sesión expira los objetos al commitear (`expire_on_commit=True`), eso dispara un `SELECT` extra que vuelve a traer el documento entero, con `content`: es la quinta consulta del POST nuevo y la mayor parte de sus bytes recibidos (2201 en el `.md`). Se resuelve guardando el id antes del commit; queda para una tarjeta aparte.
+> **Mejora detectada:** después del `db.commit()`, `_ingest_document` (`app/services/ingestion.py`) lee `doc.id`. Como la sesión expira los objetos al commitear (`expire_on_commit=True`), eso dispara un `SELECT` extra que vuelve a traer el documento entero, con `content`: es la quinta consulta del POST nuevo y la mayor parte de sus MB recibidos (`0.002099 MB` en el `.md`). Se resuelve guardando el id antes del commit; queda para una tarjeta aparte.
 
 ## Errores
 
@@ -515,10 +520,12 @@ Mediciones realizadas contra `POST http://localhost:8000/api/documents` con `cli
 
 ### Resultados por manual (`201 Created`)
 
-| Archivo / tipo | Tamaño | Fragmentos | Tiempo total (HTTP / API) | Tiempo por fragmento |
-| --- | --- | ---: | --- | --- |
-| `test_manual_auditoria.md` (`.md`) | 17.6 KB (`18 021 B`) | 47 | **1.41 s** (`1383.33 ms` en API) | **30.0 ms** (`29.4 ms` en API) |
-| `Manual_OMINT_Auditor (5).pdf` (`.pdf`) | 420.3 KB (`430 392 B`) | 45 | **1.87 s** (`1846.13 ms` en API) | **41.6 ms** (`41.0 ms` en API) |
+Tamaños expresados en megabytes binarios (`1 MB = 1 048 576 bytes`):
+
+| Archivo / tipo | Tamaño (MB) | Fragmentos | Tiempo total (HTTP / API) | Rendimiento (HTTP / API) | Tiempo por fragmento |
+| --- | ---: | ---: | --- | --- | --- |
+| `test_manual_auditoria.md` (`.md`) | `0.017186 MB` | 47 | **1.41 s** (`1383.33 ms` en API) | **0.0122 MB/s** (`0.0124 MB/s` en API) | **30.0 ms** (`29.4 ms` en API) |
+| `Manual_OMINT_Auditor (5).pdf` (`.pdf`) | `0.410454 MB` | 45 | **1.87 s** (`1846.13 ms` en API) | **0.2195 MB/s** (`0.2223 MB/s` en API) | **41.6 ms** (`41.0 ms` en API) |
 
 > **Nota (*cold start*):** la primera ingesta después de levantar el contenedor `api` (`test_manual_auditoria.md`, `201 Created`) tardó **11.57 s** (`11 554.86 ms` en API, `246.2 ms/fragmento`) porque el modelo `intfloat/multilingual-e5-small` se carga de forma perezosa en RAM en el primer request (`~10.2 s` de overhead único por proceso, incluyendo consultas de verificación al Hub de Hugging Face).
 
