@@ -4,6 +4,41 @@
 
 API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **PostgreSQL + pgvector** y **Docker**. Permite subir archivos PDF por cliente, extraer su texto por página, dividirlo en fragmentos (chunks), generar embeddings y persistirlos de forma idempotente y transaccional.
 
+## Índice
+
+- [Requisitos previos](#requisitos-previos)
+- [Configuración](#configuración)
+- [Levantar el proyecto](#levantar-el-proyecto)
+  - [Esquema de base de datos](#esquema-de-base-de-datos)
+  - [Métricas del build de la imagen Docker (modelo precargado)](#métricas-del-build-de-la-imagen-docker-modelo-precargado)
+- [Autenticación](#autenticación)
+  - [Generar un token de prueba (30 minutos)](#generar-un-token-de-prueba-30-minutos)
+  - [Probar el token en JWT.io](#probar-el-token-en-jwtio)
+- [Probar `POST /api/documents` en Postman](#probar-post-apidocuments-en-postman)
+  - [Casos de respuesta esperados](#casos-de-respuesta-esperados)
+  - [Logs de ingesta](#logs-de-ingesta)
+- [Correr los tests](#correr-los-tests)
+  - [Tests unitarios (sin Postgres)](#tests-unitarios-sin-postgres)
+  - [Tests de integración (PostgreSQL + `pgvector`)](#tests-de-integración-postgresql--pgvector)
+  - [CI (GitHub Actions y prueba local con `act`)](#ci-github-actions-y-prueba-local-con-act)
+- [Casos de oro](#casos-de-oro)
+  - [Preparación](#preparación)
+  - [Casos](#casos)
+  - [Verificación en la base](#verificación-en-la-base)
+  - [Correr de una sola vez los casos que están en Postman](#correr-de-una-sola-vez-los-casos-que-están-en-postman)
+  - [Casos de oro pendientes](#casos-de-oro-pendientes)
+- [Listar y borrar documentos](#listar-y-borrar-documentos)
+- [Métricas de base de datos](#métricas-de-base-de-datos)
+  - [Valores medidos](#valores-medidos)
+- [Errores](#errores)
+- [Postman](#postman)
+  - [Importar y correr en Postman](#importar-y-correr-en-postman)
+  - [Correr con newman](#correr-con-newman)
+- [Clientes](#clientes)
+- [Tiempos de ingesta (manuales de Omint)](#tiempos-de-ingesta-manuales-de-omint)
+  - [Entorno de medición](#entorno-de-medición)
+  - [Resultados por manual (`201 Created`)](#resultados-por-manual-201-created)
+
 ## Requisitos previos
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) instalado y en ejecución.
