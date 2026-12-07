@@ -30,7 +30,12 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
 - [Listar y borrar documentos](#listar-y-borrar-documentos)
 - [Búsqueda vectorial](#búsqueda-vectorial)
 - [Métricas de base de datos](#métricas-de-base-de-datos)
-  - [Valores medidos](#valores-medidos)
+  - [Entorno de prueba (base remota y base local)](#entorno-de-prueba-base-remota-y-base-local)
+  - [Qué se probó y qué mide cada operación](#qué-se-probó-y-qué-mide-cada-operación)
+  - [Valores medidos y promedios en base remota (Neon)](#valores-medidos-y-promedios-en-base-remota-neon)
+  - [Valores medidos y promedios en base local (Docker)](#valores-medidos-y-promedios-en-base-local-docker)
+  - [Promedios comparativos (remota vs. local)](#promedios-comparativos-remota-vs-local)
+  - [Conclusiones y análisis de optimización de consultas](#conclusiones-y-análisis-de-optimización-de-consultas)
 - [Errores](#errores)
 - [Postman](#postman)
   - [Importar y correr en Postman](#importar-y-correr-en-postman)
@@ -416,29 +421,104 @@ Para verlas:
 docker compose logs api | Select-String "Metricas DB"
 ```
 
-### Valores medidos
+Para evaluar el ida y vuelta real entre la API y PostgreSQL (consultas, volumen en `MB`, tasa `MB/s` y tiempos), se ejecutó la misma batería HTTP sobre la **base remota activa (Neon)** y, de forma comparativa, sobre la **base local de Docker** (`pgvector/pgvector:pg16`, en una base temporal descartada al finalizar), leyendo los logs reales de `app.metricas_db` y el tiempo HTTP del cliente (`httpx`) con el modelo de embeddings ya cargado (*warm*).
 
-Base local recién creada, cliente `omint`, `EMBEDDING_PROVIDER=sentence-transformers`, `CHUNK_SIZE=500` y `CHUNK_OVERLAP=100` (conversión binaria `1 MB = 1 048 576 bytes`):
+### Entorno de prueba (base remota y base local)
 
-| Operación | Status | Consultas | MB enviados | MB recibidos | MB totales |
-|---|---|---:|---:|---:|---:|
-| `GET /health` | 200 | 1 | 0.000008 | 0.000001 | 0.000009 |
-| `POST /api/documents` con `chico.pdf` nuevo (1 chunk) | 201 | 5 | 0.009461 | 0.000381 | 0.009843 |
-| `POST /api/documents` con `chico.pdf` repetido | 200 | 3 | 0.000621 | 0.000355 | 0.000976 |
-| `POST /api/documents` con `rag-docs-01-introduccion.md` nuevo (5 chunks) | 201 | 5 | 0.044277 | 0.002099 | 0.046376 |
-| `POST /api/documents` con `rag-docs-01-introduccion.md` repetido | 200 | 3 | 0.000621 | 0.002072 | 0.002693 |
-| `GET /api/documents` (2 documentos) | 200 | 2 | 0.000445 | 0.000332 | 0.000777 |
-| `DELETE /api/documents/{document_id}` | 204 | 4 | 0.000525 | 0.000072 | 0.000597 |
-| `POST /api/documents` sin `clienteId` | 400 | 0 | 0.000000 | 0.000000 | 0.000000 |
-| `POST /api/documents` con cliente desconocido | 400 | 1 | 0.000126 | 0.000000 | 0.000126 |
-| Ruta inexistente | 404 | 0 | 0.000000 | 0.000000 | 0.000000 |
+- **Fecha:** `2026-12-07`.
+- **Host y Docker:** Windows 11 (`10.0.26200`, `AMD64`, Intel Core de 12.ª gen) · Docker Desktop (Engine `29.1.3`, WSL2, `12 vCPU`, `7.62 GiB` RAM) · contenedor `api` en Python `3.12.16` (`uvicorn` + FastAPI + SQLAlchemy + `psycopg`).
+- **Configuración activa:** `EMBEDDING_PROVIDER=sentence-transformers` (CPU), `EMBEDDING_MODEL=intfloat/multilingual-e5-small` (`384` dims), `CHUNK_SIZE=500`, `CHUNK_OVERLAP=100`, `MAX_UPLOAD_MB=12`, `METRICAS_DB=true`, `pool_pre_ping=True`, `1 MB = 1 048 576 bytes`.
+- **Base remota (entorno activo en `.env`):** **Neon** (PostgreSQL `18.7` + `pgvector 0.8.7`, AWS `sa-east-1`, pooler con TLS `sslmode` y `channel_binding`). Tenía 2 documentos previos de `omint` (`92` chunks), preservados intactos.
+- **Base local (comparativa en Docker):** servicio `db` (`pgvector/pgvector:pg16`, PostgreSQL `16.16` + `pgvector 0.8.7`) en la red interna de Docker Compose, sobre una base temporal limpia (`0` documentos previos).
+- **Archivos de prueba (`postman/archivos/`):** `chico.pdf` (`771 B`, 1 chunk) y `rag-docs-01-introduccion.md` (`1 998 B`, 5 chunks), con cliente autenticado `omint` (JWT `HS256`).
 
-- **Rendimiento (`MB/s`):** varía con la duración de cada request (por ejemplo, en el `POST` nuevo de `rag-docs-01-introduccion.md` con `duracion_ms=334.38` / `duracion_s=0.3344`, el rendimiento registrado es **`0.138693 MB/s`**).
-- **POST nuevo:** cliente, documento por hash, `INSERT documents`, `INSERT chunks` (una sola ejecución con todas las filas; en el `.md`, 5) y un `SELECT` del documento (ver la mejora de abajo). Casi todo lo enviado son los embeddings.
-- **POST repetido:** cliente, documento por hash y cantidad de chunks. La búsqueda por hash trae la fila entera, con `content`; por eso el `.md` repetido recibe unos `0.002072 MB`.
-- **DELETE:** cliente, `SELECT` del id, `DELETE chunks` y `DELETE documents`.
+### Qué se probó y qué mide cada operación
 
-> **Mejora detectada:** después del `db.commit()`, `_ingest_document` (`app/services/ingestion.py`) lee `doc.id`. Como la sesión expira los objetos al commitear (`expire_on_commit=True`), eso dispara un `SELECT` extra que vuelve a traer el documento entero, con `content`: es la quinta consulta del POST nuevo y la mayor parte de sus MB recibidos (`0.002099 MB` en el `.md`). Se resuelve guardando el id antes del commit; queda para una tarjeta aparte.
+Tras 1 *warm-up* inicial se ejecutaron **5 muestras** de `GET /health`, **3 rondas completas** del ciclo `POST` nuevo → `POST` duplicado → `GET /api/documents` → `DELETE` para ambos archivos, **2 muestras** adicionales de `GET /api/documents` en estado base y **2 muestras** de cada rechazo temprano (`401` y `400`).
+
+| Operación / prueba | Qué hace internamente | Qué se está testeando |
+| --- | --- | --- |
+| `GET /health` (`200`) | Ejecuta `SELECT 1` sin autenticación. | Latencia base de ida y vuelta (RTT + `pool_pre_ping` + `ROLLBACK` en `db.close()`) de 1 consulta mínima. |
+| `POST /api/documents` — `chico.pdf` nuevo (`201`) | Valida JWT y `clientes`, chequea hash en `documents`, extrae texto, calcula 1 embedding (384 dims) en CPU, inserta `documents` y `chunks`, hace `commit` y re-lee `doc.id` (5.ª consulta). | Costo de una ingesta mínima (1 chunk) y efecto del `SELECT` extra post-commit. |
+| `POST /api/documents` — `chico.pdf` duplicado (`200`) | Valida `clientes`, busca el documento por `(client_id, file_hash)` trayendo la fila entera y ejecuta `COUNT(chunks.id)`. No calcula embeddings. | Camino idempotente de solo lectura para un archivo chico, aislando el costo de DB sin CPU de embeddings. |
+| `POST /api/documents` — `rag-docs-01-introduccion.md` nuevo (`201`) | Mismo flujo sobre un `.md` de 5 secciones (`##`): calcula 5 embeddings e inserta las 5 filas de `chunks` en una sola sentencia `INSERT ... VALUES`. | Cómo escalan `mb_enviados` (embeddings) y el tiempo al pasar de 1 a 5 chunks manteniendo 5 consultas DB. |
+| `POST /api/documents` — `rag-docs-01-introduccion.md` duplicado (`200`) | Valida `clientes`, lee el documento por hash (incluida la columna `content` de ~2 KB) y cuenta los 5 chunks. | Impacto en `mb_recibidos` de traer `content` completo en el chequeo de duplicados al crecer el texto. |
+| `GET /api/documents` (`200`) | Valida `clientes` y ejecuta `SELECT` de metadatos + `LEFT OUTER JOIN chunks` + `GROUP BY documents.id` (sin `content` ni `embedding`). | Costo de listar el catálogo del cliente proyectando solo metadatos y conteo de chunks. |
+| `DELETE /api/documents/{id}` (`204`) | Valida `clientes`, verifica `SELECT documents.id`, ejecuta `DELETE FROM chunks` y `DELETE FROM documents` en una transacción. | Costo de 4 consultas encadenadas de borrado y si varía entre 1 chunk (`chico.pdf`) y 5 chunks (`.md`). |
+| `POST /api/documents` sin token (`401`) | Rechaza en la validación Bearer antes de tocar la base. | Confirmar que los rechazos de autenticación no generan consultas ni tráfico DB (`0` consultas, `0 MB`). |
+| `POST /api/documents` cliente inexistente (`400`) | Valida firma JWT y consulta `clientes`; al no existir responde `400 UNKNOWN_CLIENT`. | Confirmar corte temprano tras 1 lectura sin procesar archivo ni escribir en la base. |
+
+### Valores medidos y promedios en base remota (Neon)
+
+Entorno activo (**Neon AWS `sa-east-1`**):
+
+| Operación (base **remota — Neon**) | `n` | Consultas | MB env. | MB rec. | MB totales | Prom. `MB/s` | Prom. `duracion_ms` (med.) | Rango `duracion_ms` | Prom. HTTP cliente |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `GET /health` (`200`) | 5 | 1 | `0.000008` | `0.000001` | `0.000009` | `0.000026` | **409.34 ms** (`308.37 ms`) | `235.80–876.54 ms` | `318.89 ms` |
+| `POST` `chico.pdf` nuevo, 1 chunk (`201`) | 3 | 5 | `0.009461` | `0.000381` | `0.009842` | `0.018717` | **623.00 ms** (`429.60 ms`) | `416.72–1022.67 ms` | `553.30 ms` |
+| `POST` `chico.pdf` duplicado, 1 chunk (`200`) | 3 | 3 | `0.000621` | `0.000355` | `0.000976` | `0.004115` | **247.19 ms** (`211.79 ms`) | `206.44–323.35 ms` | `214.07 ms` |
+| `POST` `rag-docs-01-introduccion.md` nuevo, 5 chunks (`201`) | 3 | 5 | `0.044277` | `0.002099` | `0.046376` | `0.069911` | **663.64 ms** (`667.58 ms`) | `645.30–678.05 ms` | `626.73 ms` |
+| `POST` `rag-docs-01-introduccion.md` duplicado, 5 chunks (`200`) | 3 | 3 | `0.000621` | `0.002072` | `0.002693` | `0.012453` | **216.27 ms** (`215.87 ms`) | `215.83–217.11 ms` | `182.29 ms` |
+| `GET /api/documents` — 4 docs (`200`) | 3 | 2 | `0.000445` | `0.000640` | `0.001085` | `0.005856` | **185.64 ms** (`182.43 ms`) | `177.48–197.02 ms` | `150.68 ms` |
+| `GET /api/documents` — 2 docs base (`200`) | 2 | 2 | `0.000445` | `0.000346` | `0.000792` | `0.004356` | **181.84 ms** (`181.84 ms`) | `177.11–186.57 ms` | `147.72 ms` |
+| `DELETE` `chico.pdf`, 1 chunk (`204`) | 3 | 4 | `0.000525` | `0.000072` | `0.000597` | `0.002036` | **317.63 ms** (`254.42 ms`) | `243.76–454.72 ms` | `318.34 ms` |
+| `DELETE` `rag-docs-01-introduccion.md`, 5 chunks (`204`) | 3 | 4 | `0.000525` | `0.000072` | `0.000597` | `0.002375` | **251.37 ms** (`251.53 ms`) | `249.00–253.58 ms` | `252.03 ms` |
+| `POST` sin token (`401`) | 2 | 0 | `0.000000` | `0.000000` | `0.000000` | `0.000000` | **1.59 ms** (`1.59 ms`) | `1.52–1.67 ms` | `2.58 ms` |
+| `POST` cliente inexistente (`400`) | 2 | 1 | `0.000139` | `0.000000` | `0.000139` | `0.000977` | **142.65 ms** (`142.65 ms`) | `139.68–145.61 ms` | `143.86 ms` |
+
+> **Notas sobre Neon (remota):**
+> - Los picos puntuales de la ronda 1 (`health_1: 876.54 ms`, `post_pdf_nuevo_r1: 1022.67 ms`, `delete_pdf_r1: 454.72 ms`) corresponden a latencia inicial del enlace/pooler; en régimen estable (rondas 2–3), las medianas marcan el valor típico.
+> - En lecturas (`GET /api/documents` y `POST` duplicado), `duracion_ms` del middleware es `~34 ms` mayor que el tiempo HTTP del cliente porque `db.close()` envía `ROLLBACK` al pool remoto tras emitir la respuesta.
+> - Referencia adicional observada en Neon con un manual real (`Manual_OMINT_Auditor (5).pdf`, 45 chunks): `POST` nuevo (`201`) mantuvo `5` consultas con **`0.403429 MB`** (`0.387838 MB` env. / `0.015591 MB` rec.), y `POST` duplicado (`200`) usó `3` consultas con **`0.016186 MB`** (`0.000621 MB` env. / `0.015565 MB` rec.) en `~265–279 ms`.
+
+### Valores medidos y promedios en base local (Docker)
+
+Misma batería sobre el contenedor `db` (`pgvector/pgvector:pg16`, base temporal limpia), luego del *warm-up* (`cold start` registrado al cargar el modelo: `11 132.85 ms` en el primer `POST` de 1 chunk):
+
+| Operación (base **local — Docker**) | `n` | Consultas | MB env. | MB rec. | MB totales | Prom. `MB/s` | Prom. `duracion_ms` (med.) | Rango `duracion_ms` | Prom. HTTP cliente |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| `GET /health` (`200`) | 5 | 1 | `0.000008` | `0.000001` | `0.000009` | `0.001965` | **4.40 ms** (`4.48 ms`) | `3.75–4.89 ms` | `4.74 ms` |
+| `POST` `chico.pdf` nuevo, 1 chunk (`201`) | 3 | 5 | `0.009461` | `0.000381` | `0.009843` | `0.124532` | **82.93 ms** (`83.11 ms`) | `61.12–104.57 ms` | `83.22 ms` |
+| `POST` `chico.pdf` duplicado, 1 chunk (`200`) | 3 | 3 | `0.000621` | `0.000355` | `0.000976` | `0.069750` | **14.29 ms** (`13.87 ms`) | `11.95–17.05 ms` | `15.19 ms` |
+| `POST` `rag-docs-01-introduccion.md` nuevo, 5 chunks (`201`) | 3 | 5 | `0.044277` | `0.002099` | `0.046376` | `0.123861` | **375.58 ms** (`383.71 ms`) | `347.38–395.64 ms` | `376.51 ms` |
+| `POST` `rag-docs-01-introduccion.md` duplicado, 5 chunks (`200`) | 3 | 3 | `0.000621` | `0.002072` | `0.002693` | `0.249736` | **11.04 ms** (`10.94 ms`) | `9.04–13.13 ms` | `11.63 ms` |
+| `GET /api/documents` — 2 docs (`200`) | 3 | 2 | `0.000445` | `0.000332` | `0.000777` | `0.074941` | **11.03 ms** (`9.10 ms`) | `8.80–15.20 ms` | `11.52 ms` |
+| `GET /api/documents` — 0 docs (`200`) | 2 | 2 | `0.000445` | `0.000038` | `0.000484` | `0.057610` | **8.71 ms** (`8.71 ms`) | `7.04–10.39 ms` | `9.34 ms` |
+| `DELETE` `chico.pdf`, 1 chunk (`204`) | 3 | 4 | `0.000525` | `0.000072` | `0.000597` | `0.052613` | **11.52 ms** (`12.29 ms`) | `9.61–12.66 ms` | `12.59 ms` |
+| `DELETE` `rag-docs-01-introduccion.md`, 5 chunks (`204`) | 3 | 4 | `0.000525` | `0.000072` | `0.000597` | `0.047704` | **13.13 ms** (`11.11 ms`) | `10.82–17.46 ms` | `14.20 ms` |
+| `POST` sin token (`401`) | 2 | 0 | `0.000000` | `0.000000` | `0.000000` | `0.000000` | **2.73 ms** (`2.73 ms`) | `2.11–3.35 ms` | `4.10 ms` |
+| `POST` cliente inexistente (`400`) | 2 | 1 | `0.000139` | `0.000000` | `0.000139` | `0.027022` | **5.28 ms** (`5.28 ms`) | `4.47–6.08 ms` | `6.58 ms` |
+
+### Promedios comparativos (remota vs. local)
+
+Resumen agrupado por tipo de operación (combinando todas las muestras de `GET /api/documents`, `n=5`, y `DELETE`, `n=6`):
+
+| Tipo de operación | Consultas | MB totales prom. | Remota (Neon) `duracion_ms` prom. (med.) | Remota `MB/s` prom. | Local (Docker) `duracion_ms` prom. (med.) | Local `MB/s` prom. | Relación remota vs. local |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `GET /health` (`200`, `n=5`) | 1 | `0.000009` | `409.34 ms` (`308.37 ms`) | `0.000026` | `4.40 ms` (`4.48 ms`) | `0.001965` | ~93× prom. (~69× med.) |
+| `POST` nuevo 1 chunk (`201`, `n=3`) | 5 | `0.009843` | `623.00 ms` (`429.60 ms`) | `0.018717` | `82.93 ms` (`83.11 ms`) | `0.124532` | ~7.5× prom. (~5.2× med.) |
+| `POST` nuevo 5 chunks (`201`, `n=3`) | 5 | `0.046376` | `663.64 ms` (`667.58 ms`) | `0.069911` | `375.58 ms` (`383.71 ms`) | `0.123861` | ~1.8× prom. (`+288 ms` red) |
+| `POST` duplicado 1 chunk (`200`, `n=3`) | 3 | `0.000976` | `247.19 ms` (`211.79 ms`) | `0.004115` | `14.29 ms` (`13.87 ms`) | `0.069750` | ~17× prom. (~15× med.) |
+| `POST` duplicado 5 chunks (`200`, `n=3`) | 3 | `0.002693` | `216.27 ms` (`215.87 ms`) | `0.012453` | `11.04 ms` (`10.94 ms`) | `0.249736` | ~20× prom. (~20× med.) |
+| `GET /api/documents` (`200`, `n=5`) | 2 | `0.000968` (rem.) / `0.000660` (loc.) | `184.12 ms` (`182.43 ms`) | `0.005256` | `10.11 ms` (`9.10 ms`) | `0.068008` | ~18× prom. (~20× med.) |
+| `DELETE /api/documents/{id}` (`204`, `n=6`) | 4 | `0.000597` | `284.50 ms` (`252.56 ms`) | `0.002206` | `12.32 ms` (`11.70 ms`) | `0.050158` | ~23× prom. (~22× med.) |
+| `POST` sin token (`401`, `n=2`) | 0 | `0.000000` | `1.59 ms` (`1.59 ms`) | `0.000000` | `2.73 ms` (`2.73 ms`) | `0.000000` | Sin DB (~2 ms en ambos) |
+| `POST` cliente desconocido (`400`, `n=2`) | 1 | `0.000139` | `142.65 ms` (`142.65 ms`) | `0.000977` | `5.28 ms` (`5.28 ms`) | `0.027022` | ~27× prom. |
+
+### Conclusiones y análisis de optimización de consultas
+
+1. **El volumen de tráfico (`MB` / `MB/s`) es muy bajo y hoy no es un cuello de botella:**
+   - Lecturas, borrados y duplicados chicos/medianos mueven **`< 0.003 MB`** (`< 3 KB`) por request.
+   - En `POST` nuevo (`201`), el tráfico escala linealmente por los embeddings de 384 dimensiones (`~0.0071 MB/chunk` enviados en texto: `0.0098 MB` con 1 chunk, `0.0464 MB` con 5 chunks y `~0.40 MB` con 45 chunks). Las tasas `MB/s` son bajas (`0.002–0.25 MB/s`) porque se transfieren pocos kilobytes por request, no por saturación del enlace.
+2. **Dónde está realmente el tiempo (CPU en ingestas grandes vs. RTT en base remota):**
+   - **En local (Docker):** la base responde en **`4–14 ms`**. El cuello de botella en ingestas nuevas es el cálculo de **embeddings en CPU** (`~330–370 ms` con 5 chunks; `~11.1 s` en *cold start*), no el SQL.
+   - **En remota (Neon AWS `sa-east-1`):** cada ida y vuelta de red suma **`~35–45 ms` de RTT**, multiplicando por **15×–27×** las operaciones livianas (`GET` `184 ms`, `DELETE` `285 ms`). En ingestas de 5 chunks la red agrega `~288 ms`; en manuales más grandes (45+ chunks) la inferencia CPU vuelve a dominar el tiempo total.
+3. **¿Conviene optimizar consultas? Sí, pero solo con 3 ajustes puntuales y de bajo riesgo:**
+   - **Lo que ya está bien y no conviene complicar:** el esquema tiene los índices clave (`clientes.id`, `uq_documents_client_hash`, `documents.client_id`, `chunks.document_id` y `HNSW` en `chunks.embedding`), los chunks se insertan en lote en **1 sola consulta** (`insertmanyvalues`) y `GET /api/documents` ya omite `content` y `embedding`. No hace falta agregar caché ni rediseñar el esquema.
+   - **1. Eliminar la 5.ª consulta post-commit en `POST` nuevo (`app/services/ingestion.py`, prioridad alta):** hoy leer `doc.id` después de `db.commit()` con `expire_on_commit=True` dispara un `SELECT` extra de toda la fila `documents` (incluido `content`). Guardar `document_id = doc.id` antes del commit baja `POST 201` de **5 → 4 consultas**, elimina casi todo `mb_recibidos` (`0.0021 MB` en el `.md` y `0.0156 MB` en el manual de 45 chunks) y ahorra `~35–45 ms` en Neon.
+   - **2. No traer `Document.content` al detectar duplicados (`app/services/ingestion.py`, prioridad alta):** hoy `select(Document).where(...)` trae el texto completo solo para leer `existing.id` y luego hace `COUNT(Chunk.id)`. Proyectar solo `Document.id` —o unificarlo en 1 consulta `SELECT d.id, count(c.id)` con `LEFT JOIN chunks`— evita transferir `content` (`~0.0156 MB` en un manual de 45 chunks, y más en PDFs largos) y baja `POST 200` de **3 → 2 consultas** (`~35–45 ms` menos en Neon).
+   - **3. Compactar `DELETE /api/documents/{id}` (`app/services/documentos.py`, prioridad media):** hoy hace 4 consultas (`clientes`, `SELECT Document.id`, `DELETE chunks`, `DELETE documents`). Aprovechando `ON DELETE CASCADE` (verificado en las bases existentes) con `DELETE FROM documents WHERE id = :id AND client_id = :cid RETURNING id`, pasa de **4 → 2 consultas** (`~70–90 ms` menos en Neon, ~30%).
+   - **Fuera del SQL:** conviene mantener `pool_pre_ping=True` por estabilidad con Neon (aunque sume un `SELECT 1` oculto por checkout), y para ingestas grandes el mayor ahorro seguirá estando en evitar *cold starts* y desacoplar embeddings en CPU.
 
 ## Errores
 
