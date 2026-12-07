@@ -1,10 +1,12 @@
-"""Métricas de base de datos por request: consultas y bytes entre la API y la base.
+"""Métricas de base de datos por request: consultas, tráfico en MB y rendimiento en MB/s.
 
 - Los listeners de SQLAlchemy cuentan cada ejecución en el cursor y estiman los bytes
   enviados (SQL + parámetros) y recibidos (valores de las filas tal como llegan).
-- El middleware abre un contexto por request y al final emite una sola línea de log.
+- El middleware abre un contexto por request y al final emite una sola línea de log
+  con el tráfico convertido a megabytes binarios (1 MB = 1_048_576 bytes), el
+  rendimiento en MB/s y los tiempos asociados (`duracion_ms` y `duracion_s`).
 
-Los bytes son el tamaño del contenido, no los bytes reales de red: no incluyen el
+Los valores son una estimación del contenido, no el tráfico real de red: no incluyen el
 overhead del protocolo de Postgres ni TLS. Nunca se loguea el SQL, los parámetros,
 el clienteId, el contenido de los documentos ni la DATABASE_URL.
 """
@@ -17,7 +19,8 @@ from datetime import date, datetime, time as hora
 from decimal import Decimal
 import json
 import logging
-import time
+import math
+from time import perf_counter
 from typing import Any
 from uuid import UUID
 
@@ -28,6 +31,34 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 logger = logging.getLogger(__name__)
 
 RUTA_DESCONOCIDA = "-"
+# Criterio binario (mismo que app/api/documents.py): 1 MB = 1_048_576 bytes.
+BYTES_POR_MB = 1024 * 1024
+# Umbral mínimo de duración (1 µs = 0.001 ms) para evitar división por cero o tasas
+# artificialmente infladas cuando el tiempo medido es 0 o despreciable.
+DURACION_MINIMA_S = 1e-6
+
+
+def bytes_a_mb(cantidad_bytes: int | float) -> float:
+    """Convierte bytes a megabytes binarios (1 MB = 1_048_576 bytes)."""
+    if not math.isfinite(cantidad_bytes) or cantidad_bytes <= 0:
+        return 0.0
+    return cantidad_bytes / BYTES_POR_MB
+
+
+def calcular_mb_por_segundo(mb: float, duracion_s: float) -> float:
+    """Calcula el rendimiento en MB/s evitando división por cero o tiempos ínfimos.
+
+    Devuelve 0.0 si el volumen es <= 0, si algún valor no es finito o si la duración
+    es menor a `DURACION_MINIMA_S`.
+    """
+    if (
+        not math.isfinite(mb)
+        or not math.isfinite(duracion_s)
+        or mb <= 0
+        or duracion_s < DURACION_MINIMA_S
+    ):
+        return 0.0
+    return mb / duracion_s
 
 
 @dataclass
@@ -37,11 +68,34 @@ class MetricasRequest:
     Es mutable a propósito: los endpoints sync corren en el threadpool con una copia del
     contexto, así que se modifica este objeto (compartido) en lugar de volver a hacer
     `set` sobre el ContextVar.
+
+    Acumula internamente en bytes exactos (enteros) para no introducir error de
+    redondeo entre consultas y expone los valores en megabytes binarios
+    (`1 MB = 1_048_576 bytes`).
     """
 
     consultas: int = 0
     bytes_enviados: int = 0
     bytes_recibidos: int = 0
+
+    @property
+    def mb_enviados(self) -> float:
+        """Tráfico enviado a la base expresado en MB (1 MB = 1_048_576 bytes)."""
+        return bytes_a_mb(self.bytes_enviados)
+
+    @property
+    def mb_recibidos(self) -> float:
+        """Tráfico recibido desde la base expresado en MB (1 MB = 1_048_576 bytes)."""
+        return bytes_a_mb(self.bytes_recibidos)
+
+    @property
+    def mb_totales(self) -> float:
+        """Tráfico total (enviado + recibido) expresado en MB."""
+        return bytes_a_mb(self.bytes_enviados + self.bytes_recibidos)
+
+    def mb_por_segundo(self, duracion_s: float) -> float:
+        """Rendimiento total del tráfico DB en MB/s para una duración en segundos."""
+        return calcular_mb_por_segundo(self.mb_totales, duracion_s)
 
 
 _metricas_actuales: ContextVar[MetricasRequest | None] = ContextVar(
@@ -201,7 +255,7 @@ class MiddlewareMetricasDB:
             await self.app(scope, receive, send)
             return
 
-        inicio = time.perf_counter()
+        inicio = perf_counter()
         # Si sale una excepción sin respuesta, la termina devolviendo un 500.
         status_http = 500
 
@@ -215,14 +269,20 @@ class MiddlewareMetricasDB:
             try:
                 await self.app(scope, receive, enviar)
             finally:
+                duracion_s = max(0.0, perf_counter() - inicio)
+                duracion_ms = duracion_s * 1000
                 logger.info(
                     "Metricas DB metodo=%s ruta=%s status=%d consultas=%d "
-                    "bytes_enviados=%d bytes_recibidos=%d duracion_ms=%.2f",
+                    "mb_enviados=%.6f mb_recibidos=%.6f mb_totales=%.6f "
+                    "mb_por_segundo=%.6f duracion_ms=%.2f duracion_s=%.4f",
                     scope.get("method", "-"),
                     _plantilla_ruta(scope),
                     status_http,
                     metricas.consultas,
-                    metricas.bytes_enviados,
-                    metricas.bytes_recibidos,
-                    (time.perf_counter() - inicio) * 1000,
+                    metricas.mb_enviados,
+                    metricas.mb_recibidos,
+                    metricas.mb_totales,
+                    metricas.mb_por_segundo(duracion_s),
+                    duracion_ms,
+                    duracion_s,
                 )

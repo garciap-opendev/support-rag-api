@@ -1,4 +1,4 @@
-"""Métricas de base de datos por request: conteo de consultas, bytes y línea de log."""
+"""Métricas de base de datos por request: consultas, tráfico en MB, MB/s y línea de log."""
 
 from collections.abc import Generator
 from datetime import datetime, timezone
@@ -20,10 +20,15 @@ from app.database import engine as engine_app
 from app.database import get_db
 from app.main import app
 from app.metricas_db import (
+    BYTES_POR_MB,
+    DURACION_MINIMA_S,
     RUTA_DESCONOCIDA,
+    MetricasRequest,
     _antes_de_ejecutar,
     _despues_de_ejecutar,
+    bytes_a_mb,
     bytes_recibidos_del_cursor,
+    calcular_mb_por_segundo,
     medir_request,
     metricas_actuales,
     registrar_listeners,
@@ -34,8 +39,10 @@ from app.services.ingestion import IngestionResult
 
 _PATRON_LINEA = re.compile(
     r"^Metricas DB metodo=(?P<metodo>\S+) ruta=(?P<ruta>\S+) status=(?P<status>\d{3}) "
-    r"consultas=(?P<consultas>\d+) bytes_enviados=(?P<enviados>\d+) "
-    r"bytes_recibidos=(?P<recibidos>\d+) duracion_ms=(?P<duracion>\d+\.\d{2})$"
+    r"consultas=(?P<consultas>\d+) mb_enviados=(?P<mb_enviados>\d+\.\d{6}) "
+    r"mb_recibidos=(?P<mb_recibidos>\d+\.\d{6}) mb_totales=(?P<mb_totales>\d+\.\d{6}) "
+    r"mb_por_segundo=(?P<mb_por_segundo>\d+\.\d{6}) "
+    r"duracion_ms=(?P<duracion_ms>\d+\.\d{2}) duracion_s=(?P<duracion_s>\d+\.\d{4})$"
 )
 
 
@@ -152,6 +159,51 @@ def test_listener_despues_suma_los_bytes_recibidos() -> None:
         _despues_de_ejecutar(None, cursor, "SELECT 1", None, None, False)
         _despues_de_ejecutar(None, cursor, "SELECT 1", None, None, False)
     assert metricas.bytes_recibidos == 10
+    assert metricas.mb_recibidos == pytest.approx(10 / BYTES_POR_MB)
+
+
+# --- Conversión a MB y cálculo de MB/s ------------------------------------------------
+
+
+def test_bytes_a_mb_usa_criterio_binario_y_casos_borde() -> None:
+    assert BYTES_POR_MB == 1_048_576
+    assert bytes_a_mb(0) == 0.0
+    assert bytes_a_mb(-100) == 0.0
+    assert bytes_a_mb(float("nan")) == 0.0
+    assert bytes_a_mb(float("inf")) == 0.0
+    assert bytes_a_mb(BYTES_POR_MB) == pytest.approx(1.0)
+    assert bytes_a_mb(BYTES_POR_MB // 2) == pytest.approx(0.5)
+    assert bytes_a_mb(1) == pytest.approx(1 / BYTES_POR_MB)
+    assert bytes_a_mb(46_428) == pytest.approx(46_428 / BYTES_POR_MB)
+
+
+def test_calcular_mb_por_segundo_normal_y_casos_borde() -> None:
+    assert calcular_mb_por_segundo(2.0, 0.5) == pytest.approx(4.0)
+    assert calcular_mb_por_segundo(0.5, 0.25) == pytest.approx(2.0)
+    assert calcular_mb_por_segundo(1 / BYTES_POR_MB, 0.001) == pytest.approx(
+        (1 / BYTES_POR_MB) / 0.001
+    )
+    # Casos borde: duración cero, negativa, ínfima o volumen nulo/inválido.
+    assert calcular_mb_por_segundo(1.0, 0.0) == 0.0
+    assert calcular_mb_por_segundo(1.0, -0.5) == 0.0
+    assert calcular_mb_por_segundo(1.0, DURACION_MINIMA_S / 10) == 0.0
+    assert calcular_mb_por_segundo(0.0, 1.0) == 0.0
+    assert calcular_mb_por_segundo(-1.0, 1.0) == 0.0
+    assert calcular_mb_por_segundo(float("inf"), 1.0) == 0.0
+    assert calcular_mb_por_segundo(1.0, float("nan")) == 0.0
+
+
+def test_metricas_request_expone_mb_y_mb_por_segundo() -> None:
+    metricas = MetricasRequest(
+        consultas=3,
+        bytes_enviados=BYTES_POR_MB,
+        bytes_recibidos=BYTES_POR_MB // 2,
+    )
+    assert metricas.mb_enviados == pytest.approx(1.0)
+    assert metricas.mb_recibidos == pytest.approx(0.5)
+    assert metricas.mb_totales == pytest.approx(1.5)
+    assert metricas.mb_por_segundo(0.5) == pytest.approx(3.0)
+    assert metricas.mb_por_segundo(0.0) == 0.0
 
 
 # --- Listeners sobre un engine real (SQLite en memoria) -------------------------------
@@ -278,10 +330,16 @@ def test_post_emite_una_linea_sin_cliente_ni_archivo(
     assert linea["ruta"] == "/api/documents"
     assert linea["status"] == "201"
     assert linea["consultas"] == "0"  # sesión simulada: no se ejecuta SQL
+    assert linea["mb_enviados"] == "0.000000"
+    assert linea["mb_recibidos"] == "0.000000"
+    assert linea["mb_totales"] == "0.000000"
+    assert linea["mb_por_segundo"] == "0.000000"
     mensaje = linea.string
     assert "cliente-reservado-xyz" not in mensaje
     assert "manual-privado" not in mensaje
     assert "clienteId" not in mensaje
+    assert "bytes_enviados" not in mensaje
+    assert "bytes_recibidos" not in mensaje
 
 
 def test_delete_loguea_la_plantilla_sin_id_ni_query(
@@ -311,11 +369,71 @@ def test_health_con_sqlite_cuenta_una_consulta(
 
     assert respuesta.status_code == 200
     linea = _lineas_metricas(caplog)[0]
+    esperado_mb = f"{len('SELECT 1') / BYTES_POR_MB:.6f}"
     assert linea["ruta"] == "/health"
     assert linea["status"] == "200"
     assert linea["consultas"] == "1"
-    assert int(linea["enviados"]) == len("SELECT 1")
-    assert linea["recibidos"] == "0"
+    assert linea["mb_enviados"] == esperado_mb
+    assert linea["mb_recibidos"] == "0.000000"
+    assert linea["mb_totales"] == esperado_mb
+    assert float(linea["mb_por_segundo"]) >= 0.0
+    assert float(linea["duracion_ms"]) >= 0.0
+    assert float(linea["duracion_s"]) >= 0.0
+
+
+def test_middleware_loguea_mb_mb_por_segundo_y_tiempos_deterministas(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tiempos = iter([100.0, 100.5])  # 0.5 s = 500.00 ms
+    monkeypatch.setattr("app.metricas_db.perf_counter", lambda: next(tiempos))
+
+    class _SesionConTrafico:
+        def execute(self, _stmt: object) -> None:
+            actual = metricas_actuales()
+            assert actual is not None
+            actual.consultas += 2
+            actual.bytes_enviados += BYTES_POR_MB
+            actual.bytes_recibidos += BYTES_POR_MB // 2
+
+    app.dependency_overrides[get_db] = lambda: _SesionConTrafico()
+    try:
+        with caplog.at_level(logging.INFO, logger="app.metricas_db"):
+            respuesta = TestClient(app).get("/health")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert respuesta.status_code == 200
+    linea = _lineas_metricas(caplog)[0]
+    assert linea["consultas"] == "2"
+    assert linea["mb_enviados"] == "1.000000"
+    assert linea["mb_recibidos"] == "0.500000"
+    assert linea["mb_totales"] == "1.500000"
+    assert linea["mb_por_segundo"] == "3.000000"
+    assert linea["duracion_ms"] == "500.00"
+    assert linea["duracion_s"] == "0.5000"
+
+
+@pytest.mark.parametrize("delta_s", [0.0, DURACION_MINIMA_S / 10])
+def test_middleware_duracion_cero_o_infima_no_divide_por_cero(
+    client_sqlite: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    delta_s: float,
+) -> None:
+    tiempos = iter([50.0, 50.0 + delta_s])
+    monkeypatch.setattr("app.metricas_db.perf_counter", lambda: next(tiempos))
+
+    with caplog.at_level(logging.INFO, logger="app.metricas_db"):
+        respuesta = client_sqlite.get("/health")
+
+    assert respuesta.status_code == 200
+    linea = _lineas_metricas(caplog)[0]
+    assert linea["consultas"] == "1"
+    assert linea["mb_enviados"] == f"{len('SELECT 1') / BYTES_POR_MB:.6f}"
+    assert linea["mb_por_segundo"] == "0.000000"
+    assert linea["duracion_ms"] == "0.00"
+    assert linea["duracion_s"] == "0.0000"
 
 
 def test_dos_requests_no_mezclan_contadores(
@@ -327,7 +445,8 @@ def test_dos_requests_no_mezclan_contadores(
 
     lineas = _lineas_metricas(caplog)
     assert [linea["consultas"] for linea in lineas] == ["1", "1"]
-    assert lineas[0]["enviados"] == lineas[1]["enviados"]
+    assert lineas[0]["mb_enviados"] == lineas[1]["mb_enviados"]
+    assert lineas[0]["mb_totales"] == lineas[1]["mb_totales"]
     assert metricas_actuales() is None
 
 

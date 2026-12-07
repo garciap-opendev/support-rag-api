@@ -9,7 +9,7 @@ from app.metricas_db import registrar_listeners
 # pool_pre_ping: antes de prestar una conexión del pool verifica que siga viva y, si la
 # base la cortó (reinicio, idle timeout de Neon), la reemplaza en lugar de dar un 500.
 engine = create_engine(settings.database_url, pool_pre_ping=True)
-# Cuenta consultas y bytes por request (ver app/metricas_db.py).
+# Cuenta consultas y tráfico en MB por request (ver app/metricas_db.py).
 registrar_listeners(engine)
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
