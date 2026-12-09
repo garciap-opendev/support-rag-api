@@ -72,6 +72,24 @@ Tabla Markdown con N preguntas al azar, con Nivel 1 y Nivel 2 en la misma propor
 4. No uses datos personales reales: si hace falta un dato, que sea claramente ficticio ("la habitación 12", "credencial 0000").
 5. Corré la validación con `--manuales`.
 
+## Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)
+
+`python -m eval.busqueda` evalúa la búsqueda vectorial real (`buscar_fragmentos`) sobre las **76 preguntas de Nivel 1** del set, reportando `hit@1`, `hit@3`, `hit@5`, `MRR`, distribución de scores y fallos (distinguiendo si la evidencia quedó cortada por chunking o fuera del top-k).
+
+- **Con `--manuales`:** ingesta los PDF en un cliente temporal aislado (`eval-busqueda-<id>`) que se borra al finalizar, sin modificar `omint`. Permite variar `CHUNK_SIZE` y `CHUNK_OVERLAP` por variables de entorno, `--chunk-size`/`--chunk-overlap` o `--config SIZE:OVERLAP` repetible para comparar configuraciones en una sola corrida:
+  ```powershell
+  docker compose run --rm --no-deps `
+    -e HF_HUB_OFFLINE=1 `
+    -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_db `
+    -v C:\dev\manuales-omint:/manuales:ro `
+    api python -m eval.busqueda --manuales /manuales --config 500:100 --config 800:150 --evaluar-umbral
+  ```
+- **Sin `--manuales` (solo lectura):** evalúa los manuales ya indexados para `--cliente` (por defecto `omint`):
+  ```powershell
+  docker compose exec api python -m eval.busqueda --cliente omint
+  ```
+- Con `--salida-csv <ruta>` guarda el detalle por pregunta sin incluir texto de los manuales. Los tests unitarios puros están en `tests/test_eval_busqueda.py`.
+
 ## Spike de Laya y baseline por umbral (M2-11)
 
 El informe comparativo con resultados, licencias y recomendación para MVP2 está en [`docs/spike-laya.md`](../docs/spike-laya.md). Las métricas puras (`eval/metricas.py`) no requieren Laya ni base de datos.

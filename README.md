@@ -30,6 +30,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
 - [Listar y borrar documentos](#listar-y-borrar-documentos)
 - [Actualizar documentos (`PUT /api/documents/{id}`)](#actualizar-documentos-put-apidocumentsid)
 - [Búsqueda vectorial](#búsqueda-vectorial)
+  - [Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)](#evaluación-de-búsqueda-hitk-y-mrr-m2-08)
 - [Métricas de base de datos](#métricas-de-base-de-datos)
   - [Entorno de prueba (base remota y base local)](#entorno-de-prueba-base-remota-y-base-local)
   - [Qué se probó y qué mide cada operación](#qué-se-probó-y-qué-mide-cada-operación)
@@ -424,6 +425,43 @@ El servicio `buscar_fragmentos` (`app/services/busqueda.py`) resuelve la recuper
 - **`score`:** se calcula como `1 - distancia_coseno`. Con embeddings normalizados L2, un valor más cercano a `1.0` indica mayor similitud semántica (una coincidencia exacta da distancia `0` y `score = 1.0`).
 - **Escaneo iterativo HNSW (`pgvector >= 0.8`):** por defecto, un índice HNSW recupera solo los ~`ef_search` (`40`) vecinos más cercanos de toda la tabla antes de aplicar el filtro por cliente; en una tabla multicliente eso puede devolver menos de `k` resultados (o ninguno) aunque el cliente tenga fragmentos. Por eso el servicio ejecuta `SET LOCAL hnsw.iterative_scan = strict_order` (orden exacto por distancia) y `SET LOCAL hnsw.ef_search = max(40, k)` antes de la consulta.
 - **Alcance y límite:** los `SET LOCAL` aplican únicamente hasta el fin de la transacción activa de la sesión (no se filtran a otras sesiones del pool). El escaneo iterativo tiene un tope configurado en `hnsw.max_scan_tuples` (`20000` por defecto), por lo que un cliente con muy pocos chunks dentro de una tabla enorme podría recibir menos de `k` resultados.
+
+### Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)
+
+El módulo `python -m eval.busqueda` (`eval/busqueda.py`) evalúa la recuperación sobre las **76 preguntas de Nivel 1** de `eval/preguntas_omint.jsonl` usando la ingesta (`ingest_pdf_document`) y búsqueda reales (`buscar_fragmentos`). Un resultado cuenta como acierto cuando algún fragmento recuperado contiene la `evidencia` literal (con espacios normalizados) de cualquiera de las respuestas esperadas. Cuando se pasa `--manuales`, ingesta los PDF en un **cliente temporal aislado** (`eval-busqueda-<id>`) que se elimina al finalizar sin tocar los datos de `omint`.
+
+```powershell
+# Evaluación con la configuración base (CHUNK_SIZE=500, CHUNK_OVERLAP=100) contra la base local de Docker
+docker compose run --rm --no-deps `
+  -e HF_HUB_OFFLINE=1 `
+  -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_db `
+  -v C:\ruta\manuales-omint:/manuales:ro `
+  api python -m eval.busqueda --manuales /manuales
+
+# Comparación de múltiples configuraciones de chunking + referencia de umbral (M2-09)
+docker compose run --rm --no-deps `
+  -e HF_HUB_OFFLINE=1 `
+  -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_db `
+  -v C:\ruta\manuales-omint:/manuales:ro `
+  api python -m eval.busqueda --manuales /manuales --config 300:60 --config 500:100 --config 500:150 --config 800:150 --config 1000:200 --evaluar-umbral
+```
+
+También acepta variables de entorno (`CHUNK_SIZE` / `CHUNK_OVERLAP`), flags individuales (`--chunk-size` / `--chunk-overlap`) y modo solo lectura sobre un cliente ya indexado omitiendo `--manuales` (`--cliente omint`).
+
+**Resultados iniciales (2026-12-09)** — PostgreSQL 16 + `pgvector` local (`db`), `intfloat/multilingual-e5-small` (384 dims), `Manual_OMINT_Auditor.pdf` y `Manual_OMINT_Supervisor.pdf` (v3.0), `n = 76` preguntas Nivel 1 (`k = 5`; referencia M2-09 con las 40 preguntas Nivel 2):
+
+| `CHUNK_SIZE / OVERLAP` | Chunks totales | `hit@1` | `hit@3` | `hit@5` | `MRR` (`@5`) | Evid. cortadas | Mediana score N1 | Lat. prom. | Umbral ref. (M2-09) | Ex. bal. OOF (5-fold) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `300 / 60` | 215 | 36.84 % (28/76) | 55.26 % (42/76) | 65.79 % (50/76) | `0.4774` | 3/76 | `0.8779` | 17.2 ms | `0.880` | 66.51 % (8/12 trampas) |
+| **`500 / 100` (base)** | **135** | **42.11 % (32/76)** | **64.47 % (49/76)** | **76.32 % (58/76)** | **`0.5439`** | **1/76** | **`0.8759`** | **16.0 ms** | **`0.865`** | **66.51 % (7/12 trampas)** |
+| `500 / 150` | 144 | 39.47 % (30/76) | 65.79 % (50/76) | 69.74 % (53/76) | `0.5230` | 0/76 | `0.8748` | 19.5 ms | `0.875` | 65.53 % (10/12 trampas) |
+| **`800 / 150`** | **90** | **44.74 % (34/76)** | **67.11 % (51/76)** | **82.89 % (63/76)** | **`0.5857`** | **0/76** | **`0.8725`** | **22.8 ms** | **`0.875`** | **67.43 % (10/12 trampas)** |
+| `1000 / 200` | 73 | 47.37 % (36/76) | 68.42 % (52/76) | 75.00 % (57/76) | `0.5860` | 0/76 | `0.8669` | 20.3 ms | `0.865` | 71.45 % (10/12 trampas) |
+
+> **Observaciones para `#24` y `M2-09`:**
+> - Con la configuración base (`500/100`), 1 evidencia (`P052`) queda partida entre fragmentos y el resto de los 18 fallos en top-5 corresponden a ranking (`> 5`).
+> - Reducir el chunk (`300/60`) degrada todas las métricas y aumenta las evidencias partidas (3/76).
+> - **`800/150`** supera a la base en todas las métricas de recuperación (`hit@5` sube `+6.57 pp` hasta `82.89 %`, `MRR` sube `+0.0418`, `0` evidencias cortadas y `-33 %` de chunks), mientras **`1000/200`** logra el mayor `hit@1` (`47.37 %`) y la mejor separación Nivel 1 vs. Nivel 2 en validación cruzada (`71.45 %` OOF), a costa de menor `hit@5` (`75.00 %`). Más detalles de uso en [`eval/README.md`](eval/README.md).
 
 ## Métricas de base de datos
 
