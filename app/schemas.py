@@ -11,6 +11,17 @@ class DocumentIngestionResponse(BaseModel):
     chunksCount: int
     alreadyIndexed: bool
     message: str
+    # Solo cuando `alreadyIndexed` es true: indica usar PUT para actualizar el documento.
+    warning: str | None = None
+
+
+class DocumentUpdateResponse(BaseModel):
+    """Respuesta de PUT /api/documents/{document_id}."""
+
+    documentId: UUID
+    chunksCount: int
+    updated: bool
+    message: str
 
 
 class DocumentoResumen(BaseModel):
