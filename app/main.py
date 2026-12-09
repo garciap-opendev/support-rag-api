@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import models  # noqa: F401
+from app.api.consulta import router as consulta_router
 from app.api.documentos_cliente import router as documentos_cliente_router
 from app.api.documents import router as documents_router
 from app.config import settings
@@ -49,6 +50,7 @@ app.add_middleware(MiddlewareMetricasDB, habilitado=lambda: settings.metricas_db
 
 app.include_router(documents_router)
 app.include_router(documentos_cliente_router)
+app.include_router(consulta_router)
 
 
 @app.get("/health")

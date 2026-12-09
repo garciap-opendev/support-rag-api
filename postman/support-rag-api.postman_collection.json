@@ -1400,6 +1400,349 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Consulta",
+      "description": "Casos de consulta vectorial (`POST /api/query`, M2-06), autenticados con Bearer Token (`{{token}}`).",
+      "item": [
+        {
+          "name": "Consulta OK (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Estructura y conteo coherentes con k\", function () {",
+                  "    pm.expect(cuerpo.question).to.eql(\"¿Cómo registro un débito?\");",
+                  "    pm.expect(cuerpo.k).to.eql(5);",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "    pm.expect(cuerpo.results.length).to.be.at.most(cuerpo.k);",
+                  "});",
+                  "",
+                  "pm.test(\"Resultados ordenados por score descendente\", function () {",
+                  "    for (let i = 1; i < cuerpo.results.length; i++) {",
+                  "        pm.expect(cuerpo.results[i - 1].score).to.be.at.least(cuerpo.results[i].score);",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Consulta `POST /api/query` con token válido para `{{clienteId}}` y `k=5`. Devuelve los fragmentos más similares ordenados de mayor a menor `score`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `POST /api/query` sin header `Authorization`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Pregunta vacía (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo question\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"'question'\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `question` con solo espacios. Responde **422 VALIDATION_ERROR**.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"   \"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Pregunta demasiado larga (400 QUERY_TOO_LONG)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"preguntaLarga\", \"a\".repeat(1001));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error QUERY_TOO_LONG\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"QUERY_TOO_LONG\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Genera una pregunta de 1001 caracteres en el script Pre-request (`\"a\".repeat(1001)`) y espera **400 QUERY_TOO_LONG**.\n\n**Nota:** asume `MAX_QUERY_CHARS=1000` (valor por defecto); si cambiás `MAX_QUERY_CHARS` en tu `.env` a un valor mayor, este caso falla.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"{{preguntaLarga}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "k fuera de rango (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo k\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"'k'\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `k=21` (el rango permitido es `1..20`). Responde **422 VALIDATION_ERROR**.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 21\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "GET /api/query (405 METHOD_NOT_ALLOWED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 405\", function () {",
+                  "    pm.response.to.have.status(405);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error METHOD_NOT_ALLOWED\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"METHOD_NOT_ALLOWED\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "`GET /api/query` no está soportado (las consultas se envían por `POST` con body JSON para no exponer la pregunta en la URL ni en los logs de acceso).",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [

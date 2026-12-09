@@ -1,0 +1,522 @@
+"""Tests unitarios de POST /api/query (M2-06)."""
+
+import logging
+import re
+from unittest.mock import MagicMock
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+import pytest
+
+from app.config import Settings, settings
+from app.errors import MENSAJE_ERROR_INTERNO
+from app.main import app
+from app.services.busqueda import ResultadoBusqueda
+from app.services.embeddings import EmbeddingError
+
+
+def _mock_buscar(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    return_value: list[ResultadoBusqueda] | None = None,
+    side_effect: Exception | None = None,
+) -> MagicMock:
+    """Mockea `buscar_fragmentos` en `app.api.consulta`."""
+    mock = MagicMock()
+    if side_effect is not None:
+        mock.side_effect = side_effect
+    else:
+        mock.return_value = return_value if return_value is not None else []
+    monkeypatch.setattr("app.api.consulta.buscar_fragmentos", mock)
+    return mock
+
+
+def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
+    client: TestClient,
+    db_falsa: MagicMock,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """200 mapea camelCase, redondea score a 4 decimales, preserva orden y pasa strip/k/cliente."""
+    doc_pdf_id = uuid4()
+    doc_gh_id = uuid4()
+    resultados_servicio = [
+        ResultadoBusqueda(
+            fragmento="Para registrar un débito ingrese a la pestaña Débitos.",
+            score=0.873149,
+            document_id=doc_pdf_id,
+            filename="Manual_OMINT_Auditor.pdf",
+            source="upload",
+            repo=None,
+            path=None,
+            pagina=12,
+            chunk_index=31,
+        ),
+        ResultadoBusqueda(
+            fragmento="Verifique el motivo del débito antes de confirmar.",
+            score=0.712361,
+            document_id=doc_gh_id,
+            filename="05-alertas-y-debitos.md",
+            source="github",
+            repo="garciap-opendev/support-rag-docs",
+            path="docs/omint/auditor/05-alertas-y-debitos.md",
+            pagina=None,
+            chunk_index=4,
+        ),
+    ]
+    mock_buscar = _mock_buscar(monkeypatch, return_value=resultados_servicio)
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "  ¿Cómo registro un débito?  ", "k": 3},
+    )
+
+    assert respuesta.status_code == 200
+    assert respuesta.json() == {
+        "question": "¿Cómo registro un débito?",
+        "k": 3,
+        "resultsCount": 2,
+        "results": [
+            {
+                "content": "Para registrar un débito ingrese a la pestaña Débitos.",
+                "score": 0.8731,
+                "documentId": str(doc_pdf_id),
+                "filename": "Manual_OMINT_Auditor.pdf",
+                "source": "upload",
+                "repo": None,
+                "path": None,
+                "page": 12,
+                "chunkIndex": 31,
+            },
+            {
+                "content": "Verifique el motivo del débito antes de confirmar.",
+                "score": 0.7124,
+                "documentId": str(doc_gh_id),
+                "filename": "05-alertas-y-debitos.md",
+                "source": "github",
+                "repo": "garciap-opendev/support-rag-docs",
+                "path": "docs/omint/auditor/05-alertas-y-debitos.md",
+                "page": None,
+                "chunkIndex": 4,
+            },
+        ],
+    }
+    mock_buscar.assert_called_once_with(db_falsa, "omint", "¿Cómo registro un débito?", 3)
+
+
+def test_consulta_k_por_defecto_es_5(
+    client: TestClient,
+    db_falsa: MagicMock,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Si no se envía `k`, usa 5 por defecto."""
+    mock_buscar = _mock_buscar(monkeypatch, return_value=[])
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "¿Cómo registro un débito?"},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["k"] == 5
+    mock_buscar.assert_called_once_with(db_falsa, "omint", "¿Cómo registro un débito?", 5)
+
+
+def test_consulta_200_sin_resultados(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cliente sin documentos o sin coincidencias devuelve 200 con lista vacía y count 0."""
+    _mock_buscar(monkeypatch, return_value=[])
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "¿Hay algún manual cargado?", "k": 5},
+    )
+
+    assert respuesta.status_code == 200
+    assert respuesta.json() == {
+        "question": "¿Hay algún manual cargado?",
+        "k": 5,
+        "resultsCount": 0,
+        "results": [],
+    }
+
+
+def test_consulta_sin_token_401_token_missing(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sin header Authorization -> 401 TOKEN_MISSING con WWW-Authenticate y sin llamar al servicio."""
+    mock_buscar = _mock_buscar(monkeypatch)
+
+    respuesta = client.post("/api/query", json={"question": "¿Cómo registro un débito?"})
+
+    assert respuesta.status_code == 401
+    assert respuesta.headers.get("www-authenticate") == "Bearer"
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "TOKEN_MISSING"
+    mock_buscar.assert_not_called()
+
+
+def test_consulta_sin_token_con_campos_invalidos_da_401_no_422(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sin token y con JSON de campos inválidos (`k=0`, sin `question`) -> 401, no 422."""
+    mock_buscar = _mock_buscar(monkeypatch)
+
+    respuesta = client.post("/api/query", json={"k": 0})
+
+    assert respuesta.status_code == 401
+    assert respuesta.headers.get("www-authenticate") == "Bearer"
+    assert respuesta.json()["error"] == "TOKEN_MISSING"
+    mock_buscar.assert_not_called()
+
+
+def test_consulta_sin_token_con_body_no_json_da_422(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Body que no es JSON válido falla al parsear en FastAPI antes de las dependencias -> 422."""
+    mock_buscar = _mock_buscar(monkeypatch)
+
+    respuesta = client.post(
+        "/api/query",
+        content=b"no-es-json",
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert respuesta.status_code == 422
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "VALIDATION_ERROR"
+    mock_buscar.assert_not_called()
+
+
+def test_consulta_cliente_inexistente_400_unknown_client(
+    client: TestClient,
+    db_falsa: MagicMock,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Token con clienteId inexistente o inactivo -> 400 UNKNOWN_CLIENT y no llama al servicio."""
+    db_falsa.get.side_effect = None
+    db_falsa.get.return_value = None
+    mock_buscar = _mock_buscar(monkeypatch)
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("no-existe"),
+        json={"question": "¿Cómo registro un débito?"},
+    )
+
+    assert respuesta.status_code == 400
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "UNKNOWN_CLIENT"
+    mock_buscar.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"question": ""},
+        {"question": "   \n\t  "},
+        {"question": 123},
+        {"question": True},
+    ],
+    ids=["falta_question", "vacio", "solo_espacios", "entero", "booleano"],
+)
+def test_consulta_422_question_invalida(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    payload: dict,
+) -> None:
+    """`question` ausente, vacío, solo espacios o no string -> 422 VALIDATION_ERROR."""
+    mock_buscar = _mock_buscar(monkeypatch)
+
+    respuesta = client.post("/api/query", headers=auth_headers("omint"), json=payload)
+
+    assert respuesta.status_code == 422
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "VALIDATION_ERROR"
+    assert "'question'" in cuerpo["mensaje"]
+    mock_buscar.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "k_invalido",
+    [0, 21, -1, 1.5, "5", True],
+    ids=["cero", "veintiuno", "negativo", "decimal", "string", "booleano"],
+)
+def test_consulta_422_k_invalido(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    k_invalido: object,
+) -> None:
+    """`k` fuera de [1, 20], decimal, string o booleano -> 422 VALIDATION_ERROR."""
+    mock_buscar = _mock_buscar(monkeypatch)
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "¿Cómo registro un débito?", "k": k_invalido},
+    )
+
+    assert respuesta.status_code == 422
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "VALIDATION_ERROR"
+    assert "'k'" in cuerpo["mensaje"]
+    mock_buscar.assert_not_called()
+
+
+def test_consulta_422_campo_extra_rechazado(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Campos extra en el body (como `repos`) se rechazan con 422 (`extra="forbid"`)."""
+    mock_buscar = _mock_buscar(monkeypatch)
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "¿Cómo registro un débito?", "repos": ["org/repo"]},
+    )
+
+    assert respuesta.status_code == 422
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "VALIDATION_ERROR"
+    assert "'repos'" in cuerpo["mensaje"]
+    mock_buscar.assert_not_called()
+
+
+def test_consulta_422_body_no_json_con_token(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Body que no es JSON válido con token válido -> 422 VALIDATION_ERROR."""
+    mock_buscar = _mock_buscar(monkeypatch)
+
+    headers = {**auth_headers("omint"), "Content-Type": "application/json"}
+    respuesta = client.post("/api/query", headers=headers, content=b"{malformado")
+
+    assert respuesta.status_code == 422
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "VALIDATION_ERROR"
+    mock_buscar.assert_not_called()
+
+
+def test_consulta_400_query_too_long_y_exacto_en_limite_200(
+    client: TestClient,
+    db_falsa: MagicMock,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Largo tras `strip()` > MAX_QUERY_CHARS -> 400 QUERY_TOO_LONG; exactamente igual -> 200."""
+    monkeypatch.setattr(settings, "max_query_chars", 10)
+    mock_buscar = _mock_buscar(monkeypatch, return_value=[])
+
+    respuesta_larga = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "  " + ("a" * 11) + "  "},
+    )
+
+    assert respuesta_larga.status_code == 400
+    cuerpo = respuesta_larga.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "QUERY_TOO_LONG"
+    assert "10" in cuerpo["mensaje"]
+    mock_buscar.assert_not_called()
+
+    respuesta_justa = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "  " + ("a" * 10) + "  "},
+    )
+
+    assert respuesta_justa.status_code == 200
+    assert respuesta_justa.json()["question"] == "a" * 10
+    mock_buscar.assert_called_once_with(db_falsa, "omint", "a" * 10, 5)
+
+
+def test_consulta_get_405_method_not_allowed(client: TestClient) -> None:
+    """GET /api/query no está permitido (para evitar preguntas en URL/logs) -> 405."""
+    respuesta = client.get("/api/query")
+
+    assert respuesta.status_code == 405
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == "METHOD_NOT_ALLOWED"
+    assert "POST" in respuesta.headers.get("allow", "")
+
+
+def test_consulta_embedding_error_devuelve_500_generico(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Si falla `embed_query` (`EmbeddingError`), responde 500 genérico y registra traceback."""
+    detalle_interno = "fallo interno del modelo intfloat/multilingual-e5-small"
+    _mock_buscar(monkeypatch, side_effect=EmbeddingError(detalle_interno))
+    cliente_500 = TestClient(app, raise_server_exceptions=False)
+
+    with caplog.at_level(logging.ERROR, logger="app.errors"):
+        respuesta = cliente_500.post(
+            "/api/query",
+            headers=auth_headers("omint"),
+            json={"question": "¿Cómo registro un débito?"},
+        )
+
+    assert respuesta.status_code == 500
+    cuerpo = respuesta.json()
+    assert cuerpo == {"error": "INTERNAL_ERROR", "mensaje": MENSAJE_ERROR_INTERNO}
+    assert detalle_interno not in respuesta.text
+    registros = [r for r in caplog.records if r.name == "app.errors"]
+    assert registros
+    assert registros[0].exc_info is not None
+    assert detalle_interno in str(registros[0].exc_info[1])
+
+
+def test_consulta_log_200_sin_texto_de_pregunta(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Emite una línea INFO en `app.api.consulta` con métricas y sin el texto de la pregunta."""
+    pregunta_secreta = "pregunta-confidencial-de-afiliado-98765"
+    _mock_buscar(
+        monkeypatch,
+        return_value=[
+            ResultadoBusqueda(
+                fragmento="Fragmento de manual.",
+                score=0.87314,
+                document_id=uuid4(),
+                filename="manual.pdf",
+                source="upload",
+                repo=None,
+                path=None,
+                pagina=1,
+                chunk_index=0,
+            )
+        ],
+    )
+
+    with caplog.at_level(logging.DEBUG):
+        respuesta = client.post(
+            "/api/query",
+            headers=auth_headers("omint"),
+            json={"question": f"  {pregunta_secreta}  ", "k": 5},
+        )
+
+    assert respuesta.status_code == 200
+    registros_consulta = [r for r in caplog.records if r.name == "app.api.consulta"]
+    assert len(registros_consulta) == 1
+    registro = registros_consulta[0]
+    assert registro.levelno == logging.INFO
+    linea = registro.getMessage()
+    assert re.fullmatch(
+        rf"Consulta POST /api/query clienteId=omint largo_pregunta={len(pregunta_secreta)} "
+        r"k=5 resultados=1 mejor_score=0\.8731 codigo=200 duracion_ms=\d+\.\d{2}",
+        linea,
+    ), linea
+
+    todos_los_logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert pregunta_secreta not in todos_los_logs
+
+
+def test_consulta_log_200_sin_resultados_usa_guion_en_mejor_score(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Cuando no hay resultados, `mejor_score=-` y `resultados=0` en nivel INFO."""
+    _mock_buscar(monkeypatch, return_value=[])
+
+    with caplog.at_level(logging.INFO, logger="app.api.consulta"):
+        respuesta = client.post(
+            "/api/query",
+            headers=auth_headers("omint"),
+            json={"question": "¿Algo?", "k": 3},
+        )
+
+    assert respuesta.status_code == 200
+    registros = [r for r in caplog.records if r.name == "app.api.consulta"]
+    assert len(registros) == 1
+    assert registros[0].levelno == logging.INFO
+    assert (
+        "Consulta POST /api/query clienteId=omint largo_pregunta=6 "
+        "k=3 resultados=0 mejor_score=- codigo=200 duracion_ms="
+    ) in registros[0].getMessage()
+
+
+def test_consulta_log_400_query_too_long_en_warning_sin_texto(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """400 QUERY_TOO_LONG emite línea WARNING sin incluir el texto de la pregunta."""
+    monkeypatch.setattr(settings, "max_query_chars", 10)
+    pregunta_larga = "secreto-largo-12345"
+
+    with caplog.at_level(logging.DEBUG):
+        respuesta = client.post(
+            "/api/query",
+            headers=auth_headers("omint"),
+            json={"question": pregunta_larga, "k": 4},
+        )
+
+    assert respuesta.status_code == 400
+    registros = [r for r in caplog.records if r.name == "app.api.consulta"]
+    assert len(registros) == 1
+    assert registros[0].levelno == logging.WARNING
+    assert (
+        f"Consulta POST /api/query clienteId=omint largo_pregunta={len(pregunta_larga)} "
+        "k=4 resultados=0 mejor_score=- codigo=400 duracion_ms="
+    ) in registros[0].getMessage()
+
+    todos_los_logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert pregunta_larga not in todos_los_logs
+
+
+def test_max_query_chars_por_defecto_y_desde_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MAX_QUERY_CHARS vale 1000 por defecto y se puede configurar por variable de entorno."""
+    monkeypatch.delenv("MAX_QUERY_CHARS", raising=False)
+    assert Settings(_env_file=None).max_query_chars == 1000
+
+    monkeypatch.setenv("MAX_QUERY_CHARS", "500")
+    assert Settings(_env_file=None).max_query_chars == 500
+
+
+@pytest.mark.parametrize("valor", ["0", "-1"])
+def test_max_query_chars_no_positivo_falla(
+    monkeypatch: pytest.MonkeyPatch, valor: str
+) -> None:
+    """MAX_QUERY_CHARS debe ser > 0: con 0 o negativo, instanciar Settings falla."""
+    monkeypatch.setenv("MAX_QUERY_CHARS", valor)
+    with pytest.raises(ValidationError, match="max_query_chars"):
+        Settings(_env_file=None)

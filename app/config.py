@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     chunk_size: int = 500
     chunk_overlap: int = 100
     max_upload_mb: int = Field(12, gt=0)
+    max_query_chars: int = Field(1000, gt=0)
     jwt_secret: SecretStr
     jwt_algorithm: str = "HS256"
     # Una línea de log por request con consultas, tráfico en MB y MB/s a la base (app/metricas_db.py).
