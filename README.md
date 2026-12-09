@@ -448,20 +448,19 @@ docker compose run --rm --no-deps `
 
 También acepta variables de entorno (`CHUNK_SIZE` / `CHUNK_OVERLAP`), flags individuales (`--chunk-size` / `--chunk-overlap`) y modo solo lectura sobre un cliente ya indexado omitiendo `--manuales` (`--cliente omint`).
 
-**Resultados iniciales (2026-12-09)** — PostgreSQL 16 + `pgvector` local (`db`), `intfloat/multilingual-e5-small` (384 dims), `Manual_OMINT_Auditor.pdf` y `Manual_OMINT_Supervisor.pdf` (v3.0), `n = 76` preguntas Nivel 1 (`k = 5`; referencia M2-09 con las 40 preguntas Nivel 2):
+**Resultados iniciales (2026-12-09)** — PostgreSQL 16 + `pgvector` local (`db`), `intfloat/multilingual-e5-small` (384 dims), `Manual_OMINT_Auditor.pdf` y `Manual_OMINT_Supervisor.pdf` (v3.0), `76` preguntas Nivel 1 (`k = 5`):
 
-| `CHUNK_SIZE / OVERLAP` | Chunks totales | `hit@1` | `hit@3` | `hit@5` | `MRR` (`@5`) | Evid. cortadas | Mediana score N1 | Lat. prom. | Umbral ref. (M2-09) | Ex. bal. OOF (5-fold) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `300 / 60` | 215 | 36.84 % (28/76) | 55.26 % (42/76) | 65.79 % (50/76) | `0.4774` | 3/76 | `0.8779` | 17.2 ms | `0.880` | 66.51 % (8/12 trampas) |
-| **`500 / 100` (base)** | **135** | **42.11 % (32/76)** | **64.47 % (49/76)** | **76.32 % (58/76)** | **`0.5439`** | **1/76** | **`0.8759`** | **16.0 ms** | **`0.865`** | **66.51 % (7/12 trampas)** |
-| `500 / 150` | 144 | 39.47 % (30/76) | 65.79 % (50/76) | 69.74 % (53/76) | `0.5230` | 0/76 | `0.8748` | 19.5 ms | `0.875` | 65.53 % (10/12 trampas) |
-| **`800 / 150`** | **90** | **44.74 % (34/76)** | **67.11 % (51/76)** | **82.89 % (63/76)** | **`0.5857`** | **0/76** | **`0.8725`** | **22.8 ms** | **`0.875`** | **67.43 % (10/12 trampas)** |
-| `1000 / 200` | 73 | 47.37 % (36/76) | 68.42 % (52/76) | 75.00 % (57/76) | `0.5860` | 0/76 | `0.8669` | 20.3 ms | `0.865` | 71.45 % (10/12 trampas) |
+| `CHUNK_SIZE / OVERLAP` | Chunks | `hit@1` | `hit@3` | `hit@5` | `MRR` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `300 / 60` | 215 | 36.8 % (28/76) | 55.3 % (42/76) | 65.8 % (50/76) | `0.477` |
+| **`500 / 100` (base)** | **135** | **42.1 % (32/76)** | **64.5 % (49/76)** | **76.3 % (58/76)** | **`0.544`** |
+| `500 / 150` | 144 | 39.5 % (30/76) | 65.8 % (50/76) | 69.7 % (53/76) | `0.523` |
+| **`800 / 150`** | **90** | **44.7 % (34/76)** | **67.1 % (51/76)** | **82.9 % (63/76)** | **`0.586`** |
+| `1000 / 200` | 73 | 47.4 % (36/76) | 68.4 % (52/76) | 75.0 % (57/76) | `0.586` |
 
-> **Observaciones para `#24` y `M2-09`:**
-> - Con la configuración base (`500/100`), 1 evidencia (`P052`) queda partida entre fragmentos y el resto de los 18 fallos en top-5 corresponden a ranking (`> 5`).
-> - Reducir el chunk (`300/60`) degrada todas las métricas y aumenta las evidencias partidas (3/76).
-> - **`800/150`** supera a la base en todas las métricas de recuperación (`hit@5` sube `+6.57 pp` hasta `82.89 %`, `MRR` sube `+0.0418`, `0` evidencias cortadas y `-33 %` de chunks), mientras **`1000/200`** logra el mayor `hit@1` (`47.37 %`) y la mejor separación Nivel 1 vs. Nivel 2 en validación cruzada (`71.45 %` OOF), a costa de menor `hit@5` (`75.00 %`). Más detalles de uso en [`eval/README.md`](eval/README.md).
+- **Base (`500 / 100`):** acierta el `76.3 %` en top 5 (`42.1 %` en el puesto 1) y parte 1 evidencia entre chunks (`P052`).
+- **`800 / 150` (mejor equilibrio para `#24`):** mejora todas las métricas frente a la base (`hit@5` llega a `82.9 %`, `MRR` a `0.586`), no corta ninguna evidencia y guarda un 33 % menos de chunks.
+- **`1000 / 200`:** logra el mejor `hit@1` (`47.4 %`) y la mejor separación Nivel 1 vs. Nivel 2 para `M2-09` (`umbral 0.865`), pero pierde recall en `hit@5` (`75.0 %`). Más opciones de uso en [`eval/README.md`](eval/README.md).
 
 ## Métricas de base de datos
 
