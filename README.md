@@ -28,6 +28,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
   - [Correr de una sola vez los casos que están en Postman](#correr-de-una-sola-vez-los-casos-que-están-en-postman)
   - [Casos de oro pendientes](#casos-de-oro-pendientes)
 - [Listar y borrar documentos](#listar-y-borrar-documentos)
+- [Actualizar documentos (`PUT /api/documents/{id}`)](#actualizar-documentos-put-apidocumentsid)
 - [Búsqueda vectorial](#búsqueda-vectorial)
 - [Métricas de base de datos](#métricas-de-base-de-datos)
   - [Entorno de prueba (base remota y base local)](#entorno-de-prueba-base-remota-y-base-local)
@@ -119,7 +120,7 @@ Puedes verificar que la API y la base de datos responden consultando:
 
 ## Autenticación
 
-Todos los endpoints de documentos (`POST /api/documents`, `GET /api/documents` y `DELETE /api/documents/{id}`) requieren un JWT en el header `Authorization`:
+Todos los endpoints de documentos (`POST /api/documents`, `PUT /api/documents/{id}`, `GET /api/documents` y `DELETE /api/documents/{id}`) requieren un JWT en el header `Authorization`:
 
 ```http
 Authorization: Bearer <token>
@@ -129,7 +130,7 @@ Authorization: Bearer <token>
 
 - **Algoritmo y clave:** `HS256` firmado con `JWT_SECRET` (rechaza `alg: none` y cualquier otro algoritmo).
 - **Payload esperado:** `{"clienteId": "omint", "exp": <timestamp_unix>}` (`exp` es obligatorio). La API opera siempre con el `clienteId` del token (ignora cualquier `clienteId` en form o query) y valida que exista activo en la tabla `clientes`.
-- **Orden en `POST /api/documents`:** primero se valida el token y el cliente activo (`Depends(cliente_id_actual)`), y recién después el archivo (presencia, tipo, tamaño 413, vacío y contenido). Así, un archivo de 13 MB o un `.txt` sin token responde **401 `TOKEN_MISSING`** y nuestro código no lo lee ni lo valida (FastAPI parsea el multipart antes de la dependencia; cortarlo antes por `Content-Length` queda como mejora pendiente).
+- **Orden en `POST /api/documents` y `PUT /api/documents/{id}`:** primero se valida el token y el cliente activo (`Depends(cliente_id_actual)`), y recién después el archivo (presencia, tipo, tamaño 413, vacío y contenido). Así, un archivo de 13 MB o un `.txt` sin token responde **401 `TOKEN_MISSING`** y nuestro código no lo lee ni lo valida (FastAPI parsea el multipart antes de la dependencia; cortarlo antes por `Content-Length` queda como mejora pendiente).
 
 ### Generar un token de prueba (30 minutos)
 
@@ -168,13 +169,14 @@ $TOKEN = .venv\Scripts\python -c "from datetime import UTC, datetime, timedelta;
   ```
 
 - **200 OK (documento ya indexado):**
-  Si se vuelve a enviar el mismo archivo (mismo hash SHA-256) para el mismo cliente, no se reprocesa ni duplica y devuelve:
+  Si se vuelve a enviar el mismo archivo (mismo hash SHA-256) para el mismo cliente, no se reprocesa ni duplica y devuelve un `warning` indicando cómo actualizarlo con `PUT`:
   ```json
   {
     "documentId": "mismo-uuid",
     "chunksCount": 3,
     "alreadyIndexed": true,
-    "message": "El documento ya estaba indexado para este cliente."
+    "message": "El documento ya estaba indexado para este cliente.",
+    "warning": "El documento no se volvió a procesar porque su contenido ya estaba indexado. Si querés actualizarlo con una nueva versión, usá PUT /api/documents/mismo-uuid adjuntando el archivo nuevo en 'file'."
   }
   ```
 
@@ -192,7 +194,7 @@ $TOKEN = .venv\Scripts\python -c "from datetime import UTC, datetime, timedelta;
 
 ### Logs de ingesta
 
-Cada solicitud a `POST /api/documents` (exitosa `201`/`200` o con error `4xx`/`5xx`) emite una línea estructurada a través del logger estándar de Python (visible en `docker compose logs api`), sin exponer credenciales, tokens ni contenido del archivo:
+Cada solicitud a `POST /api/documents` o `PUT /api/documents/{id}` (exitosa `201`/`200` o con error `4xx`/`5xx`) emite una línea estructurada a través del logger estándar de Python (visible en `docker compose logs api`), sin exponer credenciales, tokens ni contenido del archivo:
 
 ```text
 Ingesta POST /api/documents clienteId=cliente-demo archivo=manual.pdf fragmentos=3 estado=nuevo codigo=201 duracion_ms=42.15
@@ -283,7 +285,7 @@ Se corren en orden, sobre una base recién creada: CO-03 depende de CO-02, CO-05
 |---|---|---|---|---|
 | CO-01 | API levantada y conectada a la base (sin token) | `curl.exe -si http://localhost:8000/health` | 200 `{"status":"ok","database":"connected"}` | Postman: Salud / GET /health (200). pytest: `test_health_ok`, `test_health_consulta_la_base` |
 | CO-02 | Ingesta de un PDF nuevo | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/chico.pdf $API` | 201, `chunksCount: 1`, `alreadyIndexed: false`, `"message": "Documento indexado correctamente."` | Postman (parcial): Ingesta OK / PDF válido (201 o 200). pytest: `test_post_documents_crea_documento_con_content_y_source_upload`, `test_log_ingesta_documento_nuevo_201` |
-| CO-03 | Deduplicación idempotente | El mismo comando de CO-02 | 200, el mismo `documentId` de CO-02, `chunksCount: 1`, `alreadyIndexed: true`, `"message": "El documento ya estaba indexado para este cliente."` | Postman: Ingesta OK / PDF repetido (200). pytest: `test_ingesta_idempotente_no_duplica_documento`, `test_log_ingesta_documento_duplicado_200` |
+| CO-03 | Deduplicación idempotente | El mismo comando de CO-02 | 200, el mismo `documentId` de CO-02, `chunksCount: 1`, `alreadyIndexed: true`, `"message": "El documento ya estaba indexado para este cliente."` y `"warning"` indicando usar `PUT /api/documents/{id}` | Postman: Ingesta OK / PDF repetido (200). pytest: `test_ingesta_idempotente_no_duplica_documento`, `test_post_documento_ya_indexado_incluye_aviso_de_put`, `test_log_ingesta_documento_duplicado_200` |
 | CO-04 | Ingesta de un `.md` con secciones `##` | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/rag-docs-01-introduccion.md $API` | 201, `chunksCount: 5` (introducción + 4 secciones `##`, con `CHUNK_SIZE=500` y `CHUNK_OVERLAP=100`), `alreadyIndexed: false` | Postman (parcial): Ingesta OK / Subir .md de rag-docs. pytest: `test_ingesta_md_con_secciones_h2_persiste_documento_y_chunks_por_seccion`, `test_md_valido_se_ingesta_de_punta_a_punta` |
 | CO-05 | Vectores guardados, de dimensión 384 (`intfloat/multilingual-e5-small`) | Consultas 1 y 2 de "Verificación en la base", después de CO-04 | Consulta 1: `total = con_vector` y `dims = 384` (con CO-02 y CO-04: total 6, con_vector 6, dims 384). Consulta 2: `chico.pdf` 1 chunk, `rag-docs-01-introduccion.md` 5 chunks | Solo manual. pytest, sin base real: `test_chunk_mantiene_embedding_384_y_define_indice_hnsw`, `test_sentence_transformer_provider_dimension_normalizacion_y_prefijo` |
 | CO-06 | Tipo de archivo no permitido | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/invalido.txt $API` | 400 `{"error":"UNSUPPORTED_FILE_TYPE","mensaje":"Tipo de archivo no permitido. Se aceptan .pdf y .md."}` | Postman: Errores / Tipo no permitido .txt. pytest: `test_tipo_no_permitido_400_y_no_ingesta[notas.txt]` |
@@ -383,6 +385,36 @@ El `clienteId` se obtiene siempre del header `Authorization: Bearer <token>` en 
   ]
   ```
 - `DELETE /api/documents/{id}` (con `Authorization: Bearer <token>`) borra el documento y sus chunks y responde **204** sin cuerpo. Si el documento no existe o es de otro cliente, responde 404 `DOCUMENT_NOT_FOUND`, sin revelar si existe para otro cliente. Si el `id` no es un UUID, responde 422 `VALIDATION_ERROR`. Después de borrarlo, volver a subir el mismo archivo da 201.
+
+## Actualizar documentos (`PUT /api/documents/{id}`)
+
+Permite reemplazar el contenido de un documento existente del cliente autenticado (`.pdf` o `.md`, enviado como `multipart/form-data` en el campo `file`) manteniendo su `documentId`. Recalcula texto, fragmentos y embeddings antes de escribir y reemplaza los chunks viejos por los nuevos en una única transacción atómica (`SELECT ... FOR UPDATE`, `flush`/`commit`, y `rollback` ante cualquier error).
+
+```powershell
+curl.exe -si -X PUT -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/chico.pdf "http://localhost:8000/api/documents/$ID"
+```
+
+- **200 OK (`updated: true`):** el documento se actualizó y se recalcularon sus fragmentos y vectores:
+  ```json
+  {
+    "documentId": "uuid-del-documento",
+    "chunksCount": 4,
+    "updated": true,
+    "message": "Documento actualizado correctamente."
+  }
+  ```
+- **200 OK (`updated: false`):** el archivo enviado tiene el mismo SHA-256 que el ya indexado para ese documento; no se reprocesa ni modifica:
+  ```json
+  {
+    "documentId": "uuid-del-documento",
+    "chunksCount": 4,
+    "updated": false,
+    "message": "El archivo enviado es idéntico al ya indexado; no se realizaron cambios."
+  }
+  ```
+- **404 `DOCUMENT_NOT_FOUND`:** el documento no existe o pertenece a otro cliente (sin revelar si existe para otro cliente).
+- **409 `DUPLICATE_DOCUMENT`:** el contenido enviado ya está indexado en **otro** documento del mismo cliente (preserva `UNIQUE (client_id, file_hash)`).
+- **400 / 401 / 413 / 422 / 500:** aplica las mismas validaciones de autenticación, cliente activo, UUID de ruta y archivo (`.pdf` / `.md`, tamaño máximo, vacío, contenido válido) que `POST /api/documents`.
 
 ## Búsqueda vectorial
 
@@ -533,11 +565,11 @@ Todos los errores de la API (incluidos los 422 de validación y los 500) respond
 
 Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el error completo (con traceback) queda en el log del servidor. Los códigos están definidos en `app/errors.py`.
 
-`POST /api/documents` acepta archivos **`.pdf` y `.md`**: el tipo se decide por la extensión (sin importar mayúsculas) y se confirma por el contenido; el `Content-Type` que manda el cliente no se usa. Los `.md` se leen en UTF-8 (`utf-8-sig`) y se dividen por secciones `##` (y luego por `CHUNK_SIZE` / `CHUNK_OVERLAP` si una sección supera el tamaño configurado).
+`POST /api/documents` y `PUT /api/documents/{id}` aceptan archivos **`.pdf` y `.md`**: el tipo se decide por la extensión (sin importar mayúsculas) y se confirma por el contenido; el `Content-Type` que manda el cliente no se usa. Los `.md` se leen en UTF-8 (`utf-8-sig`) y se dividen por secciones `##` (y luego por `CHUNK_SIZE` / `CHUNK_OVERLAP` si una sección supera el tamaño configurado).
 
 | Código | Status | Cuándo pasa |
 |---|---|---|
-| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents`. |
+| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents` o `PUT /api/documents/{id}`. |
 | `EMPTY_FILE` | 400 | El archivo enviado está vacío (o el `.md` solo contiene espacios/saltos de línea). |
 | `UNSUPPORTED_FILE_TYPE` | 400 | El archivo no es `.pdf` ni `.md`. |
 | `INVALID_PDF` | 400 | El archivo `.pdf` no es un PDF válido o está corrupto. |
@@ -550,8 +582,9 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 | `UNAUTHORIZED` | 401 | Error genérico de autenticación (`HTTPException` 401); los rechazos de token Bearer usan `TOKEN_MISSING`, `TOKEN_INVALID` o `TOKEN_EXPIRED`. |
 | `FORBIDDEN` | 403 | Reservado para permisos sobre recursos. |
 | `NOT_FOUND` | 404 | La ruta no existe. |
-| `DOCUMENT_NOT_FOUND` | 404 | `DELETE /api/documents/{id}`: el documento no existe o es de otro cliente. |
+| `DOCUMENT_NOT_FOUND` | 404 | `PUT /api/documents/{id}` o `DELETE /api/documents/{id}`: el documento no existe o es de otro cliente. |
 | `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |
+| `DUPLICATE_DOCUMENT` | 409 | `PUT /api/documents/{id}`: el contenido enviado ya está indexado en otro documento del mismo cliente. |
 | `FILE_TOO_LARGE` | 413 | El archivo supera MAX_UPLOAD_MB (12 MB por defecto). |
 | `VALIDATION_ERROR` | 422 | Los datos no pasan la validación de FastAPI; el mensaje indica qué campo falló. |
 | `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
@@ -590,7 +623,7 @@ npx newman run postman/support-rag-api.postman_collection.json -e postman/local.
 
 ## Clientes
 
-Todos los endpoints protegidos (`POST`, `GET` y `DELETE /api/documents`) validan que el `clienteId` del token exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responden 400 `UNKNOWN_CLIENT` y no guardan ni modifican nada. `documents.client_id` tiene clave foránea a `clientes.id`.
+Todos los endpoints protegidos (`POST`, `PUT`, `GET` y `DELETE /api/documents`) validan que el `clienteId` del token exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responden 400 `UNKNOWN_CLIENT` y no guardan ni modifican nada. `documents.client_id` tiene clave foránea a `clientes.id`.
 
 - La tabla se crea sola al levantar la API y se carga el cliente `omint` (`OMINT`, activo). La carga es idempotente: levantar varias veces no lo duplica.
 - No hay endpoints para administrar clientes. Para agregar uno a mano:
