@@ -30,6 +30,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
 - [Listar y borrar documentos](#listar-y-borrar-documentos)
 - [Actualizar documentos (`PUT /api/documents/{id}`)](#actualizar-documentos-put-apidocumentsid)
 - [Búsqueda vectorial](#búsqueda-vectorial)
+- [Consulta (`POST /api/query`)](#consulta-post-apiquery)
 - [Métricas de base de datos](#métricas-de-base-de-datos)
   - [Entorno de prueba (base remota y base local)](#entorno-de-prueba-base-remota-y-base-local)
   - [Qué se probó y qué mide cada operación](#qué-se-probó-y-qué-mide-cada-operación)
@@ -77,6 +78,7 @@ Copy-Item .env.example .env
    - `EMBEDDING_DIMENSION` (`384` por defecto, correspondiente a `intfloat/multilingual-e5-small`)
    - `CHUNK_SIZE` (`500` por defecto) y `CHUNK_OVERLAP` (`100` por defecto)
    - `MAX_UPLOAD_MB` (`12` por defecto): tamaño máximo del archivo subido, en MB; si se supera, la API responde 413 `FILE_TOO_LARGE`
+   - `MAX_QUERY_CHARS` (`1000` por defecto): longitud máxima de `question` (luego de `strip()`) en `POST /api/query`; si se supera, la API responde 400 `QUERY_TOO_LONG`
    - `JWT_SECRET` (obligatoria, sin valor por defecto; mínimo 32 caracteres/bytes para `HS256`): clave secreta simétrica para JWT. Reemplazar el placeholder de `.env.example` por un secreto aleatorio local (por ejemplo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`) y nunca versionar `.env` ni compartir el valor en logs o repositorios
    - `JWT_ALGORITHM` (`HS256` por defecto): algoritmo simétrico usado para JWT
 
@@ -120,7 +122,7 @@ Puedes verificar que la API y la base de datos responden consultando:
 
 ## Autenticación
 
-Todos los endpoints de documentos (`POST /api/documents`, `PUT /api/documents/{id}`, `GET /api/documents` y `DELETE /api/documents/{id}`) requieren un JWT en el header `Authorization`:
+Todos los endpoints de documentos y consulta (`POST /api/documents`, `PUT /api/documents/{id}`, `GET /api/documents`, `DELETE /api/documents/{id}` y `POST /api/query`) requieren un JWT en el header `Authorization`:
 
 ```http
 Authorization: Bearer <token>
@@ -359,11 +361,11 @@ Cubre CO-01 a CO-04, CO-06 a CO-08, CO-09 con `grande.pdf`, CO-10, CO-12 (sin el
 
 ### Casos de oro pendientes
 
-La consulta (`GET /api/query`) todavía no existe y se completa, con comando y resultado exacto, en M2-22:
+El endpoint `POST /api/query` ya está disponible; los casos de oro completos de consulta (y su evaluación con clasificación Nivel 1 / Nivel 2) se completan en M2-22:
 
-| Caso | Resultado esperado |
-|---|---|
-| `GET /api/query` con una pregunta como "¿cómo registro un débito?" | Devuelve chunks del documento esperado (`05-alertas-y-debitos.md`) |
+| Caso | Cómo se corre | Resultado esperado |
+|---|---|---|
+| `POST /api/query` con una pregunta como "¿Cómo registro un débito?" | `[IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Cómo registro un débito?", "k": 3}')` y `curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query` | 200 OK; devuelve hasta 3 chunks del documento esperado (`05-alertas-y-debitos.md` / `Manual_OMINT_Auditor.pdf`) ordenados por `score` descendente |
 
 El set de preguntas de Omint para evaluar la búsqueda y el clasificador Nivel 1 / Nivel 2, y cómo validarlo, está en [`eval/README.md`](eval/README.md). El informe comparativo del spike de Laya frente al baseline por umbral (M2-11) está en [`docs/spike-laya.md`](docs/spike-laya.md).
 
@@ -424,6 +426,78 @@ El servicio `buscar_fragmentos` (`app/services/busqueda.py`) resuelve la recuper
 - **`score`:** se calcula como `1 - distancia_coseno`. Con embeddings normalizados L2, un valor más cercano a `1.0` indica mayor similitud semántica (una coincidencia exacta da distancia `0` y `score = 1.0`).
 - **Escaneo iterativo HNSW (`pgvector >= 0.8`):** por defecto, un índice HNSW recupera solo los ~`ef_search` (`40`) vecinos más cercanos de toda la tabla antes de aplicar el filtro por cliente; en una tabla multicliente eso puede devolver menos de `k` resultados (o ninguno) aunque el cliente tenga fragmentos. Por eso el servicio ejecuta `SET LOCAL hnsw.iterative_scan = strict_order` (orden exacto por distancia) y `SET LOCAL hnsw.ef_search = max(40, k)` antes de la consulta.
 - **Alcance y límite:** los `SET LOCAL` aplican únicamente hasta el fin de la transacción activa de la sesión (no se filtran a otras sesiones del pool). El escaneo iterativo tiene un tope configurado en `hnsw.max_scan_tuples` (`20000` por defecto), por lo que un cliente con muy pocos chunks dentro de una tabla enorme podría recibir menos de `k` resultados.
+
+## Consulta (`POST /api/query`)
+
+Recibe una pregunta del cliente autenticado y devuelve los fragmentos más similares de sus documentos indexados (sin clasificación Nivel 1 / Nivel 2 ni filtro por `repos` todavía).
+
+**Por qué es `POST` y no `GET`:** con `GET /api/query?q=...`, la pregunta queda en la URL y `uvicorn` la escribe en su log de acceso (`docker compose logs api`). Enviarla en el body JSON de un `POST` evita exponer el texto de las consultas en URLs, proxies y logs de acceso.
+
+### Request
+
+```http
+POST /api/query
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"question": "¿Cómo registro un débito?", "k": 5}
+```
+
+- `question` *(obligatorio, string)*: se recorta con `strip()`. Si falta, no es string, queda vacío o solo contiene espacios → **422 `VALIDATION_ERROR`**. Si su largo (tras `strip()`) supera `MAX_QUERY_CHARS` (`1000` por defecto) → **400 `QUERY_TOO_LONG`**.
+- `k` *(opcional, entero estricto entre `1` y `20`, por defecto `5`)*: valores fuera de rango, decimales, strings (`"5"`) o booleanos (`true`) → **422 `VALIDATION_ERROR`**.
+- Campos extra en el body (por ejemplo `repos`) → **422 `VALIDATION_ERROR`** (`extra="forbid"`).
+- **Orden de validación:** primero se valida el token y el cliente activo (`Depends(cliente_id_actual)`), y después los campos del body: sin token y con un JSON de campos inválidos (por ejemplo `{"k": 0}`) responde **401 `TOKEN_MISSING`**. Excepción: un body que **no es JSON válido** responde **422 `VALIDATION_ERROR`** incluso sin token, porque FastAPI parsea el cuerpo antes de ejecutar las dependencias (mismo comportamiento que el multipart en `POST /api/documents`).
+
+Ejemplo en PowerShell (escribe el JSON en UTF-8 sin BOM para que las tildes lleguen bien):
+
+```powershell
+[IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Cómo registro un débito?", "k": 3}')
+curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query
+```
+
+### Response (`200 OK`)
+
+```json
+{
+  "question": "¿Cómo registro un débito?",
+  "k": 3,
+  "resultsCount": 2,
+  "results": [
+    {
+      "content": "Para registrar un débito ingrese a la pestaña Débitos…",
+      "score": 0.8731,
+      "documentId": "3f2a…",
+      "filename": "Manual_OMINT_Auditor.pdf",
+      "source": "upload",
+      "repo": null,
+      "path": null,
+      "page": 12,
+      "chunkIndex": 31
+    }
+  ]
+}
+```
+
+- `question` devuelve la pregunta ya sin espacios en los extremos.
+- `score` se redondea a 4 decimales y `results` llega ordenado de mayor a menor `score`.
+- Si el cliente no tiene documentos indexados, responde **200** con `"results": []` y `"resultsCount": 0`.
+
+### Errores posibles
+
+- **401 `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`:** falta el token Bearer, es inválido o está vencido.
+- **400 `UNKNOWN_CLIENT`:** el `clienteId` del token no existe o está inactivo.
+- **400 `QUERY_TOO_LONG`:** `question` (tras `strip()`) supera `MAX_QUERY_CHARS`.
+- **422 `VALIDATION_ERROR`:** falta `question`, está vacío, `k` fuera de `1..20` o de tipo inválido, campo extra o body no JSON.
+- **405 `METHOD_NOT_ALLOWED`:** por ejemplo `GET /api/query`.
+- **500 `INTERNAL_ERROR`:** error inesperado (por ejemplo falla al calcular el embedding); el detalle va solo al log del servidor.
+
+### Log de consulta
+
+Cada consulta respondida (`200` en nivel `INFO` y `400 QUERY_TOO_LONG` en nivel `WARNING`) emite una línea en el logger `app.api.consulta` **sin el texto de la pregunta** (`mejor_score=-` cuando no hay resultados):
+
+```text
+Consulta POST /api/query clienteId=omint largo_pregunta=26 k=5 resultados=5 mejor_score=0.8731 codigo=200 duracion_ms=41.27
+```
 
 ## Métricas de base de datos
 
@@ -576,6 +650,7 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 | `INVALID_MD` | 400 | El archivo `.md` no es texto UTF-8 válido (por ejemplo, es binario). |
 | `PDF_WITHOUT_TEXT` | 400 | El PDF no tiene texto extraíble (por ejemplo, escaneado sin OCR). |
 | `UNKNOWN_CLIENT` | 400 | El `clienteId` del token no existe en la tabla `clientes` o está inactivo. |
+| `QUERY_TOO_LONG` | 400 | `POST /api/query`: la pregunta (tras `strip()`) supera `MAX_QUERY_CHARS` (`1000` por defecto). |
 | `TOKEN_MISSING` | 401 | Falta el header `Authorization: Bearer <token>` o está vacío (incluye `WWW-Authenticate: Bearer`). |
 | `TOKEN_INVALID` | 401 | Token mal formado, algoritmo distinto de `HS256` (incluido `alg: none`), firma inválida, falta `exp` o `clienteId` inválido (incluye `WWW-Authenticate: Bearer`). |
 | `TOKEN_EXPIRED` | 401 | El token tiene firma válida pero está vencido según su claim `exp` (incluye `WWW-Authenticate: Bearer`). |
@@ -591,7 +666,9 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 
 ## Postman
 
-La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y tiene los casos de aceptación del MVP1, en cinco carpetas: **Salud**, **Ingesta OK**, **Token**, **Errores** y **Listar y borrar**. Cada pedido tiene tests en *Scripts > Post-response*.
+La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y cubre los casos de aceptación en seis carpetas: **Salud**, **Ingesta OK**, **Token**, **Errores**, **Listar y borrar** y **Consulta**. Cada pedido tiene tests en *Scripts > Post-response*.
+
+- El pedido **Consulta / Pregunta demasiado larga (400 QUERY_TOO_LONG)** arma una pregunta de 1001 caracteres en su script *Pre-request* asumiendo el valor por defecto `MAX_QUERY_CHARS=1000`; si cambiás `MAX_QUERY_CHARS` en tu `.env` a un valor mayor, ese caso falla.
 
 - Autenticación a nivel colección: **Bearer Token** con `{{token}}` (`/health`, 404 y 405 usan `No Auth`). Un script *Pre-request* a nivel colección firma con `CryptoJS` (HS256) los tokens necesarios (`token`, `tokenAlterado`, `tokenExpirado`, `tokenClienteDesconocido`) cuando `jwtSecret` está cargado en el environment local.
 - Variables: `baseUrl` (`http://localhost:8000`), `clienteId` (`omint`), `jwtSecret` y `token`. En `postman/local.postman_environment.json` tanto `jwtSecret` como `token` están vacíos: nunca se versionan secretos ni tokens reales.
@@ -623,7 +700,7 @@ npx newman run postman/support-rag-api.postman_collection.json -e postman/local.
 
 ## Clientes
 
-Todos los endpoints protegidos (`POST`, `PUT`, `GET` y `DELETE /api/documents`) validan que el `clienteId` del token exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responden 400 `UNKNOWN_CLIENT` y no guardan ni modifican nada. `documents.client_id` tiene clave foránea a `clientes.id`.
+Todos los endpoints protegidos (`POST`, `PUT`, `GET`, `DELETE /api/documents` y `POST /api/query`) validan que el `clienteId` del token exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responden 400 `UNKNOWN_CLIENT` y no guardan ni modifican nada. `documents.client_id` tiene clave foránea a `clientes.id`.
 
 - La tabla se crea sola al levantar la API y se carga el cliente `omint` (`OMINT`, activo). La carga es idempotente: levantar varias veces no lo duplica.
 - No hay endpoints para administrar clientes. Para agregar uno a mano:
