@@ -363,7 +363,7 @@ La consulta (`GET /api/query`) todavía no existe y se completa, con comando y r
 |---|---|
 | `GET /api/query` con una pregunta como "¿cómo registro un débito?" | Devuelve chunks del documento esperado (`05-alertas-y-debitos.md`) |
 
-El set de preguntas de Omint para evaluar la búsqueda y el clasificador Nivel 1 / Nivel 2, y cómo validarlo, está en [`eval/README.md`](eval/README.md).
+El set de preguntas de Omint para evaluar la búsqueda y el clasificador Nivel 1 / Nivel 2, y cómo validarlo, está en [`eval/README.md`](eval/README.md). El informe comparativo del spike de Laya frente al baseline por umbral (M2-11) está en [`docs/spike-laya.md`](docs/spike-laya.md).
 
 ## Listar y borrar documentos
 
