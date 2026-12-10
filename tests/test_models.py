@@ -35,21 +35,28 @@ def test_document_define_columnas_esperadas_y_nulabilidad() -> None:
     assert columns["source"].default.arg == "upload"
 
 
-def test_document_mantiene_unique_client_hash_e_indice_client_id() -> None:
-    """documents mantiene UNIQUE (client_id, file_hash) y el índice sobre client_id."""
+def test_document_define_indice_unico_parcial_client_hash_e_indice_client_id() -> None:
+    """documents define índice único parcial (client_id, file_hash) para uploads e índice en client_id."""
     unique_constraints = [
         constraint
         for constraint in Document.__table__.constraints
         if isinstance(constraint, UniqueConstraint)
     ]
-
-    assert any(
-        constraint.name == "uq_documents_client_hash"
-        and [col.name for col in constraint.columns] == ["client_id", "file_hash"]
-        for constraint in unique_constraints
+    assert all(
+        constraint.name != "uq_documents_client_hash" for constraint in unique_constraints
     )
 
     indexes_by_name = {index.name: index for index in Document.__table__.indexes}
+    assert "uq_documents_client_hash" in indexes_by_name
+    hash_index = indexes_by_name["uq_documents_client_hash"]
+    assert hash_index.unique is True
+    assert [col.name for col in hash_index.columns] == ["client_id", "file_hash"]
+
+    ddl = str(CreateIndex(hash_index).compile(dialect=postgresql.dialect()))
+    assert "CREATE UNIQUE INDEX uq_documents_client_hash" in ddl
+    assert "ON documents (client_id, file_hash)" in ddl
+    assert "WHERE source = 'upload'" in ddl
+
     assert "ix_documents_client_id" in indexes_by_name
     assert [col.name for col in indexes_by_name["ix_documents_client_id"].columns] == [
         "client_id"

@@ -177,6 +177,7 @@ def _ingest_document(
         select(Document).where(
             Document.client_id == client_id,
             Document.file_hash == file_hash,
+            Document.source == "upload",
         )
     )
     if existing is not None:
@@ -302,6 +303,7 @@ def _update_document(
         select(Document.id).where(
             Document.client_id == client_id,
             Document.file_hash == file_hash,
+            Document.source == "upload",
             Document.id != document_id,
         )
     )

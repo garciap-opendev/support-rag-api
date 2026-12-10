@@ -10,7 +10,6 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    UniqueConstraint,
     Uuid,
     func,
     text,
@@ -26,7 +25,13 @@ class Document(Base):
 
     __tablename__ = "documents"
     __table_args__ = (
-        UniqueConstraint("client_id", "file_hash", name="uq_documents_client_hash"),
+        Index(
+            "uq_documents_client_hash",
+            "client_id",
+            "file_hash",
+            unique=True,
+            postgresql_where=text("source = 'upload'"),
+        ),
         Index(
             "uq_documents_client_repo_path",
             "client_id",

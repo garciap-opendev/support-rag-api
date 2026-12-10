@@ -99,8 +99,10 @@ Esto iniciará PostgreSQL con `pgvector` en el puerto `5432` y la API FastAPI en
 
 ### Esquema de base de datos
 
-- **`documents`**: guarda metadatos y texto completo del documento (`id`, `client_id` indexado, `filename`, `file_hash`, `content`, `source` (`"upload"` / `"github"`), `repo`, `path`, `commit_sha`, `created_at`). Mantiene `UNIQUE (client_id, file_hash)` y un índice único parcial por `(client_id, repo, path)` para documentos de GitHub (`WHERE repo IS NOT NULL AND path IS NOT NULL`), permitiendo múltiples uploads con `repo`/`path` en `NULL`.
+- **`documents`**: guarda metadatos y texto completo del documento (`id`, `client_id` indexado, `filename`, `file_hash`, `content`, `source` (`"upload"` / `"github"`), `repo`, `path`, `commit_sha`, `created_at`). Define un índice único parcial `uq_documents_client_hash` sobre `(client_id, file_hash) WHERE source = 'upload'` —porque los documentos de GitHub se identifican por `(client_id, repo, path)` y pueden compartir contenido entre repos/rutas o con un upload— y el índice único parcial `uq_documents_client_repo_path` por `(client_id, repo, path)` (`WHERE repo IS NOT NULL AND path IS NOT NULL`), permitiendo múltiples uploads con `repo`/`path` en `NULL`.
 - **`chunks`**: guarda los fragmentos del documento (`id`, `document_id`, `chunk_index`, `page_number`, `content`, `embedding` `VECTOR(384)`) junto a un índice `HNSW` sobre `embedding` con clase de operador `vector_cosine_ops`.
+
+> **Importante al actualizar el esquema:** tras reemplazar la restricción `UNIQUE (client_id, file_hash)` por el índice único parcial `(client_id, file_hash) WHERE source = 'upload'`, hay que recrear la base (`docker compose down -v` en local; recrear las tablas en Neon), porque `Base.metadata.create_all` no modifica tablas ni restricciones ya existentes.
 
 ### Métricas del build de la imagen Docker (modelo precargado)
 
@@ -416,7 +418,7 @@ curl.exe -si -X PUT -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/
   }
   ```
 - **404 `DOCUMENT_NOT_FOUND`:** el documento no existe o pertenece a otro cliente (sin revelar si existe para otro cliente).
-- **409 `DUPLICATE_DOCUMENT`:** el contenido enviado ya está indexado en **otro** documento del mismo cliente (preserva `UNIQUE (client_id, file_hash)`).
+- **409 `DUPLICATE_DOCUMENT`:** el contenido enviado ya está indexado en **otro** upload del mismo cliente (preserva el índice único parcial `(client_id, file_hash) WHERE source = 'upload'`; aplica solo entre uploads).
 - **400 / 401 / 413 / 422 / 500:** aplica las mismas validaciones de autenticación, cliente activo, UUID de ruta y archivo (`.pdf` / `.md`, tamaño máximo, vacío, contenido válido) que `POST /api/documents`.
 
 ## Búsqueda vectorial
@@ -696,7 +698,7 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 | `NOT_FOUND` | 404 | La ruta no existe. |
 | `DOCUMENT_NOT_FOUND` | 404 | `PUT /api/documents/{id}` o `DELETE /api/documents/{id}`: el documento no existe o es de otro cliente. |
 | `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |
-| `DUPLICATE_DOCUMENT` | 409 | `PUT /api/documents/{id}`: el contenido enviado ya está indexado en otro documento del mismo cliente. |
+| `DUPLICATE_DOCUMENT` | 409 | `PUT /api/documents/{id}`: el contenido enviado ya está indexado en otro upload del mismo cliente. |
 | `FILE_TOO_LARGE` | 413 | El archivo supera MAX_UPLOAD_MB (12 MB por defecto). |
 | `VALIDATION_ERROR` | 422 | Los datos no pasan la validación de FastAPI; el mensaje indica qué campo falló. |
 | `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
