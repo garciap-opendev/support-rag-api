@@ -481,6 +481,34 @@ def test_ingest_repo_otro_integrity_error_no_reintenta(db_falsa: MagicMock) -> N
     assert db_falsa.commit.call_count == 1
 
 
+def test_ingest_repo_restriccion_vieja_client_hash_no_reintenta_y_avisa_recrear_base(
+    db_falsa: MagicMock,
+) -> None:
+    """En una base anterior a M2-03, uq_documents_client_hash no reintenta y pide recrear la base."""
+    _configurar_db_para_insert(db_falsa)
+    db_falsa.scalar.return_value = None
+    db_falsa.commit.side_effect = IntegrityError(
+        "INSERT INTO documents ...",
+        {},
+        Exception(
+            'duplicate key value violates unique constraint "uq_documents_client_hash"'
+        ),
+    )
+
+    with pytest.raises(IngestionError, match="recrear la base"):
+        ingest_repo_document(
+            db=db_falsa,
+            client_id="omint",
+            repo="org/docs",
+            path="docs/api/pagos.md",
+            commit_sha=SHA_1,
+            file_bytes=MD_V1,
+        )
+
+    db_falsa.rollback.assert_called_once()
+    assert db_falsa.commit.call_count == 1
+
+
 def test_ingest_repo_error_db_al_actualizar_hace_rollback(db_falsa: MagicMock) -> None:
     doc = _doc_repo(commit_sha=SHA_1, contenido=MD_V1)
     db_falsa.scalar.side_effect = [doc, doc]
