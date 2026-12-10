@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     # Una línea de log por request con consultas, tráfico en MB y MB/s a la base (app/metricas_db.py).
     metricas_db: bool = True
+    github_token: SecretStr | None = None
+    github_api_url: str = "https://api.github.com"
+    github_timeout_segundos: float = 15
 
     @field_validator("jwt_algorithm")
     @classmethod
