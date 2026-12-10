@@ -29,6 +29,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
   - [Casos de oro pendientes](#casos-de-oro-pendientes)
 - [Listar y borrar documentos](#listar-y-borrar-documentos)
 - [Actualizar documentos (`PUT /api/documents/{id}`)](#actualizar-documentos-put-apidocumentsid)
+- [Ingesta de documentos de repositorios (servicio interno, M2-16)](#ingesta-de-documentos-de-repositorios-servicio-interno-m2-16)
 - [Búsqueda vectorial](#búsqueda-vectorial)
   - [Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)](#evaluación-de-búsqueda-hitk-y-mrr-m2-08)
 - [Consulta (`POST /api/query`)](#consulta-post-apiquery)
@@ -420,6 +421,16 @@ curl.exe -si -X PUT -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/
 - **404 `DOCUMENT_NOT_FOUND`:** el documento no existe o pertenece a otro cliente (sin revelar si existe para otro cliente).
 - **409 `DUPLICATE_DOCUMENT`:** el contenido enviado ya está indexado en **otro** upload del mismo cliente (preserva el índice único parcial `(client_id, file_hash) WHERE source = 'upload'`; aplica solo entre uploads).
 - **400 / 401 / 413 / 422 / 500:** aplica las mismas validaciones de autenticación, cliente activo, UUID de ruta y archivo (`.pdf` / `.md`, tamaño máximo, vacío, contenido válido) que `POST /api/documents`.
+
+## Ingesta de documentos de repositorios (servicio interno, M2-16)
+
+El servicio `ingest_repo_document(db, client_id, repo, path, commit_sha, file_bytes)` (`app/services/ingestion.py`) ingesta o reemplaza un archivo `.md` proveniente de un repositorio de GitHub e identifica cada documento por `(client_id, repo, path)` con `source = "github"` (no por hash, de modo que el mismo contenido puede coexistir con uploads o en otros repos/paths). Normaliza `path` (reemplaza `\` por `/`, quita `./` y `/` iniciales, rechaza rutas vacías o con `..` y exige extensión `.md`) y devuelve `ResultadoIngestaRepo(document_id, chunks_count, accion)` con una de tres acciones:
+
+- **`"creado"`:** no existía un documento para `(client_id, repo, path)`; extrae el texto, genera chunks y embeddings y persiste el documento y sus fragmentos (con reintento único si ocurre una carrera sobre `uq_documents_client_repo_path`).
+- **`"sin_cambios"`:** el documento ya existe con el mismo `file_hash`; no reprocesa ni vuelve a vectorizar (si `commit_sha` cambió, actualiza solo `commit_sha`).
+- **`"actualizado"`:** el documento existe con otro `file_hash`; calcula texto y embeddings antes de escribir y, con la fila bloqueada (`SELECT ... FOR UPDATE`), reemplaza los chunks y metadatos en una sola transacción manteniendo el mismo `document_id`.
+
+Este servicio todavía no tiene endpoint HTTP ni descarga archivos desde GitHub: lo consumirá la sincronización de repositorios en **M2-17** (y el borrado de archivos eliminados en **M2-18**).
 
 ## Búsqueda vectorial
 
