@@ -437,6 +437,54 @@ El servicio `ingest_repo_document(db, client_id, repo, path, commit_sha, file_by
 - **`"sin_cambios"`:** el documento ya existe con el mismo `file_hash`; no reprocesa ni vuelve a vectorizar (si `commit_sha` cambió, actualiza solo `commit_sha`).
 - **`"actualizado"`:** el documento existe con otro `file_hash`; calcula texto y embeddings antes de escribir y, con la fila bloqueada (`SELECT ... FOR UPDATE`), reemplaza los chunks y metadatos en una sola transacción manteniendo el mismo `document_id`.
 
+### Probar con un repo real
+
+1. Crear un repo **público** en GitHub con algunos `.md` dentro de `docs/` (y un `README.md` en la raíz, que tiene que quedar fuera del sync).
+2. En `.env` (no en `.env.example`):
+   - Agregar el repo a `REPOS_POR_CLIENTE`, con el mismo `owner/nombre` (y las mismas mayúsculas) que se va a pasar al comando: el comando no lee esa variable, pero `GET /api/repos` sí.
+   - Si el repo es privado: `GITHUB_TOKEN` con un *fine-grained token* limitado a ese repo y permiso *Contents: Read-only*.
+   - Recrear la API para que tome el `.env`: `docker compose up -d --force-recreate api`.
+
+   > El sync escribe en la base de `DATABASE_URL`: si el `.env` apunta a Neon, los documentos quedan en Neon (y se consultan desde su SQL Editor, no con `docker compose exec db psql`).
+
+3. Primer sync:
+
+   ```bash
+   docker compose exec api python -m app.services.github_sync omint owner/nombre main docs
+   ```
+
+   Esperado: `"modo": "completo"` y `"nuevos"` igual a la cantidad de `.md` dentro de `docs/`. La primera ejecución tarda unos segundos más porque carga el modelo de embeddings. Ejemplo de salida:
+
+   ```json
+   {
+     "repo": "owner/nombre",
+     "rama": "main",
+     "commit_sha": "0aface06d646cd89cc2bf9a75ce95859322218bc",
+     "modo": "completo",
+     "nuevos": 2,
+     "actualizados": 0,
+     "sin_cambios": 0,
+     "borrados": 0,
+     "errores": []
+   }
+   ```
+
+4. Verificar:
+   - En la base: `SELECT repo, filename, path, left(commit_sha, 7) FROM documents WHERE source = 'github' ORDER BY repo, path;`. Solo aparecen los `.md` de `docs/`, todos con el commit del sync.
+   - `GET /api/repos`: `documentsCount` y `lastCommitSha` del repo. `lastSyncAt` sale del `created_at` del documento más nuevo, así que **no cambia cuando un documento se actualiza** (limitación conocida, sin cambios de esquema).
+   - `POST /api/query` con una pregunta sobre esos `.md`: los resultados traen `source: "github"`, `repo` y `path`. En los `.md`, `page` es el número de sección (`##`), no una página.
+5. Repetir el comando sin cambios en GitHub → `"modo": "sin_cambios"` (un solo pedido a GitHub).
+6. En GitHub, editar un `.md`, borrar otro y crear uno nuevo; repetir el comando → `"modo": "compare"` con `actualizados: 1`, `borrados: 1` y `nuevos: 1`. El documento editado mantiene su `documentId` y la consulta devuelve el texto nuevo.
+7. (Opcional) Agregar un `.md` con solo espacios → aparece en `errores` y `GET /api/repos` muestra `lastCommitSha: null`; al borrarlo o corregirlo, el sync siguiente es `"completo"` y vuelve a quedar al día.
+8. Limpieza: `DELETE FROM documents WHERE source = 'github' AND repo = 'owner/nombre';` (los chunks se borran en cascada) y quitar el repo de `REPOS_POR_CLIENTE`.
+
+**Problemas frecuentes:**
+
+- **`GitHub respondió 404` en `branches/main` sin token:** el repo es privado, el nombre o la rama no coinciden, o la cuenta de GitHub está restringida (sus repos públicos no se ven sin sesión). Verificar abriendo `https://api.github.com/repos/owner/nombre` en una ventana de incógnito; si da 404, usar `GITHUB_TOKEN` u otra cuenta.
+- **`GET /api/repos` devuelve `[]`:** `REPOS_POR_CLIENTE` no está en `.env`, no se recreó el contenedor, o el token es de otro cliente. Para ver lo que lee la API: `docker compose exec api python -c "from app.config import settings; print(settings.repos_por_cliente)"`.
+- **`GitHub respondió 403: límite de pedidos alcanzado`:** sin token hay 60 pedidos por hora (un sync completo usa uno por archivo, más dos). Configurar `GITHUB_TOKEN`.
+- **Logs de `huggingface.co` (404, aviso de `HF_TOKEN`):** son chequeos de la librería al cargar el modelo (que ya viene en la imagen); no afectan.
+
 Este servicio todavía no tiene endpoint HTTP ni descarga archivos desde GitHub: lo consume la sincronización de repositorios (incluido el borrado de archivos eliminados) en **M2-17** (el endpoint HTTP se agrega en **M2-18**).
 
 En bases creadas antes de M2-03 es necesario recrear el esquema para que funcione con contenidos repetidos (ver la nota en [Esquema de base de datos](#esquema-de-base-de-datos)).
