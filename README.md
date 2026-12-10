@@ -29,6 +29,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
   - [Casos de oro pendientes](#casos-de-oro-pendientes)
 - [Listar y borrar documentos](#listar-y-borrar-documentos)
 - [Actualizar documentos (`PUT /api/documents/{id}`)](#actualizar-documentos-put-apidocumentsid)
+- [Ingesta de documentos de repositorios (servicio interno, M2-16)](#ingesta-de-documentos-de-repositorios-servicio-interno-m2-16)
 - [Búsqueda vectorial](#búsqueda-vectorial)
   - [Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)](#evaluación-de-búsqueda-hitk-y-mrr-m2-08)
 - [Consulta (`POST /api/query`)](#consulta-post-apiquery)
@@ -102,7 +103,10 @@ Esto iniciará PostgreSQL con `pgvector` en el puerto `5432` y la API FastAPI en
 - **`documents`**: guarda metadatos y texto completo del documento (`id`, `client_id` indexado, `filename`, `file_hash`, `content`, `source` (`"upload"` / `"github"`), `repo`, `path`, `commit_sha`, `created_at`). Define un índice único parcial `uq_documents_client_hash` sobre `(client_id, file_hash) WHERE source = 'upload'` —porque los documentos de GitHub se identifican por `(client_id, repo, path)` y pueden compartir contenido entre repos/rutas o con un upload— y el índice único parcial `uq_documents_client_repo_path` por `(client_id, repo, path)` (`WHERE repo IS NOT NULL AND path IS NOT NULL`), permitiendo múltiples uploads con `repo`/`path` en `NULL`.
 - **`chunks`**: guarda los fragmentos del documento (`id`, `document_id`, `chunk_index`, `page_number`, `content`, `embedding` `VECTOR(384)`) junto a un índice `HNSW` sobre `embedding` con clase de operador `vector_cosine_ops`.
 
-> **Importante al actualizar el esquema:** tras reemplazar la restricción `UNIQUE (client_id, file_hash)` por el índice único parcial `(client_id, file_hash) WHERE source = 'upload'`, hay que recrear la base (`docker compose down -v` en local; recrear las tablas en Neon), porque `Base.metadata.create_all` no modifica tablas ni restricciones ya existentes.
+> **Importante al actualizar el esquema:** tras reemplazar la restricción `UNIQUE (client_id, file_hash)` por el índice único parcial `(client_id, file_hash) WHERE source = 'upload'` (M2-03), hay que recrear cualquier base creada antes de ese cambio, porque `Base.metadata.create_all` no modifica tablas ni restricciones ya existentes.
+> - **Síntoma en una base vieja:** intentar guardar un documento de GitHub con el mismo contenido que un upload existente (o que otro documento de GitHub) falla con: *"La base tiene la restricción vieja UNIQUE (client_id, file_hash) de antes de M2-03, que impide guardar documentos de GitHub con contenido repetido. Hay que recrear la base (ver README, 'Esquema de base de datos')."*
+> - **Cómo verificar si una base es vieja:** ejecutar `SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_documents_client_hash';`. Si el resultado termina en `WHERE (source = 'upload'::text)`, la base está al día; si no aparece el `WHERE`, tiene la restricción vieja y hay que recrearla.
+> - **Cómo recrear:** en local, `docker compose down -v` y volver a levantar; en Neon (SQL Editor), ejecutar `DROP TABLE IF EXISTS chunks, documents, clientes CASCADE;` (esto borra todos los documentos cargados) y luego reiniciar la API para que `create_all` recree las tablas/índices y cargue `CLIENTES_INICIALES`.
 
 ### Métricas del build de la imagen Docker (modelo precargado)
 
@@ -420,6 +424,18 @@ curl.exe -si -X PUT -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/
 - **404 `DOCUMENT_NOT_FOUND`:** el documento no existe o pertenece a otro cliente (sin revelar si existe para otro cliente).
 - **409 `DUPLICATE_DOCUMENT`:** el contenido enviado ya está indexado en **otro** upload del mismo cliente (preserva el índice único parcial `(client_id, file_hash) WHERE source = 'upload'`; aplica solo entre uploads).
 - **400 / 401 / 413 / 422 / 500:** aplica las mismas validaciones de autenticación, cliente activo, UUID de ruta y archivo (`.pdf` / `.md`, tamaño máximo, vacío, contenido válido) que `POST /api/documents`.
+
+## Ingesta de documentos de repositorios (servicio interno, M2-16)
+
+El servicio `ingest_repo_document(db, client_id, repo, path, commit_sha, file_bytes)` (`app/services/ingestion.py`) ingesta o reemplaza un archivo `.md` proveniente de un repositorio de GitHub e identifica cada documento por `(client_id, repo, path)` con `source = "github"` (no por hash, de modo que el mismo contenido puede coexistir con uploads o en otros repos/paths). Normaliza `path` (reemplaza `\` por `/`, quita `./` y `/` iniciales, rechaza rutas vacías o con `..` y exige extensión `.md`) y devuelve `ResultadoIngestaRepo(document_id, chunks_count, accion)` con una de tres acciones:
+
+- **`"creado"`:** no existía un documento para `(client_id, repo, path)`; extrae el texto, genera chunks y embeddings y persiste el documento y sus fragmentos (con reintento único si ocurre una carrera sobre `uq_documents_client_repo_path`).
+- **`"sin_cambios"`:** el documento ya existe con el mismo `file_hash`; no reprocesa ni vuelve a vectorizar (si `commit_sha` cambió, actualiza solo `commit_sha`).
+- **`"actualizado"`:** el documento existe con otro `file_hash`; calcula texto y embeddings antes de escribir y, con la fila bloqueada (`SELECT ... FOR UPDATE`), reemplaza los chunks y metadatos en una sola transacción manteniendo el mismo `document_id`.
+
+Este servicio todavía no tiene endpoint HTTP ni descarga archivos desde GitHub: lo consumirá la sincronización de repositorios en **M2-17** (y el borrado de archivos eliminados en **M2-18**).
+
+En bases creadas antes de M2-03 es necesario recrear el esquema para que funcione con contenidos repetidos (ver la nota en [Esquema de base de datos](#esquema-de-base-de-datos)).
 
 ## Búsqueda vectorial
 

@@ -1,6 +1,8 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 import hashlib
+from pathlib import PurePosixPath
+from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import delete, func, select
@@ -55,6 +57,18 @@ class ActualizacionResult:
     document_id: UUID
     chunks_count: int
     updated: bool
+
+
+AccionIngestaRepo = Literal["creado", "actualizado", "sin_cambios"]
+
+
+@dataclass(frozen=True)
+class ResultadoIngestaRepo:
+    """Resultado de ingestar o actualizar un archivo proveniente de un repositorio."""
+
+    document_id: UUID
+    chunks_count: int
+    accion: AccionIngestaRepo
 
 
 @dataclass(frozen=True)
@@ -160,6 +174,40 @@ def _filas_chunks(document_id: UUID, contenido: _ContenidoProcesado) -> list[Chu
             contenido.text_chunks, contenido.embeddings, strict=True
         )
     ]
+
+
+def _reemplazar_chunks_documento(
+    db: Session,
+    doc: Document,
+    filename: str,
+    file_hash: str,
+    contenido: _ContenidoProcesado,
+    *,
+    commit_sha: str | None = None,
+    actualizar_commit_sha: bool = False,
+) -> list[Chunk]:
+    """Borra los chunks viejos, actualiza el documento e inserta los chunks nuevos.
+
+    No hace commit ni rollback: el llamador controla la transacción y las excepciones.
+    """
+    db.execute(delete(Chunk).where(Chunk.document_id == doc.id))
+    doc.filename = filename
+    doc.file_hash = file_hash
+    doc.content = contenido.full_content
+    if actualizar_commit_sha:
+        doc.commit_sha = commit_sha
+    db.flush()
+
+    chunk_rows = _filas_chunks(doc.id, contenido)
+    db.add_all(chunk_rows)
+    db.flush()
+    return chunk_rows
+
+
+def _es_violacion_indice(exc: IntegrityError, nombre_indice: str) -> bool:
+    """Indica si un `IntegrityError` corresponde al índice o restricción dado."""
+    detalle = str(exc.orig if exc.orig is not None else exc)
+    return nombre_indice in detalle
 
 
 def _ingest_document(
@@ -318,19 +366,13 @@ def _update_document(
         raise
 
     try:
-        db.execute(delete(Chunk).where(Chunk.document_id == document_id))
-        doc.filename = filename
-        doc.file_hash = file_hash
-        doc.content = contenido.full_content
-        db.flush()
-
-        chunk_rows = _filas_chunks(document_id, contenido)
-        db.add_all(chunk_rows)
-        db.flush()
+        chunk_rows = _reemplazar_chunks_documento(
+            db, doc, filename, file_hash, contenido
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        if "uq_documents_client_hash" in str(exc.orig if exc.orig is not None else exc):
+        if _es_violacion_indice(exc, "uq_documents_client_hash"):
             # Carrera: otro request indexó el mismo contenido entre la verificación y el commit.
             raise DocumentoDuplicadoError(None) from exc
         raise IngestionError(
@@ -349,4 +391,299 @@ def _update_document(
         document_id=document_id,
         chunks_count=len(chunk_rows),
         updated=True,
+    )
+
+
+def _validar_campo_repo(valor: str, nombre: str) -> str:
+    """Valida que un campo de repositorio (`repo`, `commit_sha`) sea un string no vacío."""
+    if not isinstance(valor, str) or not valor.strip():
+        raise ValueError(f"El campo '{nombre}' debe ser un texto no vacío.")
+    return valor.strip()
+
+
+def normalizar_path_repo(path: str) -> str:
+    """Normaliza una ruta relativa dentro de un repositorio y valida que sea un `.md`.
+
+    - Recorta espacios extremos (`strip()`), reemplaza `\\` por `/` y quita prefijos `./` y `/`.
+    - Rechaza rutas vacías, terminadas en `/` o con segmentos `..`.
+    - Solo acepta archivos con extensión `.md` (sin distinguir mayúsculas).
+    """
+    if not isinstance(path, str):
+        raise ValueError("El path del archivo debe ser un texto no vacío.")
+
+    limpio = path.strip().replace("\\", "/")
+    if not limpio:
+        raise ValueError("El path del archivo no puede estar vacío.")
+
+    while limpio.startswith("./") or limpio.startswith("/"):
+        limpio = limpio[2:] if limpio.startswith("./") else limpio[1:]
+
+    if not limpio or limpio == ".":
+        raise ValueError("El path del archivo no puede estar vacío.")
+
+    if limpio.endswith("/"):
+        raise ValueError("El path del archivo no puede terminar en '/'.")
+
+    segmentos_raw = limpio.split("/")
+    if any(seg == ".." for seg in segmentos_raw):
+        raise ValueError("El path del archivo no puede contener segmentos '..'.")
+
+    segmentos = [seg for seg in segmentos_raw if seg and seg != "."]
+    if not segmentos:
+        raise ValueError("El path del archivo no puede estar vacío.")
+
+    normalizado = "/".join(segmentos)
+    filename = segmentos[-1]
+    if PurePosixPath(filename).suffix.lower() != ".md":
+        raise ValueError(
+            f"Tipo de archivo no permitido para repositorios: '{normalizado}'. "
+            "Solo se aceptan archivos .md."
+        )
+    return normalizado
+
+
+def _buscar_doc_repo(
+    db: Session,
+    client_id: str,
+    repo: str,
+    path: str,
+    *,
+    bloquear: bool = False,
+) -> Document | None:
+    """Busca un documento de GitHub por su identidad `(client_id, repo, path)`."""
+    stmt = select(Document).where(
+        Document.client_id == client_id,
+        Document.repo == repo,
+        Document.path == path,
+        Document.source == "github",
+    )
+    if bloquear:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    return db.scalar(stmt)
+
+
+def ingest_repo_document(
+    db: Session,
+    client_id: str,
+    repo: str,
+    path: str,
+    commit_sha: str,
+    file_bytes: bytes,
+) -> ResultadoIngestaRepo:
+    """Ingesta o reemplaza un archivo `.md` proveniente de un repositorio de GitHub.
+
+    La identidad del documento es `(client_id, repo, path)` con `source = 'github'`,
+    no el hash del contenido (el mismo contenido puede coexistir con uploads o en otros
+    repos/paths).
+
+    - Si no existe: procesa texto/chunks/embeddings, crea el documento y sus chunks
+      → `accion="creado"`. Ante una carrera en `uq_documents_client_repo_path`, hace
+      rollback y reintenta una sola vez.
+    - Si existe con el mismo `file_hash`: no reprocesa; si `commit_sha` cambió, actualiza
+      solo `commit_sha` → `accion="sin_cambios"`.
+    - Si existe con otro `file_hash`: procesa antes de escribir, bloquea la fila con
+      `FOR UPDATE`, vuelve a verificar el hash y reemplaza metadatos y chunks en una sola
+      transacción manteniendo el `document_id` → `accion="actualizado"`.
+    """
+    repo_normalizado = _validar_campo_repo(repo, "repo")
+    commit_sha_normalizado = _validar_campo_repo(commit_sha, "commit_sha")
+    path_normalizado = normalizar_path_repo(path)
+    filename = path_normalizado.rsplit("/", 1)[-1]
+    file_hash = hashlib.sha256(file_bytes).hexdigest()
+
+    return _ingestar_doc_repo(
+        db=db,
+        client_id=client_id,
+        repo=repo_normalizado,
+        path=path_normalizado,
+        filename=filename,
+        commit_sha=commit_sha_normalizado,
+        file_bytes=file_bytes,
+        file_hash=file_hash,
+        puede_reintentar=True,
+        contenido_previo=None,
+    )
+
+
+def _ingestar_doc_repo(
+    *,
+    db: Session,
+    client_id: str,
+    repo: str,
+    path: str,
+    filename: str,
+    commit_sha: str,
+    file_bytes: bytes,
+    file_hash: str,
+    puede_reintentar: bool,
+    contenido_previo: _ContenidoProcesado | None,
+) -> ResultadoIngestaRepo:
+    """Implementación interna con reintento único ante carrera en la creación."""
+    try:
+        existing = _buscar_doc_repo(db, client_id, repo, path)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise IngestionError(
+            "Error al consultar el documento del repositorio en la base de datos."
+        ) from exc
+
+    if existing is None:
+        contenido = contenido_previo or _procesar_contenido(
+            file_bytes,
+            extract_text_from_md,
+            lambda: MDWithoutTextError("El archivo .md no contiene texto para indexar."),
+        )
+        try:
+            doc = Document(
+                client_id=client_id,
+                filename=filename,
+                file_hash=file_hash,
+                content=contenido.full_content,
+                source="github",
+                repo=repo,
+                path=path,
+                commit_sha=commit_sha,
+            )
+            db.add(doc)
+            db.flush()
+
+            chunk_rows = _filas_chunks(doc.id, contenido)
+            db.add_all(chunk_rows)
+            db.flush()
+            doc_id = doc.id
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            if _es_violacion_indice(exc, "uq_documents_client_repo_path") and puede_reintentar:
+                return _ingestar_doc_repo(
+                    db=db,
+                    client_id=client_id,
+                    repo=repo,
+                    path=path,
+                    filename=filename,
+                    commit_sha=commit_sha,
+                    file_bytes=file_bytes,
+                    file_hash=file_hash,
+                    puede_reintentar=False,
+                    contenido_previo=contenido,
+                )
+            if _es_violacion_indice(exc, "uq_documents_client_hash"):
+                raise IngestionError(
+                    "La base tiene la restricción vieja UNIQUE (client_id, file_hash) de "
+                    "antes de M2-03, que impide guardar documentos de GitHub con contenido "
+                    "repetido. Hay que recrear la base (ver README, 'Esquema de base de datos')."
+                ) from exc
+            raise IngestionError(
+                "Error al guardar el documento del repositorio y sus fragmentos en la base de datos."
+            ) from exc
+        except SQLAlchemyError as exc:
+            db.rollback()
+            raise IngestionError(
+                "Error al guardar el documento del repositorio y sus fragmentos en la base de datos."
+            ) from exc
+        except Exception as exc:
+            db.rollback()
+            raise IngestionError(
+                f"Error inesperado durante la ingesta del repositorio: {exc}"
+            ) from exc
+
+        return ResultadoIngestaRepo(
+            document_id=doc_id,
+            chunks_count=len(chunk_rows),
+            accion="creado",
+        )
+
+    if existing.file_hash == file_hash:
+        doc_id = existing.id
+        try:
+            chunks_count = _contar_chunks(db, doc_id)
+            if existing.commit_sha != commit_sha:
+                existing.commit_sha = commit_sha
+                db.commit()
+        except SQLAlchemyError as exc:
+            db.rollback()
+            raise IngestionError(
+                "Error al actualizar el commit del documento del repositorio en la base de datos."
+            ) from exc
+        except Exception as exc:
+            db.rollback()
+            raise IngestionError(
+                f"Error inesperado durante la ingesta del repositorio: {exc}"
+            ) from exc
+
+        return ResultadoIngestaRepo(
+            document_id=doc_id,
+            chunks_count=chunks_count,
+            accion="sin_cambios",
+        )
+
+    # Existe con otro file_hash: procesar antes de bloquear y escribir.
+    contenido = contenido_previo or _procesar_contenido(
+        file_bytes,
+        extract_text_from_md,
+        lambda: MDWithoutTextError("El archivo .md no contiene texto para indexar."),
+    )
+
+    try:
+        doc = _buscar_doc_repo(db, client_id, repo, path, bloquear=True)
+        if doc is None:
+            db.rollback()
+            if puede_reintentar:
+                return _ingestar_doc_repo(
+                    db=db,
+                    client_id=client_id,
+                    repo=repo,
+                    path=path,
+                    filename=filename,
+                    commit_sha=commit_sha,
+                    file_bytes=file_bytes,
+                    file_hash=file_hash,
+                    puede_reintentar=False,
+                    contenido_previo=contenido,
+                )
+            raise IngestionError(
+                "El documento del repositorio dejó de existir durante la actualización."
+            )
+
+        doc_id = doc.id
+        if doc.file_hash == file_hash:
+            chunks_count = _contar_chunks(db, doc_id)
+            if doc.commit_sha != commit_sha:
+                doc.commit_sha = commit_sha
+                db.commit()
+            else:
+                db.rollback()
+            return ResultadoIngestaRepo(
+                document_id=doc_id,
+                chunks_count=chunks_count,
+                accion="sin_cambios",
+            )
+
+        chunk_rows = _reemplazar_chunks_documento(
+            db,
+            doc,
+            filename,
+            file_hash,
+            contenido,
+            commit_sha=commit_sha,
+            actualizar_commit_sha=True,
+        )
+        db.commit()
+    except IngestionError:
+        raise
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise IngestionError(
+            "Error al actualizar el documento del repositorio y sus fragmentos en la base de datos."
+        ) from exc
+    except Exception as exc:
+        db.rollback()
+        raise IngestionError(
+            f"Error inesperado durante la actualización del repositorio: {exc}"
+        ) from exc
+
+    return ResultadoIngestaRepo(
+        document_id=doc_id,
+        chunks_count=len(chunk_rows),
+        accion="actualizado",
     )
