@@ -323,6 +323,7 @@ def test_modo_mismo_commit_devuelve_sin_cambios_sin_bajar_nada() -> None:
     gh.comparar.assert_not_called()
     gh.arbol.assert_not_called()
     gh.contenido.assert_not_called()
+    db.rollback.assert_called_once()
     conn_lock.close.assert_called_once()
 
 
@@ -435,6 +436,9 @@ def test_archivo_mayor_a_max_upload_mb_se_anota_en_errores_sin_ingestar(
     assert resumen.errores[0].path == "docs/gigante.md"
     assert "tamaño máximo" in resumen.errores[0].motivo
     ingest_mock.assert_not_called()
+    stmt_update = db.execute.call_args.args[0]
+    assert stmt_update.compile().params["commit_sha"] is None
+    db.commit.assert_called_once()
 
 
 def test_lock_ocupado_lanza_sync_en_curso_sin_llamar_a_github() -> None:

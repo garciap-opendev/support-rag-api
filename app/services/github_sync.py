@@ -588,6 +588,8 @@ def sincronizar_repo(
         with _lock_sync_repo(db, client_id, repo_limpio):
             head = cliente_gh.ultimo_commit(repo_limpio, rama_limpia)
             commits = _commits_guardados(db, client_id, repo_limpio)
+            # Cierra la transacción de lectura antes de los pedidos a GitHub (también en sin_cambios).
+            db.rollback()
 
             if len(commits) == 1 and commits[0] == head:
                 resumen = ResumenSync(
@@ -687,17 +689,19 @@ def sincronizar_repo(
                     db, client_id, repo_limpio, paths_actuales
                 )
 
-            if not errores:
-                db.execute(
-                    update(Document)
-                    .where(
-                        Document.client_id == client_id,
-                        Document.source == "github",
-                        Document.repo == repo_limpio,
-                    )
-                    .values(commit_sha=head)
+            # Si hubo errores, limpiamos commit_sha a NULL en todo el repo: ingest_repo_document
+            # ya dejó head en los archivos que salieron bien, y si falló un archivo nuevo todos
+            # quedarían en head y el próximo sync devolvería sin_cambios sin reintentarlo.
+            db.execute(
+                update(Document)
+                .where(
+                    Document.client_id == client_id,
+                    Document.source == "github",
+                    Document.repo == repo_limpio,
                 )
-                db.commit()
+                .values(commit_sha=None if errores else head)
+            )
+            db.commit()
 
             resumen = ResumenSync(
                 repo=repo_limpio,

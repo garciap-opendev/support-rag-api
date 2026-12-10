@@ -64,6 +64,7 @@ class GitHubFalso:
         truncated_commits: set[str] | None = None,
         fallar_tree_status: int | None = None,
         fallar_todo_status: int | None = None,
+        fallar_paths: dict[str, int] | None = None,
     ) -> None:
         self.commits = commits
         self.rama = rama
@@ -73,6 +74,7 @@ class GitHubFalso:
         self.truncated_commits = truncated_commits or set()
         self.fallar_tree_status = fallar_tree_status
         self.fallar_todo_status = fallar_todo_status
+        self.fallar_paths = dict(fallar_paths) if fallar_paths else {}
         self.pedidos: list[str] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -117,6 +119,10 @@ class GitHubFalso:
             sha = request.url.params.get("ref", "")
             path_raw = ruta.split("/contents/", 1)[1]
             path = unquote(path_raw)
+            if path in self.fallar_paths:
+                return httpx.Response(
+                    self.fallar_paths[path], json={"message": "forced file error"}
+                )
             archivos = self.commits.get(sha, {})
             if path not in archivos:
                 return httpx.Response(404, json={"message": "Not Found"})
@@ -353,13 +359,13 @@ def test_error_en_un_archivo_no_frena_el_resto_y_siguiente_sync_reintenta_comple
     assert len(con_error.errores) == 1
     assert con_error.errores[0].path == "docs/vacio.md"
 
-    # commit_sha NO se actualizó en masa: faq.md sigue en SHA_1 y guia.md en SHA_2.
-    docs_mezclados = _docs_repo(db_integracion, "omint", "org/manuales")
-    assert docs_mezclados["docs/guia.md"].commit_sha == SHA_2
-    assert docs_mezclados["docs/faq.md"].commit_sha == SHA_1
-    assert "docs/vacio.md" not in docs_mezclados
+    # Con errores, commit_sha queda en None en todos los docs del repo para forzar completo.
+    docs_con_error = _docs_repo(db_integracion, "omint", "org/manuales")
+    assert set(docs_con_error.keys()) == {"docs/guia.md", "docs/faq.md"}
+    assert all(doc.commit_sha is None for doc in docs_con_error.values())
+    assert "docs/vacio.md" not in docs_con_error
 
-    # En el próximo sync se detecta el estado mezclado -> cae a modo completo y reintenta.
+    # En el próximo sync se ve commit_sha NULL -> cae a modo completo y reintenta.
     commits[SHA_2]["docs/vacio.md"] = MD_NUEVO
     with fake.cliente() as gh:
         reintento = sincronizar_repo(
@@ -374,6 +380,109 @@ def test_error_en_un_archivo_no_frena_el_resto_y_siguiente_sync_reintenta_comple
     docs_final = _docs_repo(db_integracion, "omint", "org/manuales")
     assert set(docs_final.keys()) == {"docs/guia.md", "docs/faq.md", "docs/vacio.md"}
     assert all(doc.commit_sha == SHA_2 for doc in docs_final.values())
+
+
+@pytest.mark.integracion
+def test_compare_con_archivo_nuevo_fallido_deja_commit_none_y_reintenta_en_completo(
+    db_integracion: Session,
+) -> None:
+    commits = {
+        SHA_1: {"docs/guia.md": MD_GUIA_V1},
+        SHA_2: {
+            "docs/guia.md": MD_GUIA_V2,
+            "docs/nuevo.md": MD_NUEVO,
+        },
+    }
+    fake = GitHubFalso(head=SHA_1, commits=commits)
+    with fake.cliente() as gh:
+        sincronizar_repo(
+            db_integracion, "omint", "org/manuales", "main", carpeta="docs", github=gh
+        )
+
+    fake.head = SHA_2
+    fake.compare_status = "ahead"
+    fake.compare_files = [
+        {"filename": "docs/guia.md", "status": "modified"},
+        {"filename": "docs/nuevo.md", "status": "added"},
+    ]
+    fake.fallar_paths = {"docs/nuevo.md": 500}
+
+    with fake.cliente() as gh:
+        con_error = sincronizar_repo(
+            db_integracion, "omint", "org/manuales", "main", carpeta="docs", github=gh
+        )
+
+    assert con_error.modo == "compare"
+    assert con_error.actualizados == 1
+    assert con_error.nuevos == 0
+    assert len(con_error.errores) == 1
+    assert con_error.errores[0].path == "docs/nuevo.md"
+
+    docs_tras_error = _docs_repo(db_integracion, "omint", "org/manuales")
+    assert set(docs_tras_error.keys()) == {"docs/guia.md"}
+    assert "Versión dos" in docs_tras_error["docs/guia.md"].content
+    assert docs_tras_error["docs/guia.md"].commit_sha is None
+
+    # Sin cambiar el head y con la descarga funcionando, el siguiente sync es completo y lo crea.
+    fake.fallar_paths.clear()
+    with fake.cliente() as gh:
+        reintento = sincronizar_repo(
+            db_integracion, "omint", "org/manuales", "main", carpeta="docs", github=gh
+        )
+
+    assert reintento.modo == "completo"
+    assert reintento.nuevos == 1
+    assert reintento.sin_cambios == 1
+    assert reintento.errores == []
+
+    docs_final = _docs_repo(db_integracion, "omint", "org/manuales")
+    assert set(docs_final.keys()) == {"docs/guia.md", "docs/nuevo.md"}
+    assert all(doc.commit_sha == SHA_2 for doc in docs_final.values())
+
+
+@pytest.mark.integracion
+def test_primer_sync_con_error_de_descarga_deja_commit_none_y_reintenta_completo(
+    db_integracion: Session,
+) -> None:
+    fake = GitHubFalso(
+        head=SHA_1,
+        commits={
+            SHA_1: {
+                "docs/guia.md": MD_GUIA_V1,
+                "docs/nuevo.md": MD_NUEVO,
+            }
+        },
+        fallar_paths={"docs/nuevo.md": 500},
+    )
+
+    with fake.cliente() as gh:
+        primero = sincronizar_repo(
+            db_integracion, "omint", "org/manuales", "main", carpeta="docs", github=gh
+        )
+
+    assert primero.modo == "completo"
+    assert primero.nuevos == 1
+    assert len(primero.errores) == 1
+    assert primero.errores[0].path == "docs/nuevo.md"
+
+    docs_tras_error = _docs_repo(db_integracion, "omint", "org/manuales")
+    assert set(docs_tras_error.keys()) == {"docs/guia.md"}
+    assert docs_tras_error["docs/guia.md"].commit_sha is None
+
+    fake.fallar_paths.clear()
+    with fake.cliente() as gh:
+        segundo = sincronizar_repo(
+            db_integracion, "omint", "org/manuales", "main", carpeta="docs", github=gh
+        )
+
+    assert segundo.modo == "completo"
+    assert segundo.nuevos == 1
+    assert segundo.sin_cambios == 1
+    assert segundo.errores == []
+
+    docs_final = _docs_repo(db_integracion, "omint", "org/manuales")
+    assert set(docs_final.keys()) == {"docs/guia.md", "docs/nuevo.md"}
+    assert all(doc.commit_sha == SHA_1 for doc in docs_final.values())
 
 
 @pytest.mark.integracion
