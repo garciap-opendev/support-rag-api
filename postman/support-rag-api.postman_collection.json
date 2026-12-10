@@ -1743,6 +1743,103 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Repos",
+      "description": "Listado de repositorios de GitHub configurados por cliente (`GET /api/repos`, M2-15), autenticado con Bearer Token (`{{token}}`).",
+      "item": [
+        {
+          "name": "Listar repos del cliente (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"El body es un array de repositorios\", function () {",
+                  "    const lista = pm.response.json();",
+                  "    pm.expect(lista).to.be.an(\"array\");",
+                  "    lista.forEach(function (item) {",
+                  "        pm.expect(Object.keys(item).sort()).to.eql([",
+                  "            \"active\",",
+                  "            \"branch\",",
+                  "            \"documentsCount\",",
+                  "            \"folder\",",
+                  "            \"lastCommitSha\",",
+                  "            \"lastSyncAt\",",
+                  "            \"repo\"",
+                  "        ]);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Lista los repositorios configurados en `REPOS_POR_CLIENTE` para el cliente autenticado (`{{clienteId}}`) junto con su estado calculado desde `documents`. Si no tiene repos configurados, devuelve `[]`.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/repos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Listar repos sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `GET /api/repos` sin header `Authorization`.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/repos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [

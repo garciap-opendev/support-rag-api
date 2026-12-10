@@ -34,6 +34,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
 - [Búsqueda vectorial](#búsqueda-vectorial)
   - [Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)](#evaluación-de-búsqueda-hitk-y-mrr-m2-08)
 - [Consulta (`POST /api/query`)](#consulta-post-apiquery)
+- [Repositorios de GitHub por cliente (M2-15)](#repositorios-de-github-por-cliente-m2-15)
 - [Métricas de base de datos](#métricas-de-base-de-datos)
   - [Entorno de prueba (base remota y base local)](#entorno-de-prueba-base-remota-y-base-local)
   - [Qué se probó y qué mide cada operación](#qué-se-probó-y-qué-mide-cada-operación)
@@ -84,6 +85,7 @@ Copy-Item .env.example .env
    - `MAX_QUERY_CHARS` (`1000` por defecto): longitud máxima de `question` (luego de `strip()`) en `POST /api/query`; si se supera, la API responde 400 `QUERY_TOO_LONG`
    - `JWT_SECRET` (obligatoria, sin valor por defecto; mínimo 32 caracteres/bytes para `HS256`): clave secreta simétrica para JWT. Reemplazar el placeholder de `.env.example` por un secreto aleatorio local (por ejemplo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`) y nunca versionar `.env` ni compartir el valor en logs o repositorios
    - `JWT_ALGORITHM` (`HS256` por defecto): algoritmo simétrico usado para JWT
+   - `REPOS_POR_CLIENTE` (opcional, vacío por defecto `{}`): JSON en una sola línea que mapea cada `clienteId` a su lista de repositorios de GitHub (ver [Repositorios de GitHub por cliente (M2-15)](#repositorios-de-github-por-cliente-m2-15))
    - `GITHUB_TOKEN` (opcional, vacío por defecto): token de solo lectura de GitHub para la sincronización de repositorios; sin token GitHub limita a 60 pedidos por hora (con token, 5000) y es obligatorio para repos privados (`GITHUB_API_URL` y `GITHUB_TIMEOUT_SEGUNDOS` también son configurables)
 
 ## Levantar el proyecto
@@ -579,6 +581,71 @@ Cada consulta respondida (`200` en nivel `INFO` y `400 QUERY_TOO_LONG` en nivel 
 Consulta POST /api/query clienteId=omint largo_pregunta=26 k=5 resultados=5 mejor_score=0.8731 codigo=200 duracion_ms=41.27
 ```
 
+## Repositorios de GitHub por cliente (M2-15)
+
+Cada cliente puede tener configurada una lista de repositorios de GitHub de los que se indexará documentación (`.md`). **No existe una tabla `repositorios`:** la base ya existe y no se modifica desde la API, así que la lista se define por configuración en `REPOS_POR_CLIENTE` (de forma análoga a `CLIENTES_INICIALES` en `app/database.py`) y el estado de cada repo se calcula dinámicamente desde la tabla `documents` (`source = 'github'`, `repo`, `commit_sha`, `created_at`).
+
+### Configuración (`REPOS_POR_CLIENTE`)
+
+En el `.env` (una sola línea, con comillas simples):
+
+```dotenv
+REPOS_POR_CLIENTE='{"omint":[{"repo":"owner/nombre","rama":"main","carpeta":"docs"},{"repo":"owner/otro"}]}'
+```
+
+- La clave de primer nivel es el `clienteId` (el mismo de la tabla `clientes` y del JWT).
+- Campos por repositorio:
+  - `repo` *(obligatorio)*: formato `owner/nombre` (`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`), el mismo string que se guarda en `documents.repo`.
+  - `rama` *(opcional, por defecto `"main"`)*: no puede estar vacía.
+  - `carpeta` *(opcional, por defecto `null` = todo el repo)*: se quitan `/` al principio y al final; si queda vacía se guarda como `null`.
+  - `activo` *(opcional, por defecto `true`)*: un repo inactivo se sigue listando en `GET /api/repos`, pero queda excluido de sincronización y consultas.
+- Si la variable está ausente o vacía, vale `{}` y ningún cliente tiene repos configurados.
+- **Validaciones al arrancar:** un JSON mal formado, claves de cliente vacías, campos desconocidos, un `repo` con formato inválido o un mismo repo repetido para el mismo cliente (sin distinguir mayúsculas) **frenan el arranque** con un error claro (el mismo repo en dos clientes distintos sí está permitido).
+- Si `REPOS_POR_CLIENTE` incluye un `clienteId` que no existe en `clientes` o está inactivo, la API emite un `WARNING` en el log al iniciar y sigue levantando normalmente.
+
+> **Importante con Docker Compose:** después de modificar `REPOS_POR_CLIENTE` (o cualquier variable) en `.env`, hay que recrear el contenedor con `docker compose up -d`. Un `docker compose restart` **no** relee el `.env`.
+
+### Listar repositorios (`GET /api/repos`)
+
+```powershell
+curl.exe -s -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/repos
+```
+
+Devuelve los repositorios configurados para el `clienteId` del token en el orden definido en `REPOS_POR_CLIENTE`, junto con su estado calculado sobre `documents` (`client_id = clienteId`, `source = 'github'`, excluyendo uploads y documentos de otros clientes). Si el cliente no tiene repos configurados, responde `200 []` sin consultar `documents`.
+
+#### Response (`200 OK`)
+
+```json
+[
+  {
+    "repo": "owner/nombre",
+    "branch": "main",
+    "folder": "docs",
+    "active": true,
+    "documentsCount": 12,
+    "lastCommitSha": "a1b2c3…",
+    "lastSyncAt": "2026-12-10T13:00:00Z"
+  },
+  {
+    "repo": "owner/otro",
+    "branch": "main",
+    "folder": null,
+    "active": true,
+    "documentsCount": 0,
+    "lastCommitSha": null,
+    "lastSyncAt": null
+  }
+]
+```
+
+- `folder`, `lastCommitSha` y `lastSyncAt` pueden ser `null` (un repo sin documentos indexados devuelve `documentsCount: 0`, `lastCommitSha: null`, `lastSyncAt: null`).
+- Un cliente nunca ve los repositorios de otro (`clienteId` sale únicamente del token).
+
+#### Errores posibles
+
+- **401 `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`:** falta el token Bearer, es inválido o está vencido (con header `WWW-Authenticate: Bearer`).
+- **400 `UNKNOWN_CLIENT`:** el `clienteId` del token no existe en `clientes` o está inactivo.
+
 ## Métricas de base de datos
 
 Cada request HTTP emite una línea de log (logger `app.metricas_db`, nivel INFO) con cuántas consultas hizo a la base, cuántos megabytes (**MB**) viajaron entre la API y la base, el rendimiento (**MB/s**) y los tiempos asociados (`duracion_ms` y `duracion_s`). Se miden con eventos de SQLAlchemy sobre el engine y un middleware que abre un contexto por request (`app/metricas_db.py`).
@@ -746,7 +813,7 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 
 ## Postman
 
-La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y cubre los casos de aceptación en seis carpetas: **Salud**, **Ingesta OK**, **Token**, **Errores**, **Listar y borrar** y **Consulta**. Cada pedido tiene tests en *Scripts > Post-response*.
+La colección del proyecto está en `postman/support-rag-api.postman_collection.json` (formato Collection v2.1) y cubre los casos de aceptación en siete carpetas: **Salud**, **Ingesta OK**, **Token**, **Errores**, **Listar y borrar**, **Consulta** y **Repos**. Cada pedido tiene tests en *Scripts > Post-response*.
 
 - El pedido **Consulta / Pregunta demasiado larga (400 QUERY_TOO_LONG)** arma una pregunta de 1001 caracteres en su script *Pre-request* asumiendo el valor por defecto `MAX_QUERY_CHARS=1000`; si cambiás `MAX_QUERY_CHARS` en tu `.env` a un valor mayor, ese caso falla.
 

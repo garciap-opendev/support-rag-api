@@ -1,9 +1,51 @@
-from pydantic import Field, SecretStr, ValidationError, field_validator
+import json
+import re
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 from pydantic_core import InitErrorDetails, PydanticCustomError
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 JWT_SECRET_MIN_LENGTH = 32
 ALLOWED_JWT_ALGORITHMS = frozenset({"HS256"})
+REPO_SLUG_REGEX = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+class RepoConfig(BaseModel):
+    """Configuración de un repositorio de GitHub asociado a un cliente."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    repo: str
+    rama: str = "main"
+    carpeta: str | None = None
+    activo: bool = True
+
+    @field_validator("repo")
+    @classmethod
+    def validate_repo(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not REPO_SLUG_REGEX.fullmatch(cleaned):
+            raise ValueError(
+                f"Formato de repo inválido '{value}': debe ser 'owner/nombre'."
+            )
+        return cleaned
+
+    @field_validator("rama")
+    @classmethod
+    def validate_rama(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("La rama no puede estar vacía.")
+        return cleaned
+
+    @field_validator("carpeta")
+    @classmethod
+    def validate_carpeta(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip().strip("/").strip()
+        return cleaned or None
 
 
 def _jwt_secret_validation_error(message: str) -> ValidationError:
@@ -42,6 +84,58 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     # Una línea de log por request con consultas, tráfico en MB y MB/s a la base (app/metricas_db.py).
     metricas_db: bool = True
+    # Mapa clienteId -> lista de repositorios de GitHub configurados (JSON en REPOS_POR_CLIENTE).
+    repos_por_cliente: Annotated[dict[str, list[RepoConfig]], NoDecode] = Field(
+        default_factory=dict
+    )
+
+    @field_validator("repos_por_cliente", mode="before")
+    @classmethod
+    def parse_repos_por_cliente(cls, value: object) -> object:
+        if value is None:
+            return {}
+        if isinstance(value, str):
+            texto = value.strip()
+            if not texto:
+                return {}
+            try:
+                parsed = json.loads(texto)
+            except json.JSONDecodeError:
+                raise ValueError("REPOS_POR_CLIENTE tiene un JSON inválido.") from None
+            if not isinstance(parsed, dict):
+                raise ValueError(
+                    "REPOS_POR_CLIENTE debe ser un objeto JSON con claves de cliente."
+                )
+            return parsed
+        if not isinstance(value, dict):
+            raise ValueError(
+                "REPOS_POR_CLIENTE debe ser un objeto JSON con claves de cliente."
+            )
+        return value
+
+    @field_validator("repos_por_cliente")
+    @classmethod
+    def validate_repos_por_cliente(
+        cls, value: dict[str, list[RepoConfig]]
+    ) -> dict[str, list[RepoConfig]]:
+        for cliente_id, repos in value.items():
+            if not cliente_id.strip():
+                raise ValueError(
+                    "REPOS_POR_CLIENTE no admite claves de cliente vacías o solo espacios."
+                )
+            if cliente_id != cliente_id.strip():
+                raise ValueError(
+                    f"REPOS_POR_CLIENTE: el cliente '{cliente_id}' no puede tener espacios al inicio o al final."
+                )
+            vistos: set[str] = set()
+            for repo_cfg in repos:
+                clave = repo_cfg.repo.lower()
+                if clave in vistos:
+                    raise ValueError(
+                        f"REPOS_POR_CLIENTE: el cliente '{cliente_id}' tiene el repo repetido '{repo_cfg.repo}'."
+                    )
+                vistos.add(clave)
+        return value
     github_token: SecretStr | None = None
     github_api_url: str = "https://api.github.com"
     github_timeout_segundos: float = 15

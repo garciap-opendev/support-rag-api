@@ -12,8 +12,10 @@ from app import models  # noqa: F401
 from app.api.consulta import router as consulta_router
 from app.api.documentos_cliente import router as documentos_cliente_router
 from app.api.documents import router as documents_router
+from app.api.repos import router as repos_router
 from app.config import settings
-from app.database import get_db, init_db
+from app.database import SessionLocal, get_db, init_db
+from app.services.repositorios import advertir_clientes_desconocidos
 from app.errors import (
     ApiError,
     api_error_handler,
@@ -34,6 +36,12 @@ logging.basicConfig(
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     """Initialize database extension and tables on startup."""
     init_db()
+    if settings.repos_por_cliente:
+        db = SessionLocal()
+        try:
+            advertir_clientes_desconocidos(db)
+        finally:
+            db.close()
     yield
 
 
@@ -51,6 +59,7 @@ app.add_middleware(MiddlewareMetricasDB, habilitado=lambda: settings.metricas_db
 app.include_router(documents_router)
 app.include_router(documentos_cliente_router)
 app.include_router(consulta_router)
+app.include_router(repos_router)
 
 
 @app.get("/health")
