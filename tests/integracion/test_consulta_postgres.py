@@ -8,6 +8,12 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.consulta import (
+    MENSAJE_EVIDENCIA_INSUFICIENTE,
+    MENSAJE_EVIDENCIA_SUFICIENTE,
+    MENSAJE_SIN_DOCUMENTOS,
+)
+from app.config import settings
 from app.models import Chunk, Cliente
 
 MD_DEBITOS = (
@@ -25,8 +31,12 @@ def test_post_query_devuelve_chunk_subido_con_score_uno_y_metadatos(
     client_integracion: TestClient,
     db_integracion: Session,
     auth_headers: Callable[..., dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Subir un .md para omint y consultar el texto exacto de un chunk lo trae primero con score ≈ 1."""
+    """Subir un .md para omint y consultar el texto exacto de un chunk lo trae primero con score ≈ 1 y evidencia suficiente."""
+    monkeypatch.setattr(settings, "evidencia_backend", "umbral")
+    monkeypatch.setattr(settings, "umbral_evidencia", 0.865)
+
     subida = client_integracion.post(
         "/api/documents",
         headers=auth_headers("omint"),
@@ -53,6 +63,11 @@ def test_post_query_devuelve_chunk_subido_con_score_uno_y_metadatos(
     cuerpo = consulta.json()
     assert cuerpo["question"] == chunk_objetivo.content.strip()
     assert cuerpo["k"] == 3
+    assert cuerpo["sufficientEvidence"] is True
+    assert cuerpo["bestScore"] == pytest.approx(1.0, abs=1e-4)
+    assert cuerpo["threshold"] == 0.865
+    assert cuerpo["reason"] == "score_suficiente"
+    assert cuerpo["message"] == MENSAJE_EVIDENCIA_SUFICIENTE
     assert cuerpo["resultsCount"] == len(cuerpo["results"])
     assert cuerpo["resultsCount"] >= 1
 
@@ -69,12 +84,50 @@ def test_post_query_devuelve_chunk_subido_con_score_uno_y_metadatos(
 
 
 @pytest.mark.integracion
+def test_post_query_evidencia_insuficiente_devuelve_resultados_como_fuentes(
+    client_integracion: TestClient,
+    auth_headers: Callable[..., dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con umbral 1.0 y una pregunta distinta al texto indexado -> sufficientEvidence=false pero devuelve results."""
+    monkeypatch.setattr(settings, "evidencia_backend", "umbral")
+    monkeypatch.setattr(settings, "umbral_evidencia", 1.0)
+
+    subida = client_integracion.post(
+        "/api/documents",
+        headers=auth_headers("omint"),
+        files={"file": ("guia_debitos.md", MD_DEBITOS, "text/markdown")},
+    )
+    assert subida.status_code == 201
+
+    consulta = client_integracion.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "Pregunta distinta al texto literal de los chunks", "k": 3},
+    )
+
+    assert consulta.status_code == 200
+    cuerpo = consulta.json()
+    assert cuerpo["sufficientEvidence"] is False
+    assert cuerpo["threshold"] == 1.0
+    assert cuerpo["reason"] == "score_bajo_umbral"
+    assert cuerpo["message"] == MENSAJE_EVIDENCIA_INSUFICIENTE
+    assert isinstance(cuerpo["bestScore"], float)
+    assert cuerpo["bestScore"] < 1.0
+    assert cuerpo["resultsCount"] >= 1
+    assert len(cuerpo["results"]) == cuerpo["resultsCount"]
+
+
+@pytest.mark.integracion
 def test_post_query_aislamiento_entre_clientes(
     client_integracion: TestClient,
     auth_headers: Callable[..., dict[str, str]],
     crear_cliente: Callable[..., Cliente],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Un cliente sin documentos recibe results vacío aunque otro cliente tenga el texto exacto."""
+    """Un cliente sin documentos recibe results vacío y sin_resultados aunque otro cliente tenga el texto exacto."""
+    monkeypatch.setattr(settings, "evidencia_backend", "umbral")
+    monkeypatch.setattr(settings, "umbral_evidencia", 0.865)
     crear_cliente("demo", "Demo")
 
     subida = client_integracion.post(
@@ -94,6 +147,11 @@ def test_post_query_aislamiento_entre_clientes(
     assert consulta_demo.json() == {
         "question": "Para registrar un débito seleccione el motivo correspondiente.",
         "k": 5,
+        "sufficientEvidence": False,
+        "bestScore": None,
+        "threshold": 0.865,
+        "reason": "sin_resultados",
+        "message": MENSAJE_SIN_DOCUMENTOS,
         "resultsCount": 0,
         "results": [],
     }
