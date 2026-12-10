@@ -85,8 +85,11 @@ Copy-Item .env.example .env
    - `MAX_QUERY_CHARS` (`1000` por defecto): longitud máxima de `question` (luego de `strip()`) en `POST /api/query`; si se supera, la API responde 400 `QUERY_TOO_LONG`
    - `JWT_SECRET` (obligatoria, sin valor por defecto; mínimo 32 caracteres/bytes para `HS256`): clave secreta simétrica para JWT. Reemplazar el placeholder de `.env.example` por un secreto aleatorio local (por ejemplo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`) y nunca versionar `.env` ni compartir el valor en logs o repositorios
    - `JWT_ALGORITHM` (`HS256` por defecto): algoritmo simétrico usado para JWT
-   - `REPOS_POR_CLIENTE` (opcional, vacío por defecto `{}`): JSON en una sola línea que mapea cada `clienteId` a su lista de repositorios de GitHub (ver [Repositorios de GitHub por cliente (M2-15)](#repositorios-de-github-por-cliente-m2-15))
+<<<<<<< HEAD
    - `GITHUB_TOKEN` (opcional, vacío por defecto): token de solo lectura de GitHub para la sincronización de repositorios; sin token GitHub limita a 60 pedidos por hora (con token, 5000) y es obligatorio para repos privados (`GITHUB_API_URL` y `GITHUB_TIMEOUT_SEGUNDOS` también son configurables)
+=======
+   - `REPOS_POR_CLIENTE` (opcional, vacío por defecto `{}`): JSON en una sola línea que mapea cada `clienteId` a su lista de repositorios de GitHub (ver [Repositorios de GitHub por cliente (M2-15)](#repositorios-de-github-por-cliente-m2-15))
+>>>>>>> origin/dev
 
 ## Levantar el proyecto
 
@@ -437,6 +440,33 @@ El servicio `ingest_repo_document(db, client_id, repo, path, commit_sha, file_by
 - **`"sin_cambios"`:** el documento ya existe con el mismo `file_hash`; no reprocesa ni vuelve a vectorizar (si `commit_sha` cambió, actualiza solo `commit_sha`).
 - **`"actualizado"`:** el documento existe con otro `file_hash`; calcula texto y embeddings antes de escribir y, con la fila bloqueada (`SELECT ... FOR UPDATE`), reemplaza los chunks y metadatos en una sola transacción manteniendo el mismo `document_id`.
 
+Este servicio todavía no tiene endpoint HTTP ni descarga archivos desde GitHub: lo consume la sincronización de repositorios (incluido el borrado de archivos eliminados) en **M2-17** (el endpoint HTTP se agrega en **M2-18**).
+
+En bases creadas antes de M2-03 es necesario recrear el esquema para que funcione con contenidos repetidos (ver la nota en [Esquema de base de datos](#esquema-de-base-de-datos)).
+
+## Sincronización de repos de GitHub (servicio, M2-17)
+
+El módulo `app/services/github_sync.py` ofrece el cliente `ClienteGitHub` (sobre `httpx.Client`) y el servicio `sincronizar_repo(db, client_id, repo, rama, carpeta=None, github=None) -> ResumenSync` para sincronizar los archivos `.md` en alcance de un repositorio de GitHub (`owner/nombre`) para un cliente, reutilizando `ingest_repo_document` (M2-16).
+
+- **Alcance:** solo se procesan archivos terminados en `.md` (sin distinguir mayúsculas) y, si se indica `carpeta` (normalizada con `strip()` y sin `/` en los extremos), únicamente los que están dentro de `carpeta/...` (por ejemplo, `docs` no incluye `docs2/a.md`). El resto se ignora.
+- **Detección de cambios sin tabla adicional:** no agrega tablas ni columnas. Consulta `SELECT DISTINCT commit_sha FROM documents WHERE client_id = :c AND source = 'github' AND repo = :r` y lo compara contra el `head` de la rama en GitHub para elegir uno de tres modos:
+  - **`"sin_cambios"`:** existe un único `commit_sha` guardado y coincide con `head`; devuelve sin pedir árbol, compare ni contenidos.
+  - **`"compare"`:** existe un único `commit_sha` distinto de `head`; llama a `GET /repos/{repo}/compare/{base}...{head}` y procesa solo archivos `added`, `modified`, `changed`, `copied`, `removed` y `renamed` en alcance. Si GitHub responde `404`, el `status` no es `"ahead"` o la lista alcanza 300 archivos (límite de GitHub), cae automáticamente a modo `"completo"`.
+  - **`"completo"`:** se usa en el primer sync (sin filas), si hay más de un `commit_sha` distinto (un sync anterior quedó a medias) o ante fallback de `compare`. Descarga el árbol recursivo (`git/trees/{head}?recursive=1`), ingesta cada `.md` en alcance y luego borra los documentos ausentes del árbol.
+- **Borrado seguro:** borra explícitamente `chunks` y luego `documents` filtrando siempre por `client_id`, `source = 'github'` y `repo` (nunca toca uploads, otros repos del cliente ni documentos de otro cliente). Si `git/trees` falla o llega con `truncated: true`, lanza `GitHubError` **antes** de borrar nada.
+- **Errores por archivo:** si un archivo supera `MAX_UPLOAD_MB` o falla su descarga/ingesta (`GitHubError`, `IngestionError`, `ValueError`, `MDWithoutTextError` o `InvalidMDError`), se hace `rollback`, se registra en `resumen.errores` y se continúa con el resto. Cuando no hay errores, se actualiza `commit_sha = head` en todos los documentos del repo; si hubo algún error, `commit_sha` queda en `NULL` en los documentos del repo, para que el próximo sync sea completo y reintente; mientras un archivo siga fallando, cada sync de ese repo es completo, y `GET /api/repos` muestra el último commit vacío.
+- **Token y límite de pedidos (`GITHUB_TOKEN`):** es opcional para repos públicos, pero sin token GitHub permite solo **60 pedidos por hora** (con token, **5000**), y es obligatorio para repos privados. El token nunca se loguea ni se incluye en mensajes de error.
+- **Concurrencia (lock):** al iniciar toma un advisory lock de PostgreSQL (`pg_try_advisory_lock(hashtext('github_sync:<client_id>:<repo_en_minusculas>'))`) en una conexión dedicada abierta durante todo el sync (liberada en `finally`). Si ya hay un sync corriendo para ese cliente y repo, lanza `SyncEnCursoError`.
+- **Ejecución manual desde la terminal:**
+
+```bash
+docker compose exec api python -m app.services.github_sync omint owner/repo main docs
+```
+
+(El argumento `carpeta` es opcional; imprime el `ResumenSync` en JSON legible y devuelve código de salida `1` si el cliente no existe/está inactivo o ante `GitHubError` / `SyncEnCursoError`.)
+
+Este servicio todavía no tiene endpoint HTTP: el endpoint manual de sincronización se expone en **M2-18**.
+
 ### Probar con un repo real
 
 1. Crear un repo **público** en GitHub con algunos `.md` dentro de `docs/` (y un `README.md` en la raíz, que tiene que quedar fuera del sync).
@@ -484,33 +514,6 @@ El servicio `ingest_repo_document(db, client_id, repo, path, commit_sha, file_by
 - **`GET /api/repos` devuelve `[]`:** `REPOS_POR_CLIENTE` no está en `.env`, no se recreó el contenedor, o el token es de otro cliente. Para ver lo que lee la API: `docker compose exec api python -c "from app.config import settings; print(settings.repos_por_cliente)"`.
 - **`GitHub respondió 403: límite de pedidos alcanzado`:** sin token hay 60 pedidos por hora (un sync completo usa uno por archivo, más dos). Configurar `GITHUB_TOKEN`.
 - **Logs de `huggingface.co` (404, aviso de `HF_TOKEN`):** son chequeos de la librería al cargar el modelo (que ya viene en la imagen); no afectan.
-
-Este servicio todavía no tiene endpoint HTTP ni descarga archivos desde GitHub: lo consume la sincronización de repositorios (incluido el borrado de archivos eliminados) en **M2-17** (el endpoint HTTP se agrega en **M2-18**).
-
-En bases creadas antes de M2-03 es necesario recrear el esquema para que funcione con contenidos repetidos (ver la nota en [Esquema de base de datos](#esquema-de-base-de-datos)).
-
-## Sincronización de repos de GitHub (servicio, M2-17)
-
-El módulo `app/services/github_sync.py` ofrece el cliente `ClienteGitHub` (sobre `httpx.Client`) y el servicio `sincronizar_repo(db, client_id, repo, rama, carpeta=None, github=None) -> ResumenSync` para sincronizar los archivos `.md` en alcance de un repositorio de GitHub (`owner/nombre`) para un cliente, reutilizando `ingest_repo_document` (M2-16).
-
-- **Alcance:** solo se procesan archivos terminados en `.md` (sin distinguir mayúsculas) y, si se indica `carpeta` (normalizada con `strip()` y sin `/` en los extremos), únicamente los que están dentro de `carpeta/...` (por ejemplo, `docs` no incluye `docs2/a.md`). El resto se ignora.
-- **Detección de cambios sin tabla adicional:** no agrega tablas ni columnas. Consulta `SELECT DISTINCT commit_sha FROM documents WHERE client_id = :c AND source = 'github' AND repo = :r` y lo compara contra el `head` de la rama en GitHub para elegir uno de tres modos:
-  - **`"sin_cambios"`:** existe un único `commit_sha` guardado y coincide con `head`; devuelve sin pedir árbol, compare ni contenidos.
-  - **`"compare"`:** existe un único `commit_sha` distinto de `head`; llama a `GET /repos/{repo}/compare/{base}...{head}` y procesa solo archivos `added`, `modified`, `changed`, `copied`, `removed` y `renamed` en alcance. Si GitHub responde `404`, el `status` no es `"ahead"` o la lista alcanza 300 archivos (límite de GitHub), cae automáticamente a modo `"completo"`.
-  - **`"completo"`:** se usa en el primer sync (sin filas), si hay más de un `commit_sha` distinto (un sync anterior quedó a medias) o ante fallback de `compare`. Descarga el árbol recursivo (`git/trees/{head}?recursive=1`), ingesta cada `.md` en alcance y luego borra los documentos ausentes del árbol.
-- **Borrado seguro:** borra explícitamente `chunks` y luego `documents` filtrando siempre por `client_id`, `source = 'github'` y `repo` (nunca toca uploads, otros repos del cliente ni documentos de otro cliente). Si `git/trees` falla o llega con `truncated: true`, lanza `GitHubError` **antes** de borrar nada.
-- **Errores por archivo:** si un archivo supera `MAX_UPLOAD_MB` o falla su descarga/ingesta (`GitHubError`, `IngestionError`, `ValueError`, `MDWithoutTextError` o `InvalidMDError`), se hace `rollback`, se registra en `resumen.errores` y se continúa con el resto. Cuando no hay errores, se actualiza `commit_sha = head` en todos los documentos del repo; si hubo algún error, `commit_sha` queda en `NULL` en los documentos del repo, para que el próximo sync sea completo y reintente; mientras un archivo siga fallando, cada sync de ese repo es completo, y `GET /api/repos` muestra el último commit vacío.
-- **Token y límite de pedidos (`GITHUB_TOKEN`):** es opcional para repos públicos, pero sin token GitHub permite solo **60 pedidos por hora** (con token, **5000**), y es obligatorio para repos privados. El token nunca se loguea ni se incluye en mensajes de error.
-- **Concurrencia (lock):** al iniciar toma un advisory lock de PostgreSQL (`pg_try_advisory_lock(hashtext('github_sync:<client_id>:<repo_en_minusculas>'))`) en una conexión dedicada abierta durante todo el sync (liberada en `finally`). Si ya hay un sync corriendo para ese cliente y repo, lanza `SyncEnCursoError`.
-- **Ejecución manual desde la terminal:**
-
-```bash
-docker compose exec api python -m app.services.github_sync omint owner/repo main docs
-```
-
-(El argumento `carpeta` es opcional; imprime el `ResumenSync` en JSON legible y devuelve código de salida `1` si el cliente no existe/está inactivo o ante `GitHubError` / `SyncEnCursoError`.)
-
-Este servicio todavía no tiene endpoint HTTP: el endpoint manual de sincronización se expone en **M2-18**.
 
 ## Búsqueda vectorial
 
