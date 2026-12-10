@@ -34,6 +34,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
 - [Búsqueda vectorial](#búsqueda-vectorial)
   - [Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)](#evaluación-de-búsqueda-hitk-y-mrr-m2-08)
 - [Consulta (`POST /api/query`)](#consulta-post-apiquery)
+- [Evidencia suficiente (M2-09)](#evidencia-suficiente-m2-09)
 - [Repositorios de GitHub por cliente (M2-15)](#repositorios-de-github-por-cliente-m2-15)
 - [Métricas de base de datos](#métricas-de-base-de-datos)
   - [Entorno de prueba (base remota y base local)](#entorno-de-prueba-base-remota-y-base-local)
@@ -83,6 +84,8 @@ Copy-Item .env.example .env
    - `CHUNK_SIZE` (`500` por defecto) y `CHUNK_OVERLAP` (`100` por defecto)
    - `MAX_UPLOAD_MB` (`12` por defecto): tamaño máximo del archivo subido, en MB; si se supera, la API responde 413 `FILE_TOO_LARGE`
    - `MAX_QUERY_CHARS` (`1000` por defecto): longitud máxima de `question` (luego de `strip()`) en `POST /api/query`; si se supera, la API responde 400 `QUERY_TOO_LONG`
+   - `EVIDENCIA_BACKEND` (`umbral` por defecto): estrategia para evaluar si la evidencia recuperada alcanza (`umbral` o `desactivado`; cualquier otro valor frena el arranque; ver [Evidencia suficiente (M2-09)](#evidencia-suficiente-m2-09))
+   - `UMBRAL_EVIDENCIA` (`0.865` por defecto, rango `(0, 1]`): score mínimo exigido al mejor fragmento cuando `EVIDENCIA_BACKEND=umbral`
    - `JWT_SECRET` (obligatoria, sin valor por defecto; mínimo 32 caracteres/bytes para `HS256`): clave secreta simétrica para JWT. Reemplazar el placeholder de `.env.example` por un secreto aleatorio local (por ejemplo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`) y nunca versionar `.env` ni compartir el valor en logs o repositorios
    - `JWT_ALGORITHM` (`HS256` por defecto): algoritmo simétrico usado para JWT
    - `GITHUB_TOKEN` (opcional, vacío por defecto): token de solo lectura de GitHub para la sincronización de repositorios; sin token GitHub limita a 60 pedidos por hora (con token, 5000) y es obligatorio para repos privados (`GITHUB_API_URL` y `GITHUB_TIMEOUT_SEGUNDOS` también son configurables)
@@ -628,6 +631,16 @@ Cada consulta respondida (`200` en nivel `INFO` y `400 QUERY_TOO_LONG` en nivel 
 ```text
 Consulta POST /api/query clienteId=omint largo_pregunta=26 k=5 resultados=5 mejor_score=0.8731 codigo=200 duracion_ms=41.27
 ```
+
+## Evidencia suficiente (M2-09)
+
+El servicio `app/services/evidencia.py` (`get_evaluador_evidencia()`) recibe los fragmentos devueltos por `buscar_fragmentos` y decide si **la evidencia encontrada alcanza** para responder o si **falta evidencia**, devolviendo una `DecisionEvidencia(suficiente, mejor_score, umbral, backend, motivo)` sin acoplarse a HTTP ni a la base de datos. La interfaz abstracta `EvaluadorEvidencia` deja preparada la incorporación futura de otros backends (como Laya) sin modificar a quienes la consumen.
+
+- **Regla con `EVIDENCIA_BACKEND=umbral` (por defecto):** toma el máximo `score` entre los fragmentos recuperados (sin asumir orden). Si `mejor_score >= UMBRAL_EVIDENCIA`, la evidencia alcanza (`suficiente=True`, `motivo="score_suficiente"`); si `mejor_score < UMBRAL_EVIDENCIA`, falta evidencia (`suficiente=False`, `motivo="score_bajo_umbral"`). Si no hubo resultados, devuelve `suficiente=False` con `mejor_score=None` y `motivo="sin_resultados"`.
+- **Modo `EVIDENCIA_BACKEND=desactivado`:** pensado para tests y comparaciones; no aplica umbral (`umbral=None`) y considera suficiente cualquier lista con al menos un fragmento (`motivo="evaluacion_desactivada"`), aunque sin resultados sigue devolviendo `suficiente=False` (`motivo="sin_resultados"`).
+- **Por qué `0.865`:** ese umbral surge del spike comparativo de Laya frente al baseline por umbral ([`docs/spike-laya.md`](docs/spike-laya.md), M2-11) sobre el set de 116 preguntas de Omint con `intfloat/multilingual-e5-small` y chunking `500/100`. Si cambian el modelo de embeddings o el tamaño/solapamiento de chunks (por ejemplo, M2-08 observó mejor `hit@5` con `800/150`), hay que **volver a medir el umbral** ejecutando `python -m eval.baseline_umbral`.
+- **Proveedor `fake`:** con `EMBEDDING_PROVIDER=fake` los vectores son pseudoaleatorios y los `score` no reflejan similitud semántica, por lo que el umbral `0.865` no aplica.
+- **Alcance actual:** esta tarea crea únicamente el evaluador; todavía **no** modifica el endpoint ni la respuesta de `POST /api/query` (se conecta en **M2-10**).
 
 ## Repositorios de GitHub por cliente (M2-15)
 

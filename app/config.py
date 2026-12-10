@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 JWT_SECRET_MIN_LENGTH = 32
 ALLOWED_JWT_ALGORITHMS = frozenset({"HS256"})
+ALLOWED_EVIDENCIA_BACKENDS = frozenset({"umbral", "desactivado"})
 REPO_SLUG_REGEX = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
@@ -80,6 +81,8 @@ class Settings(BaseSettings):
     chunk_overlap: int = 100
     max_upload_mb: int = Field(12, gt=0)
     max_query_chars: int = Field(1000, gt=0)
+    evidencia_backend: str = "umbral"
+    umbral_evidencia: float = Field(0.865, gt=0, le=1)
     jwt_secret: SecretStr
     jwt_algorithm: str = "HS256"
     # Una línea de log por request con consultas, tráfico en MB y MB/s a la base (app/metricas_db.py).
@@ -139,6 +142,17 @@ class Settings(BaseSettings):
     github_token: SecretStr | None = None
     github_api_url: str = "https://api.github.com"
     github_timeout_segundos: float = 15
+
+    @field_validator("evidencia_backend")
+    @classmethod
+    def validate_evidencia_backend(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in ALLOWED_EVIDENCIA_BACKENDS:
+            allowed = ", ".join(sorted(ALLOWED_EVIDENCIA_BACKENDS))
+            raise ValueError(
+                f"EVIDENCIA_BACKEND inválido '{value}': valores permitidos: {allowed}."
+            )
+        return normalized
 
     @field_validator("jwt_algorithm")
     @classmethod
