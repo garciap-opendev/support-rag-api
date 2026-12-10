@@ -85,11 +85,8 @@ Copy-Item .env.example .env
    - `MAX_QUERY_CHARS` (`1000` por defecto): longitud máxima de `question` (luego de `strip()`) en `POST /api/query`; si se supera, la API responde 400 `QUERY_TOO_LONG`
    - `JWT_SECRET` (obligatoria, sin valor por defecto; mínimo 32 caracteres/bytes para `HS256`): clave secreta simétrica para JWT. Reemplazar el placeholder de `.env.example` por un secreto aleatorio local (por ejemplo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`) y nunca versionar `.env` ni compartir el valor en logs o repositorios
    - `JWT_ALGORITHM` (`HS256` por defecto): algoritmo simétrico usado para JWT
-<<<<<<< HEAD
    - `GITHUB_TOKEN` (opcional, vacío por defecto): token de solo lectura de GitHub para la sincronización de repositorios; sin token GitHub limita a 60 pedidos por hora (con token, 5000) y es obligatorio para repos privados (`GITHUB_API_URL` y `GITHUB_TIMEOUT_SEGUNDOS` también son configurables)
-=======
    - `REPOS_POR_CLIENTE` (opcional, vacío por defecto `{}`): JSON en una sola línea que mapea cada `clienteId` a su lista de repositorios de GitHub (ver [Repositorios de GitHub por cliente (M2-15)](#repositorios-de-github-por-cliente-m2-15))
->>>>>>> origin/dev
 
 ## Levantar el proyecto
 
