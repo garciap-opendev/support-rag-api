@@ -1403,7 +1403,7 @@
     },
     {
       "name": "Consulta",
-      "description": "Casos de consulta vectorial (`POST /api/query`, M2-06), autenticados con Bearer Token (`{{token}}`).",
+      "description": "Casos de consulta vectorial con evaluación de evidencia (`POST /api/query`, M2-06 / M2-10), autenticados con Bearer Token (`{{token}}`).",
       "item": [
         {
           "name": "Consulta OK (200)",
@@ -1427,6 +1427,30 @@
                   "    pm.expect(cuerpo.results.length).to.be.at.most(cuerpo.k);",
                   "});",
                   "",
+                  "pm.test(\"Campos de evidencia presentes con tipo y coherencia válidos\", function () {",
+                  "    pm.expect(cuerpo.sufficientEvidence).to.be.a(\"boolean\");",
+                  "    if (cuerpo.resultsCount === 0) {",
+                  "        pm.expect(cuerpo.bestScore).to.eql(null);",
+                  "    } else {",
+                  "        pm.expect(cuerpo.bestScore).to.be.a(\"number\");",
+                  "    }",
+                  "    if (cuerpo.threshold !== null) {",
+                  "        pm.expect(cuerpo.threshold).to.be.a(\"number\");",
+                  "    }",
+                  "    pm.expect(cuerpo.reason).to.be.oneOf([",
+                  "        \"score_suficiente\",",
+                  "        \"score_bajo_umbral\",",
+                  "        \"sin_resultados\",",
+                  "        \"evaluacion_desactivada\"",
+                  "    ]);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "    if (cuerpo.threshold !== null && cuerpo.bestScore !== null) {",
+                  "        const esperado = cuerpo.bestScore >= cuerpo.threshold;",
+                  "        const bordeRedondeo = Math.abs(cuerpo.bestScore - cuerpo.threshold) <= 0.00005;",
+                  "        pm.expect(cuerpo.sufficientEvidence === esperado || bordeRedondeo).to.eql(true);",
+                  "    }",
+                  "});",
+                  "",
                   "pm.test(\"Resultados ordenados por score descendente\", function () {",
                   "    for (let i = 1; i < cuerpo.results.length; i++) {",
                   "        pm.expect(cuerpo.results[i - 1].score).to.be.at.least(cuerpo.results[i].score);",
@@ -1437,7 +1461,7 @@
             }
           ],
           "request": {
-            "description": "Consulta `POST /api/query` con token válido para `{{clienteId}}` y `k=5`. Devuelve los fragmentos más similares ordenados de mayor a menor `score`.",
+            "description": "Consulta `POST /api/query` con token válido para `{{clienteId}}` y `k=5`. Devuelve la decisión de evidencia suficiente (`sufficientEvidence`, `bestScore`, `threshold`, `reason`, `message`) y los fragmentos más similares ordenados de mayor a menor `score`.",
             "method": "POST",
             "header": [
               {
@@ -1448,6 +1472,62 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta sin evidencia (fuera de tema)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Evidencia insuficiente con motivo válido y results como array\", function () {",
+                  "    pm.expect(cuerpo.sufficientEvidence).to.eql(false);",
+                  "    pm.expect(cuerpo.reason).to.be.oneOf([\"score_bajo_umbral\", \"sin_resultados\"]);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Consulta una pregunta fuera del dominio de los manuales (`\"¿Quién ganó el mundial de fútbol 2022?\"`, `k=5`). Espera **200** con `sufficientEvidence: false`, `reason: \"score_bajo_umbral\"` (o `\"sin_resultados\"` si el cliente no tiene documentos indexados) y el array `results` con las fuentes revisadas.\n\n**Importante:** este caso depende de usar embeddings reales (`EMBEDDING_PROVIDER=sentence-transformers`) y `EVIDENCIA_BACKEND=umbral`; con el proveedor `fake` los scores son pseudoaleatorios y el resultado no es confiable.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Quién ganó el mundial de fútbol 2022?\",\n  \"k\": 5\n}",
               "options": {
                 "raw": {
                   "language": "json"
