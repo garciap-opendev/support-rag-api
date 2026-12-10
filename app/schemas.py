@@ -73,3 +73,15 @@ class ConsultaResponse(BaseModel):
     k: int
     resultsCount: int
     results: list[ResultadoConsulta]
+
+
+class RepoResumen(BaseModel):
+    """Repositorio configurado para el cliente en GET /api/repos."""
+
+    repo: str
+    branch: str
+    folder: str | None
+    active: bool
+    documentsCount: int
+    lastCommitSha: str | None
+    lastSyncAt: datetime | None

@@ -1,14 +1,18 @@
 """Tests unitarios de configuración, servicio y endpoint de repositorios por cliente (M2-15)."""
 
+from datetime import UTC, datetime
 import json
 import logging
 from unittest.mock import MagicMock
 
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
 from app.config import RepoConfig, Settings, settings
+from app.models import Cliente
 from app.services.repositorios import (
+    EstadoRepo,
     RepoDesconocidoError,
     advertir_clientes_desconocidos,
     estado_repos,
@@ -28,6 +32,14 @@ def _crear_settings(**kwargs: object) -> Settings:
         jwt_secret=_SECRETO_TEST,
         **kwargs,
     )
+
+
+def _assert_error(respuesta, status: int, codigo: str) -> dict:
+    assert respuesta.status_code == status
+    cuerpo = respuesta.json()
+    assert set(cuerpo) == {"error", "mensaje"}
+    assert cuerpo["error"] == codigo
+    return cuerpo
 
 
 # --- Configuración (REPOS_POR_CLIENTE) ---------------------------------------------------
@@ -304,3 +316,131 @@ def test_advertir_clientes_desconocidos_vacio_no_consulta_db(
 
     db.scalars.assert_not_called()
     db.execute.assert_not_called()
+
+
+# --- Endpoint GET /api/repos -------------------------------------------------------------
+
+
+def test_get_repos_devuelve_repos_del_cliente_en_orden_con_estado(
+    client: TestClient,
+    db_falsa: MagicMock,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """200 OK con los repos configurados del cliente del token y su estado calculado."""
+    fecha = datetime(2026, 12, 10, 13, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        settings,
+        "repos_por_cliente",
+        {
+            "omint": [
+                RepoConfig(repo="owner/nombre", rama="main", carpeta="docs", activo=True),
+                RepoConfig(repo="owner/inactivo", rama="develop", carpeta=None, activo=False),
+            ]
+        },
+    )
+
+    mock_estado = MagicMock(
+        return_value={
+            "owner/nombre": EstadoRepo(
+                documentos=12, ultimo_commit_sha="a1b2c3", ultimo_sync_at=fecha
+            ),
+            "owner/inactivo": EstadoRepo(),
+        }
+    )
+    monkeypatch.setattr("app.api.repos.estado_repos", mock_estado)
+
+    respuesta = client.get("/api/repos", headers=auth_headers("omint"))
+
+    assert respuesta.status_code == 200
+    assert respuesta.json() == [
+        {
+            "repo": "owner/nombre",
+            "branch": "main",
+            "folder": "docs",
+            "active": True,
+            "documentsCount": 12,
+            "lastCommitSha": "a1b2c3",
+            "lastSyncAt": "2026-12-10T13:00:00Z",
+        },
+        {
+            "repo": "owner/inactivo",
+            "branch": "develop",
+            "folder": None,
+            "active": False,
+            "documentsCount": 0,
+            "lastCommitSha": None,
+            "lastSyncAt": None,
+        },
+    ]
+    mock_estado.assert_called_once_with(
+        db_falsa, "omint", ["owner/nombre", "owner/inactivo"]
+    )
+    db_falsa.get.assert_called_once_with(Cliente, "omint")
+
+
+def test_get_repos_cliente_sin_repos_devuelve_lista_vacia_sin_consultar_estado(
+    client: TestClient,
+    db_falsa: MagicMock,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cliente sin repos responde 200 [] sin ejecutar consultas de estado en documents."""
+    monkeypatch.setattr(settings, "repos_por_cliente", {})
+    mock_estado = MagicMock()
+    monkeypatch.setattr("app.api.repos.estado_repos", mock_estado)
+
+    respuesta = client.get("/api/repos", headers=auth_headers("omint"))
+
+    assert respuesta.status_code == 200
+    assert respuesta.json() == []
+    mock_estado.assert_not_called()
+    db_falsa.execute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "headers", [{}, {"Authorization": ""}, {"Authorization": "Bearer   "}]
+)
+def test_get_repos_sin_token_401(
+    client: TestClient, db_falsa: MagicMock, headers: dict[str, str]
+) -> None:
+    """Sin token Bearer responde 401 TOKEN_MISSING con WWW-Authenticate: Bearer."""
+    respuesta = client.get("/api/repos", headers=headers)
+
+    _assert_error(respuesta, 401, "TOKEN_MISSING")
+    assert respuesta.headers.get("www-authenticate") == "Bearer"
+    db_falsa.execute.assert_not_called()
+
+
+def test_get_repos_cliente_desconocido_400(
+    client: TestClient, db_falsa: MagicMock, auth_headers
+) -> None:
+    """Si el clienteId del token no existe o está inactivo, responde 400 UNKNOWN_CLIENT."""
+    db_falsa.get.side_effect = None
+    db_falsa.get.return_value = None
+
+    respuesta = client.get("/api/repos", headers=auth_headers("nadie"))
+
+    cuerpo = _assert_error(respuesta, 400, "UNKNOWN_CLIENT")
+    assert "nadie" in cuerpo["mensaje"]
+    db_falsa.execute.assert_not_called()
+
+
+def test_get_repos_aislamiento_entre_clientes(
+    client: TestClient,
+    db_falsa: MagicMock,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Un token de 'otro' no ve los repos de 'omint', ni pasando clienteId por query."""
+    monkeypatch.setattr(
+        settings,
+        "repos_por_cliente",
+        {"omint": [RepoConfig(repo="omint/privado")]},
+    )
+
+    respuesta = client.get("/api/repos?clienteId=omint", headers=auth_headers("otro"))
+
+    assert respuesta.status_code == 200
+    assert respuesta.json() == []
+    db_falsa.execute.assert_not_called()
