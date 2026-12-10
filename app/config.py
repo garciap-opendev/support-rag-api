@@ -136,6 +136,9 @@ class Settings(BaseSettings):
                     )
                 vistos.add(clave)
         return value
+    github_token: SecretStr | None = None
+    github_api_url: str = "https://api.github.com"
+    github_timeout_segundos: float = 15
 
     @field_validator("jwt_algorithm")
     @classmethod
