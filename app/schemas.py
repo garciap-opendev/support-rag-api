@@ -32,6 +32,9 @@ class DocumentoResumen(BaseModel):
     filename: str
     fileHash: str
     source: str
+    repo: str | None
+    path: str | None
+    commitSha: str | None
     chunksCount: int
     createdAt: datetime
 

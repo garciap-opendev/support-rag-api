@@ -94,6 +94,27 @@ def test_post_repos_sync_primer_sync_completo_y_segundo_sin_cambios(
     assert {doc.path for doc in docs} == {"docs/guia.md", "docs/faq.md"}
     assert all(doc.commit_sha == SHA_1 for doc in docs)
 
+    # Subimos un archivo manual para verificar que GET /api/documents devuelve null en upload
+    # y los metadatos de GitHub en los sincronizados.
+    subida = client_integracion.post(
+        "/api/documents",
+        headers=auth_headers("omint"),
+        files={"file": ("manual.md", MD_NUEVO, "text/markdown")},
+    )
+    assert subida.status_code == 201
+
+    listado = client_integracion.get("/api/documents", headers=auth_headers("omint"))
+    assert listado.status_code == 200
+    por_nombre = {item["filename"]: item for item in listado.json()}
+    assert por_nombre["guia.md"]["source"] == "github"
+    assert por_nombre["guia.md"]["repo"] == "org/manuales"
+    assert por_nombre["guia.md"]["path"] == "docs/guia.md"
+    assert por_nombre["guia.md"]["commitSha"] == SHA_1
+    assert por_nombre["manual.md"]["source"] == "upload"
+    assert por_nombre["manual.md"]["repo"] is None
+    assert por_nombre["manual.md"]["path"] is None
+    assert por_nombre["manual.md"]["commitSha"] is None
+
     # Segundo sync sin cambios en GitHub -> modo sin_cambios y solo 1 pedido (/branches/main).
     fake.pedidos.clear()
     segundo = client_integracion.post(

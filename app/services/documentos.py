@@ -29,6 +29,9 @@ class DocumentoListado:
     filename: str
     file_hash: str
     source: str
+    repo: str | None
+    path: str | None
+    commit_sha: str | None
     chunks_count: int
     created_at: datetime
 
@@ -42,6 +45,9 @@ def listar_documentos(db: Session, cliente_id: str) -> list[DocumentoListado]:
             Document.filename,
             Document.file_hash,
             Document.source,
+            Document.repo,
+            Document.path,
+            Document.commit_sha,
             cantidad_chunks,
             Document.created_at,
         )
@@ -56,8 +62,11 @@ def listar_documentos(db: Session, cliente_id: str) -> list[DocumentoListado]:
             filename=fila[1],
             file_hash=fila[2],
             source=fila[3],
-            chunks_count=fila[4],
-            created_at=fila[5],
+            repo=fila[4],
+            path=fila[5],
+            commit_sha=fila[6],
+            chunks_count=fila[7],
+            created_at=fila[8],
         )
         for fila in db.execute(consulta).all()
     ]
