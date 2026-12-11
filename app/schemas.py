@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
@@ -90,3 +91,42 @@ class RepoResumen(BaseModel):
     documentsCount: int
     lastCommitSha: str | None
     lastSyncAt: datetime | None
+
+
+class RepoSyncRequest(BaseModel):
+    """Body JSON de POST /api/repos/sync."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    repo: StrictStr
+
+    @field_validator("repo")
+    @classmethod
+    def validar_repo_no_vacio(cls, valor: str) -> str:
+        limpio = valor.strip()
+        if not limpio:
+            raise ValueError("El repositorio no puede estar vacío.")
+        return limpio
+
+
+class ErrorArchivoSync(BaseModel):
+    """Detalle de un error puntual por archivo durante una sincronización."""
+
+    path: str
+    motivo: str
+
+
+class RepoSyncResponse(BaseModel):
+    """Respuesta de POST /api/repos/sync."""
+
+    repo: str
+    branch: str
+    folder: str | None
+    commitSha: str
+    mode: Literal["sin_cambios", "compare", "completo"]
+    nuevos: int
+    actualizados: int
+    sinCambios: int
+    borrados: int
+    erroresCount: int
+    errores: list[ErrorArchivoSync]
