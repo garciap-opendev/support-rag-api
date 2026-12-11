@@ -142,6 +142,8 @@ class Settings(BaseSettings):
     github_token: SecretStr | None = None
     github_api_url: str = "https://api.github.com"
     github_timeout_segundos: float = 15
+    # Precarga el modelo de embeddings al arrancar la API (false para arrancar más rápido con --reload).
+    precargar_modelo: bool = True
 
     @field_validator("evidencia_backend")
     @classmethod

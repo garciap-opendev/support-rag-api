@@ -90,6 +90,7 @@ Copy-Item .env.example .env
    - `JWT_ALGORITHM` (`HS256` por defecto): algoritmo simétrico usado para JWT
    - `GITHUB_TOKEN` (opcional, vacío por defecto): token de solo lectura de GitHub para la sincronización de repositorios; sin token GitHub limita a 60 pedidos por hora (con token, 5000) y es obligatorio para repos privados (`GITHUB_API_URL` y `GITHUB_TIMEOUT_SEGUNDOS` también son configurables)
    - `REPOS_POR_CLIENTE` (opcional, vacío por defecto `{}`): JSON en una sola línea que mapea cada `clienteId` a su lista de repositorios de GitHub (ver [Repositorios de GitHub por cliente (M2-15)](#repositorios-de-github-por-cliente-m2-15))
+   - `PRECARGAR_MODELO` (`true` por defecto): precarga el modelo de embeddings al arrancar la API; ponerlo en `false` para arrancar más rápido al desarrollar con `--reload`
 
 ## Levantar el proyecto
 
@@ -103,6 +104,10 @@ Esto iniciará PostgreSQL con `pgvector` en el puerto `5432` y la API FastAPI en
 
 > **Nota sobre el modelo de embeddings y el volumen de PostgreSQL:**
 > - El modelo definido en `EMBEDDING_MODEL` (`intfloat/multilingual-e5-small` por defecto) se descarga y precarga **durante el build de la imagen Docker** en `/opt/huggingface/hub` (`HF_HOME=/opt/huggingface`, `HF_HUB_CACHE=/opt/huggingface/hub`, `SENTENCE_TRANSFORMERS_HOME=/opt/huggingface/hub`, fuera de `/app` para no verse afectado por el volumen `.:/app`). De este modo, `docker compose up` arranca e ingesta documentos sin descargar el modelo en runtime.
+> - **Precarga al arrancar (`PRECARGAR_MODELO=true`):** durante el `lifespan` de arranque, la API carga el modelo en memoria, hace un encode de prueba y loguea cuánto tardó (por ejemplo, `Modelo de embeddings precargado (intfloat/multilingual-e5-small) en 7.4 s`). Mientras se carga, `/health` todavía no responde, pero el primer pedido (`POST /api/query` o `POST /api/documents`) ya no tarda de más.
+> - **Desarrollo con `--reload`:** como Docker Compose corre Uvicorn con `--reload`, cada cambio de código reinicia el proceso y vuelve a cargar el modelo. Para iterar más rápido, poné `PRECARGAR_MODELO=false` en `.env` (el modelo vuelve a cargarse de forma lazy en el primer pedido).
+> - **Modo offline (`HF_HUB_OFFLINE=1`):** el `Dockerfile` activa `HF_HUB_OFFLINE=1` después de descargar el modelo en el build, así en ejecución lee solo los archivos de la imagen sin ir a internet (`huggingface.co`). Si cambiás `EMBEDDING_MODEL`, tenés que reconstruir la imagen (`docker compose build api`).
+> - **Sync de GitHub en proceso aparte:** el comando `python -m app.services.github_sync` corre fuera del proceso de la API y carga su propio modelo cuando necesita generar embeddings.
 > - Las tablas e índices se crean automáticamente al iniciar la API (`Base.metadata.create_all`). Si ya tenías un volumen previo de PostgreSQL creado con un esquema anterior (por ejemplo otra dimensión de embeddings o sin las columnas `content`/`source`/`repo`/`path`/`commit_sha` ni el índice `HNSW`), ejecutá `docker compose down -v` antes de volver a levantar para recrear las tablas e índices desde cero.
 
 ### Esquema de base de datos

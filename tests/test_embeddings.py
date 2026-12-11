@@ -17,6 +17,7 @@ from app.services.embeddings import (
     format_passage_text,
     format_query_text,
     get_embedding_provider,
+    precargar_modelo,
 )
 from app.services.ingestion import IngestionError, ingest_pdf_document
 from app.services.pdf_extractor import PageText
@@ -59,12 +60,26 @@ def test_config_defaults_embeddings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("EMBEDDING_PROVIDER", raising=False)
     monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
     monkeypatch.delenv("EMBEDDING_DIMENSION", raising=False)
+    monkeypatch.delenv("PRECARGAR_MODELO", raising=False)
 
     cfg = Settings(_env_file=None)
 
     assert cfg.embedding_provider == "sentence-transformers"
     assert cfg.embedding_model == "intfloat/multilingual-e5-small"
     assert cfg.embedding_dimension == 384
+    assert cfg.precargar_modelo is True
+
+
+def test_config_precargar_modelo_false_desde_entorno(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PRECARGAR_MODELO=false desactiva la precarga en Settings."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://test:test@localhost:5432/test")
+    monkeypatch.setenv("PRECARGAR_MODELO", "false")
+
+    cfg = Settings(_env_file=None)
+
+    assert cfg.precargar_modelo is False
 
 
 def test_fake_provider_devuelve_dimension_384_y_vectores_normalizados() -> None:
@@ -452,3 +467,58 @@ def test_sentence_transformer_provider_embed_query_error_salida_invalida(
 
     with pytest.raises(EmbeddingError):
         provider.embed_query("Consulta de prueba")
+
+
+def test_precargar_modelo_con_fake_devuelve_none_sin_cargar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con EMBEDDING_PROVIDER=fake, precargar_modelo() devuelve None sin cargar nada."""
+    monkeypatch.setattr(settings, "embedding_provider", "fake")
+    mock_get_provider = MagicMock()
+    mock_load = MagicMock()
+    monkeypatch.setattr(
+        "app.services.embeddings.get_embedding_provider", mock_get_provider
+    )
+    monkeypatch.setattr(
+        "app.services.embeddings._load_sentence_transformer", mock_load
+    )
+
+    resultado = precargar_modelo()
+
+    assert resultado is None
+    mock_get_provider.assert_not_called()
+    mock_load.assert_not_called()
+
+
+def test_precargar_modelo_con_sentence_transformers_carga_una_vez_y_calienta(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con sentence-transformers, precargar_modelo() carga una sola vez, hace warmup y devuelve tiempo >= 0."""
+    _load_sentence_transformer.cache_clear()
+    load_calls: list[str] = []
+    stub_model = _StubSentenceTransformerModel(dimension=384)
+
+    def _fake_sentence_transformer(model_name: str) -> _StubSentenceTransformerModel:
+        load_calls.append(model_name)
+        return stub_model
+
+    fake_module = types.SimpleNamespace(SentenceTransformer=_fake_sentence_transformer)
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_module)
+    monkeypatch.setattr(settings, "embedding_provider", "sentence-transformers")
+    monkeypatch.setattr(settings, "embedding_model", "intfloat/multilingual-e5-small")
+    monkeypatch.setattr(settings, "embedding_dimension", 384)
+
+    try:
+        duracion = precargar_modelo()
+
+        assert isinstance(duracion, float)
+        assert duracion >= 0.0
+        assert load_calls == ["intfloat/multilingual-e5-small"]
+        assert stub_model.calls == [(["query: warmup"], True)]
+
+        # Una consulta posterior reutiliza el modelo ya cacheado sin recargarlo.
+        vector = get_embedding_provider().embed_query("consulta posterior")
+        assert len(vector) == 384
+        assert load_calls == ["intfloat/multilingual-e5-small"]
+    finally:
+        _load_sentence_transformer.cache_clear()
