@@ -48,8 +48,28 @@ def test_listar_devuelve_documentos_del_cliente(
 ) -> None:
     nuevo, viejo = uuid4(), uuid4()
     cliente_activo.execute.return_value.all.return_value = [
-        (nuevo, "nuevo.md", "b" * 64, "upload", 2, datetime(2026, 12, 2, tzinfo=UTC)),
-        (viejo, "viejo.pdf", "a" * 64, "upload", 5, datetime(2026, 12, 1, tzinfo=UTC)),
+        (
+            nuevo,
+            "nuevo.md",
+            "b" * 64,
+            "upload",
+            None,
+            None,
+            None,
+            2,
+            datetime(2026, 12, 2, tzinfo=UTC),
+        ),
+        (
+            viejo,
+            "viejo.pdf",
+            "a" * 64,
+            "upload",
+            None,
+            None,
+            None,
+            5,
+            datetime(2026, 12, 1, tzinfo=UTC),
+        ),
     ]
 
     respuesta = client.get("/api/documents", headers=auth_headers(" omint "))
@@ -62,10 +82,72 @@ def test_listar_devuelve_documentos_del_cliente(
         "filename": "nuevo.md",
         "fileHash": "b" * 64,
         "source": "upload",
+        "repo": None,
+        "path": None,
+        "commitSha": None,
         "chunksCount": 2,
         "createdAt": "2026-12-02T00:00:00Z",
     }
     cliente_activo.get.assert_called_once_with(Cliente, "omint")
+
+
+def test_listar_incluye_repo_path_y_commit_sha_para_github_y_null_para_upload(
+    client: TestClient, auth_headers, cliente_activo: MagicMock
+) -> None:
+    doc_gh, doc_up = uuid4(), uuid4()
+    sha = "a" * 40
+    cliente_activo.execute.return_value.all.return_value = [
+        (
+            doc_gh,
+            "guia.md",
+            "c" * 64,
+            "github",
+            "Andony0103/rag-docs",
+            "docs/guia.md",
+            sha,
+            3,
+            datetime(2026, 12, 3, tzinfo=UTC),
+        ),
+        (
+            doc_up,
+            "manual.pdf",
+            "d" * 64,
+            "upload",
+            None,
+            None,
+            None,
+            4,
+            datetime(2026, 12, 2, tzinfo=UTC),
+        ),
+    ]
+
+    respuesta = client.get("/api/documents", headers=auth_headers("omint"))
+
+    assert respuesta.status_code == 200
+    assert respuesta.json() == [
+        {
+            "id": str(doc_gh),
+            "filename": "guia.md",
+            "fileHash": "c" * 64,
+            "source": "github",
+            "repo": "Andony0103/rag-docs",
+            "path": "docs/guia.md",
+            "commitSha": sha,
+            "chunksCount": 3,
+            "createdAt": "2026-12-03T00:00:00Z",
+        },
+        {
+            "id": str(doc_up),
+            "filename": "manual.pdf",
+            "fileHash": "d" * 64,
+            "source": "upload",
+            "repo": None,
+            "path": None,
+            "commitSha": None,
+            "chunksCount": 4,
+            "createdAt": "2026-12-02T00:00:00Z",
+        },
+    ]
 
 
 def test_listar_consulta_filtra_por_cliente_ordena_y_no_trae_content(

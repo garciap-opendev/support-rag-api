@@ -1118,7 +1118,7 @@
                   "pm.test(\"Es una lista con los campos esperados y sin content\", function () {",
                   "    pm.expect(lista).to.be.an(\"array\").and.not.empty;",
                   "    lista.forEach(function (doc) {",
-                  "        pm.expect(Object.keys(doc).sort()).to.eql([\"chunksCount\", \"createdAt\", \"fileHash\", \"filename\", \"id\", \"source\"]);",
+                  "        pm.expect(Object.keys(doc).sort()).to.eql([\"chunksCount\", \"commitSha\", \"createdAt\", \"fileHash\", \"filename\", \"id\", \"path\", \"repo\", \"source\"]);",
                   "    });",
                   "});",
                   "",
@@ -1826,7 +1826,7 @@
     },
     {
       "name": "Repos",
-      "description": "Listado de repositorios de GitHub configurados por cliente (`GET /api/repos`, M2-15), autenticado con Bearer Token (`{{token}}`).",
+      "description": "Listado (`GET /api/repos`, M2-15) y sincronización manual (`POST /api/repos/sync`, M2-18) de repositorios de GitHub configurados por cliente, autenticados con Bearer Token (`{{token}}`).",
       "item": [
         {
           "name": "Listar repos del cliente (200)",
@@ -1918,6 +1918,219 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Sync repo del cliente (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Resumen camelCase con campos esperados, mode válido y erroresCount consistente\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([",
+                  "        \"actualizados\",",
+                  "        \"borrados\",",
+                  "        \"branch\",",
+                  "        \"commitSha\",",
+                  "        \"errores\",",
+                  "        \"erroresCount\",",
+                  "        \"folder\",",
+                  "        \"mode\",",
+                  "        \"nuevos\",",
+                  "        \"repo\",",
+                  "        \"sinCambios\"",
+                  "    ]);",
+                  "    pm.expect(cuerpo.mode).to.be.oneOf([\"sin_cambios\", \"compare\", \"completo\"]);",
+                  "    pm.expect(cuerpo.errores).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.erroresCount).to.eql(cuerpo.errores.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sincroniza el repositorio `{{repoSync}}` configurado para `{{clienteId}}`. **Importante:** este caso depende de tener un repo real configurado en `REPOS_POR_CLIENTE` en `.env` y el mismo `owner/nombre` en la variable `repoSync` del environment. Si `repoSync` no está configurado, este request falla y es esperable.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repo\": \"{{repoSync}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repos/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos",
+                "sync"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sync repo no configurado (404 REPO_NOT_FOUND)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error REPO_NOT_FOUND\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"REPO_NOT_FOUND\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Solicita sincronizar un repositorio que no está configurado para el cliente autenticado.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repo\": \"no-existe/no-existe\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repos/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos",
+                "sync"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sync sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `POST /api/repos/sync` sin header `Authorization`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repo\": \"owner/nombre\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repos/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos",
+                "sync"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sync body inválido (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía un campo extra (`rama`) no permitido en el body JSON de `POST /api/repos/sync` (`extra=\"forbid\"`).",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repo\": \"x/y\",\n  \"rama\": \"main\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repos/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos",
+                "sync"
+              ]
+            }
+          },
+          "response": []
         }
       ]
     }
@@ -1938,6 +2151,10 @@
     {
       "key": "documentIdPdf",
       "value": ""
+    },
+    {
+      "key": "repoSync",
+      "value": "owner/nombre"
     }
   ]
 }

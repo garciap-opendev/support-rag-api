@@ -33,6 +33,9 @@ def listar(
             filename=doc.filename,
             fileHash=doc.file_hash,
             source=doc.source,
+            repo=doc.repo,
+            path=doc.path,
+            commitSha=doc.commit_sha,
             chunksCount=doc.chunks_count,
             createdAt=doc.created_at,
         )
