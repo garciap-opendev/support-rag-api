@@ -31,6 +31,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
 - [Actualizar documentos (`PUT /api/documents/{id}`)](#actualizar-documentos-put-apidocumentsid)
 - [Ingesta de documentos de repositorios (servicio interno, M2-16)](#ingesta-de-documentos-de-repositorios-servicio-interno-m2-16)
 - [Sincronización de repos de GitHub (servicio, M2-17)](#sincronización-de-repos-de-github-servicio-m2-17)
+- [Sincronizar un repo desde la API (M2-18)](#sincronizar-un-repo-desde-la-api-m2-18)
 - [Búsqueda vectorial](#búsqueda-vectorial)
   - [Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)](#evaluación-de-búsqueda-hitk-y-mrr-m2-08)
 - [Consulta (`POST /api/query`)](#consulta-post-apiquery)
@@ -107,7 +108,7 @@ Esto iniciará PostgreSQL con `pgvector` en el puerto `5432` y la API FastAPI en
 > - **Precarga al arrancar (`PRECARGAR_MODELO=true`):** durante el `lifespan` de arranque, la API carga el modelo en memoria, hace un encode de prueba y loguea cuánto tardó (por ejemplo, `Modelo de embeddings precargado (intfloat/multilingual-e5-small) en 7.4 s`). Mientras se carga, `/health` todavía no responde, pero el primer pedido (`POST /api/query` o `POST /api/documents`) ya no tarda de más.
 > - **Desarrollo con `--reload`:** como Docker Compose corre Uvicorn con `--reload`, cada cambio de código reinicia el proceso y vuelve a cargar el modelo. Para iterar más rápido, poné `PRECARGAR_MODELO=false` en `.env` (el modelo vuelve a cargarse de forma lazy en el primer pedido).
 > - **Modo offline (`HF_HUB_OFFLINE=1`):** el `Dockerfile` activa `HF_HUB_OFFLINE=1` después de descargar el modelo en el build, así en ejecución lee solo los archivos de la imagen sin ir a internet (`huggingface.co`). Si cambiás `EMBEDDING_MODEL`, tenés que reconstruir la imagen (`docker compose build api`).
-> - **Sync de GitHub en proceso aparte:** el comando `python -m app.services.github_sync` corre fuera del proceso de la API y carga su propio modelo cuando necesita generar embeddings.
+> - **Sync de GitHub (endpoint vs. CLI):** al sincronizar por `POST /api/repos/sync`, el proceso corre dentro de la API y reutiliza el modelo precargado en memoria; el comando CLI `python -m app.services.github_sync` sigue corriendo en un proceso aparte y carga su propio modelo cuando necesita generar embeddings.
 > - Las tablas e índices se crean automáticamente al iniciar la API (`Base.metadata.create_all`). Si ya tenías un volumen previo de PostgreSQL creado con un esquema anterior (por ejemplo otra dimensión de embeddings o sin las columnas `content`/`source`/`repo`/`path`/`commit_sha` ni el índice `HNSW`), ejecutá `docker compose down -v` antes de volver a levantar para recrear las tablas e índices desde cero.
 
 ### Esquema de base de datos
@@ -141,7 +142,7 @@ Puedes verificar que la API y la base de datos responden consultando:
 
 ## Autenticación
 
-Todos los endpoints de documentos y consulta (`POST /api/documents`, `PUT /api/documents/{id}`, `GET /api/documents`, `DELETE /api/documents/{id}` y `POST /api/query`) requieren un JWT en el header `Authorization`:
+Todos los endpoints de documentos, consulta y repositorios (`POST /api/documents`, `PUT /api/documents/{id}`, `GET /api/documents`, `DELETE /api/documents/{id}`, `POST /api/query`, `GET /api/repos` y `POST /api/repos/sync`) requieren un JWT en el header `Authorization`:
 
 ```http
 Authorization: Bearer <token>
@@ -376,7 +377,7 @@ $s = (Select-String '^JWT_SECRET=' .env).Line.Split('=',2)[1]
 npx newman run postman/support-rag-api.postman_collection.json -e postman/local.postman_environment.json --env-var "jwtSecret=$s"
 ```
 
-Cubre CO-01 a CO-04, CO-06 a CO-08, CO-09 con `grande.pdf`, CO-10, CO-12 (sin el conteo de chunks) y CO-13 a CO-16, con las salvedades de "(parcial)". Quedan solo manuales CO-05, CO-09 con `justo12.pdf` y CO-11. La colección borra y vuelve a subir el `chico.pdf` de `omint`, así que conviene correrla después de los casos manuales o sobre una base limpia.
+Cubre CO-01 a CO-04, CO-06 a CO-08, CO-09 con `grande.pdf`, CO-10, CO-12 (sin el conteo de chunks) y CO-13 a CO-16, con las salvedades de "(parcial)". Quedan solo manuales CO-05, CO-09 con `justo12.pdf` y CO-11. La colección borra y vuelve a subir el `chico.pdf` de `omint`, así que conviene correrla después de los casos manuales o sobre una base limpia. En la carpeta **Repos**, el caso `Sync repo del cliente (200)` requiere tener un repo real en `REPOS_POR_CLIENTE` y pasar `--env-var "repoSync=owner/nombre"` (si no está configurado, ese caso falla y es esperable).
 
 ### Casos de oro pendientes
 
@@ -393,7 +394,7 @@ El set de preguntas de Omint para evaluar la búsqueda y el clasificador Nivel 1
 
 El `clienteId` se obtiene siempre del header `Authorization: Bearer <token>` en un único lugar (`app/api/cliente_actual.py`): si el token falta, es inválido o está vencido responde `401` (`TOKEN_MISSING`, `TOKEN_INVALID` o `TOKEN_EXPIRED` con `WWW-Authenticate: Bearer`); si el cliente no existe o está inactivo responde `400 UNKNOWN_CLIENT`.
 
-- `GET /api/documents` (con `Authorization: Bearer <token>`) devuelve **200** con los documentos del cliente, del más nuevo al más viejo, sin el texto completo ni los embeddings. Si no tiene ninguno, devuelve `[]`.
+- `GET /api/documents` (con `Authorization: Bearer <token>`) devuelve **200** con los documentos del cliente, del más nuevo al más viejo, sin el texto completo ni los embeddings. Incluye `repo`, `path` y `commitSha` (`null` en documentos subidos manualmente con `source: "upload"`, poblados en documentos sincronizados con `source: "github"`). Si no tiene ninguno, devuelve `[]`.
   ```json
   [
     {
@@ -401,6 +402,9 @@ El `clienteId` se obtiene siempre del header `Authorization: Bearer <token>` en 
       "filename": "manual.pdf",
       "fileHash": "sha256-del-archivo",
       "source": "upload",
+      "repo": null,
+      "path": null,
+      "commitSha": null,
       "chunksCount": 3,
       "createdAt": "2026-12-02T12:00:00Z"
     }
@@ -471,7 +475,7 @@ docker compose exec api python -m app.services.github_sync omint owner/repo main
 
 (El argumento `carpeta` es opcional; imprime el `ResumenSync` en JSON legible y devuelve código de salida `1` si el cliente no existe/está inactivo o ante `GitHubError` / `SyncEnCursoError`.)
 
-Este servicio todavía no tiene endpoint HTTP: el endpoint manual de sincronización se expone en **M2-18**.
+El endpoint HTTP para disparar esta sincronización de forma manual está documentado en [Sincronizar un repo desde la API (M2-18)](#sincronizar-un-repo-desde-la-api-m2-18).
 
 ### Probar con un repo real
 
@@ -520,6 +524,73 @@ Este servicio todavía no tiene endpoint HTTP: el endpoint manual de sincronizac
 - **`GET /api/repos` devuelve `[]`:** `REPOS_POR_CLIENTE` no está en `.env`, no se recreó el contenedor, o el token es de otro cliente. Para ver lo que lee la API: `docker compose exec api python -c "from app.config import settings; print(settings.repos_por_cliente)"`.
 - **`GitHub respondió 403: límite de pedidos alcanzado`:** sin token hay 60 pedidos por hora (un sync completo usa uno por archivo, más dos). Configurar `GITHUB_TOKEN`.
 - **Logs de `huggingface.co` (404, aviso de `HF_TOKEN`):** son chequeos de la librería al cargar el modelo (que ya viene en la imagen); no afectan.
+
+## Sincronizar un repo desde la API (M2-18)
+
+Permite disparar manualmente la sincronización de un repositorio de GitHub configurado para el cliente autenticado (`POST /api/repos/sync`), reutilizando el servicio `sincronizar_repo` (M2-17) y el modelo de embeddings ya precargado en la API.
+
+- El cliente se toma siempre del JWT (`Authorization: Bearer <token>`).
+- La `rama` y la `carpeta` se leen desde `REPOS_POR_CLIENTE` para ese cliente (no se aceptan en el body); el nombre del repositorio se busca sin distinguir mayúsculas y se sincroniza usando el nombre exacto configurado.
+- El endpoint corre de forma síncrona en el threadpool de FastAPI porque el sync realiza llamadas a GitHub y calcula embeddings.
+
+### Request
+
+```http
+POST /api/repos/sync
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"repo": "Andony0103/rag-docs"}
+```
+
+- `repo` *(obligatorio, string)*: se recorta con `strip()`. Si falta, no es string, queda vacío o llegan campos extra (`rama`, `carpeta`, `clienteId`, etc.) → **422 `VALIDATION_ERROR`**.
+
+Ejemplo en PowerShell (con `$TOKEN` generado como en [Autenticación](#autenticación)):
+
+```powershell
+curl.exe -si -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"repo":"owner/nombre"}' http://localhost:8000/api/repos/sync
+```
+
+### Response (`200 OK`)
+
+```json
+{
+  "repo": "Andony0103/rag-docs",
+  "branch": "main",
+  "folder": "docs",
+  "commitSha": "abc123...",
+  "mode": "compare",
+  "nuevos": 1,
+  "actualizados": 2,
+  "sinCambios": 0,
+  "borrados": 1,
+  "erroresCount": 1,
+  "errores": [
+    {
+      "path": "docs/vacio.md",
+      "motivo": "El archivo .md no contiene texto."
+    }
+  ]
+}
+```
+
+- `mode`: `"sin_cambios"`, `"compare"` o `"completo"`.
+- `folder`: carpeta configurada en `REPOS_POR_CLIENTE` o `null` si se sincroniza todo el repo.
+- Si hubo errores puntuales en algún archivo, igual responde **200 OK** porque la sincronización terminó y el detalle queda en `errores` (`erroresCount` coincide con `errores.length`).
+
+### Errores posibles
+
+| Status | Código | Cuándo pasa |
+| --- | --- | --- |
+| `401` | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | Falta el header `Authorization: Bearer <token>`, el token es inválido o está vencido. |
+| `400` | `UNKNOWN_CLIENT` | El `clienteId` del token no existe o está inactivo. |
+| `404` | `REPO_NOT_FOUND` | El repo no está configurado para ese cliente o está inactivo (no revela si existe para otro cliente). |
+| `409` | `SYNC_IN_PROGRESS` | Ya hay otra sincronización en curso para ese cliente y repositorio (advisory lock de PostgreSQL). |
+| `502` | `GITHUB_UNAVAILABLE` | Error al comunicarse con GitHub (401/403/404/429/5xx, timeout o error de red); el mensaje nunca expone `GITHUB_TOKEN`. |
+| `422` | `VALIDATION_ERROR` | Falta `repo`, está vacío/solo espacios, tipo inválido o incluye campos extra. |
+| `500` | `INTERNAL_ERROR` | Error inesperado del servidor; el detalle va solo al log. |
+
+Cada pedido emite una línea de log sin token ni JWT: `Sync manual clienteId=<id> repo=<repo> status=<status> modo=<modo|-> duracion_ms=<ms>`.
 
 ## Búsqueda vectorial
 
@@ -884,11 +955,14 @@ Los 500 nunca exponen el detalle interno: devuelven un mensaje genérico y el er
 | `FORBIDDEN` | 403 | Reservado para permisos sobre recursos. |
 | `NOT_FOUND` | 404 | La ruta no existe. |
 | `DOCUMENT_NOT_FOUND` | 404 | `PUT /api/documents/{id}` o `DELETE /api/documents/{id}`: el documento no existe o es de otro cliente. |
+| `REPO_NOT_FOUND` | 404 | `POST /api/repos/sync`: el repositorio no está configurado o está inactivo para el cliente del token. |
 | `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |
 | `DUPLICATE_DOCUMENT` | 409 | `PUT /api/documents/{id}`: el contenido enviado ya está indexado en otro upload del mismo cliente. |
+| `SYNC_IN_PROGRESS` | 409 | `POST /api/repos/sync`: ya hay una sincronización en curso para ese cliente y repositorio. |
 | `FILE_TOO_LARGE` | 413 | El archivo supera MAX_UPLOAD_MB (12 MB por defecto). |
 | `VALIDATION_ERROR` | 422 | Los datos no pasan la validación de FastAPI; el mensaje indica qué campo falló. |
 | `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
+| `GITHUB_UNAVAILABLE` | 502 | `POST /api/repos/sync`: fallo al consultar la API de GitHub (timeout, red, límite de pedidos o error HTTP). |
 
 ## Postman
 
@@ -896,8 +970,10 @@ La colección del proyecto está en `postman/support-rag-api.postman_collection.
 
 - El pedido **Consulta / Pregunta demasiado larga (400 QUERY_TOO_LONG)** arma una pregunta de 1001 caracteres en su script *Pre-request* asumiendo el valor por defecto `MAX_QUERY_CHARS=1000`; si cambiás `MAX_QUERY_CHARS` en tu `.env` a un valor mayor, ese caso falla.
 
+- La carpeta **Repos** incluye `GET /api/repos` (200 y 401) y `POST /api/repos/sync` (200, 404 `REPO_NOT_FOUND`, 401 `TOKEN_MISSING` y 422 `VALIDATION_ERROR`). El caso **Repos / Sync repo del cliente (200)** depende de tener un repositorio real configurado en `REPOS_POR_CLIENTE` en `.env` y el mismo valor en la variable `repoSync` del environment; si `repoSync` no está configurado, ese request falla y es esperable.
+
 - Autenticación a nivel colección: **Bearer Token** con `{{token}}` (`/health`, 404 y 405 usan `No Auth`). Un script *Pre-request* a nivel colección firma con `CryptoJS` (HS256) los tokens necesarios (`token`, `tokenAlterado`, `tokenExpirado`, `tokenClienteDesconocido`) cuando `jwtSecret` está cargado en el environment local.
-- Variables: `baseUrl` (`http://localhost:8000`), `clienteId` (`omint`), `jwtSecret` y `token`. En `postman/local.postman_environment.json` tanto `jwtSecret` como `token` están vacíos: nunca se versionan secretos ni tokens reales.
+- Variables: `baseUrl` (`http://localhost:8000`), `clienteId` (`omint`), `jwtSecret`, `token` y `repoSync` (`owner/nombre` de ejemplo). En `postman/local.postman_environment.json` tanto `jwtSecret` como `token` están vacíos: nunca se versionan secretos ni tokens reales.
 - Archivos de prueba: `postman/archivos/` (PDF con texto, PDF sin texto, `.md`, `.txt` y un archivo vacío). Las rutas son relativas a la raíz del repo.
 - El archivo de 13 MB para los casos de 413 y de 13 MB sin token **no se versiona**. Generarlo desde la raíz del repo antes de correr la colección:
 
@@ -926,7 +1002,7 @@ npx newman run postman/support-rag-api.postman_collection.json -e postman/local.
 
 ## Clientes
 
-Todos los endpoints protegidos (`POST`, `PUT`, `GET`, `DELETE /api/documents` y `POST /api/query`) validan que el `clienteId` del token exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responden 400 `UNKNOWN_CLIENT` y no guardan ni modifican nada. `documents.client_id` tiene clave foránea a `clientes.id`.
+Todos los endpoints protegidos (`POST`, `PUT`, `GET`, `DELETE /api/documents`, `POST /api/query`, `GET /api/repos` y `POST /api/repos/sync`) validan que el `clienteId` del token exista en la tabla `clientes` (`id`, `nombre`, `activo`, `created_at`) y esté activo; si no, responden 400 `UNKNOWN_CLIENT` y no guardan ni modifican nada. `documents.client_id` tiene clave foránea a `clientes.id`.
 
 - La tabla se crea sola al levantar la API y se carga el cliente `omint` (`OMINT`, activo). La carga es idempotente: levantar varias veces no lo duplica.
 - No hay endpoints para administrar clientes. Para agregar uno a mano:
