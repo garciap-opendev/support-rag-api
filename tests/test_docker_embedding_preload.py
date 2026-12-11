@@ -48,6 +48,20 @@ def test_dockerfile_precarga_modelo_por_defecto_antes_de_copy_app() -> None:
     assert pip_install_pos < preload_pos < copy_app_pos
 
 
+def test_dockerfile_activa_hf_hub_offline_despues_de_descargar_modelo() -> None:
+    """Dockerfile define HF_HUB_OFFLINE=1 después de descargar el modelo para no consultar huggingface.co en runtime."""
+    dockerfile = DOCKERFILE_PATH.read_text(encoding="utf-8")
+
+    assert _extract_dockerfile_env(dockerfile, "HF_HUB_OFFLINE") == "1"
+
+    preload_pos = dockerfile.find("SentenceTransformer(os.environ['EMBEDDING_MODEL'])")
+    offline_pos = dockerfile.find("HF_HUB_OFFLINE=1")
+
+    assert preload_pos != -1
+    assert offline_pos != -1
+    assert preload_pos < offline_pos
+
+
 def test_docker_compose_propaga_arg_embedding_model_y_no_pisa_cache() -> None:
     """docker-compose.yml pasa EMBEDDING_MODEL al build sin montar volúmenes sobre el caché."""
     compose = DOCKER_COMPOSE_PATH.read_text(encoding="utf-8")

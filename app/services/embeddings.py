@@ -3,6 +3,7 @@ from functools import lru_cache
 import hashlib
 import math
 import random
+import time
 from typing import Any
 
 from app.config import settings
@@ -206,3 +207,19 @@ def get_embedding_provider() -> EmbeddingProvider:
     raise EmbeddingError(
         f"Proveedor de embeddings no soportado: {settings.embedding_provider}"
     )
+
+
+def precargar_modelo() -> float | None:
+    """Precarga el modelo de embeddings en caché y ejecuta un encode de prueba.
+
+    Si el proveedor es 'fake', no hace nada y devuelve None.
+    En caso contrario, devuelve los segundos que tardó la carga + warmup.
+    """
+    provider_name = settings.embedding_provider.strip().lower()
+    if provider_name == "fake":
+        return None
+
+    inicio = time.perf_counter()
+    provider = get_embedding_provider()
+    provider.embed_query("warmup")
+    return time.perf_counter() - inicio

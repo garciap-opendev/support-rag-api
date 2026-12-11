@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import logging
@@ -15,6 +16,7 @@ from app.api.documents import router as documents_router
 from app.api.repos import router as repos_router
 from app.config import settings
 from app.database import SessionLocal, get_db, init_db
+from app.services.embeddings import precargar_modelo
 from app.services.repositorios import advertir_clientes_desconocidos
 from app.errors import (
     ApiError,
@@ -30,6 +32,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -42,6 +45,34 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
             advertir_clientes_desconocidos(db)
         finally:
             db.close()
+
+    if not settings.precargar_modelo:
+        logger.info(
+            "No se precarga el modelo de embeddings porque PRECARGAR_MODELO=false."
+        )
+    else:
+        try:
+            segundos = await asyncio.to_thread(precargar_modelo)
+        except Exception as exc:
+            logger.error(
+                "No se pudo precargar el modelo de embeddings (%s): %s. "
+                "La API arranca igual y reintentará al primer pedido.",
+                settings.embedding_model,
+                exc,
+            )
+        else:
+            if segundos is None:
+                logger.info(
+                    "No se precarga el modelo de embeddings porque EMBEDDING_PROVIDER=%s.",
+                    settings.embedding_provider,
+                )
+            else:
+                logger.info(
+                    "Modelo de embeddings precargado (%s) en %.1f s",
+                    settings.embedding_model,
+                    segundos,
+                )
+
     yield
 
 

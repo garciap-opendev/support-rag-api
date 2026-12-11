@@ -16,6 +16,8 @@ ARG EMBEDDING_MODEL=intfloat/multilingual-e5-small
 RUN mkdir -p "${HF_HUB_CACHE}" \
     && python -c "import os; from sentence_transformers import SentenceTransformer; SentenceTransformer(os.environ['EMBEDDING_MODEL'])"
 
+ENV HF_HUB_OFFLINE=1
+
 COPY . .
 
 EXPOSE 8000
