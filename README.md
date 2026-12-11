@@ -375,11 +375,12 @@ Cubre CO-01 a CO-04, CO-06 a CO-08, CO-09 con `grande.pdf`, CO-10, CO-12 (sin el
 
 ### Casos de oro pendientes
 
-El endpoint `POST /api/query` ya está disponible; los casos de oro completos de consulta (y su evaluación con clasificación Nivel 1 / Nivel 2) se completan en M2-22:
+El endpoint `POST /api/query` ya está disponible con evaluación de evidencia suficiente (M2-10); los casos de oro completos de consulta (incluido el filtro por `repos`) se completan en M2-22:
 
 | Caso | Cómo se corre | Resultado esperado |
 |---|---|---|
-| `POST /api/query` con una pregunta como "¿Cómo registro un débito?" | `[IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Cómo registro un débito?", "k": 3}')` y `curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query` | 200 OK; devuelve hasta 3 chunks del documento esperado (`05-alertas-y-debitos.md` / `Manual_OMINT_Auditor.pdf`) ordenados por `score` descendente |
+| `POST /api/query` con evidencia suficiente (`"¿Cómo registro un débito?"`) | `[IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Cómo registro un débito?", "k": 5}')` y `curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query` | 200 OK; `sufficientEvidence: true`, `reason: "score_suficiente"`, `bestScore >= threshold` (`0.865`), `message: "Se encontró evidencia suficiente en la documentación."`, y hasta 5 chunks del documento esperado (`05-alertas-y-debitos.md` / `Manual_OMINT_Auditor.pdf`) ordenados por `score` descendente |
+| `POST /api/query` sin evidencia / fuera de tema (`"¿Quién ganó el mundial de fútbol 2022?"`) | `[IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Quién ganó el mundial de fútbol 2022?", "k": 5}')` y `curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query` | 200 OK (con `EMBEDDING_PROVIDER=sentence-transformers`); `sufficientEvidence: false`, `reason: "score_bajo_umbral"`, `bestScore < threshold`, `message: "No se encontró evidencia suficiente en la documentación para responder la pregunta."`, y `results` sigue trayendo los fragmentos revisados |
 
 El set de preguntas de Omint para evaluar la búsqueda y el clasificador Nivel 1 / Nivel 2, y cómo validarlo, está en [`eval/README.md`](eval/README.md). El informe comparativo del spike de Laya frente al baseline por umbral (M2-11) está en [`docs/spike-laya.md`](docs/spike-laya.md).
 
@@ -562,7 +563,7 @@ También acepta variables de entorno (`CHUNK_SIZE` / `CHUNK_OVERLAP`), flags ind
 
 ## Consulta (`POST /api/query`)
 
-Recibe una pregunta del cliente autenticado y devuelve los fragmentos más similares de sus documentos indexados (sin clasificación Nivel 1 / Nivel 2 ni filtro por `repos` todavía).
+Recibe una pregunta del cliente autenticado, devuelve los fragmentos más similares de sus documentos indexados e informa si la evidencia recuperada alcanza para responder (todavía sin filtro por `repos`).
 
 **Por qué es `POST` y no `GET`:** con `GET /api/query?q=...`, la pregunta queda en la URL y `uvicorn` la escribe en su log de acceso (`docker compose logs api`). Enviarla en el body JSON de un `POST` evita exponer el texto de las consultas en URLs, proxies y logs de acceso.
 
@@ -593,12 +594,17 @@ curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicat
 ```json
 {
   "question": "¿Cómo registro un débito?",
-  "k": 3,
-  "resultsCount": 2,
+  "k": 5,
+  "sufficientEvidence": true,
+  "bestScore": 0.8977,
+  "threshold": 0.865,
+  "reason": "score_suficiente",
+  "message": "Se encontró evidencia suficiente en la documentación.",
+  "resultsCount": 5,
   "results": [
     {
       "content": "Para registrar un débito ingrese a la pestaña Débitos…",
-      "score": 0.8731,
+      "score": 0.8977,
       "documentId": "3f2a…",
       "filename": "Manual_OMINT_Auditor.pdf",
       "source": "upload",
@@ -611,9 +617,16 @@ curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicat
 }
 ```
 
-- `question` devuelve la pregunta ya sin espacios en los extremos.
-- `score` se redondea a 4 decimales y `results` llega ordenado de mayor a menor `score`.
-- Si el cliente no tiene documentos indexados, responde **200** con `"results": []` y `"resultsCount": 0`.
+- `question`: pregunta ya sin espacios en los extremos.
+- `sufficientEvidence` (`bool`): `true` si la evidencia recuperada alcanza según el evaluador configurado (`EVIDENCIA_BACKEND`), `false` en caso contrario.
+- `bestScore` (`float | null`): mayor `score` entre los fragmentos recuperados, redondeado a 4 decimales (`null` cuando no hay resultados). La decisión se toma con el score sin redondear, por lo que en casos límite `bestScore` redondeado puede coincidir con `threshold` aun con `sufficientEvidence: false` (por ejemplo, `0.86496` se muestra como `0.865` pero es menor que `0.865`).
+- `threshold` (`float | null`): umbral aplicado (`UMBRAL_EVIDENCIA`, `0.865` por defecto), o `null` con `EVIDENCIA_BACKEND=desactivado`.
+- `reason` (`string`): motivo de la decisión (`"score_suficiente"`, `"score_bajo_umbral"`, `"sin_resultados"` o `"evaluacion_desactivada"`).
+- `message` (`string`): mensaje legible según `reason`:
+  - `score_suficiente` / `evaluacion_desactivada` → `"Se encontró evidencia suficiente en la documentación."`
+  - `score_bajo_umbral` → `"No se encontró evidencia suficiente en la documentación para responder la pregunta."`
+  - `sin_resultados` → `"No hay documentos indexados para responder la pregunta."`
+- `results`: siempre se devuelve completo con los hasta `k` fragmentos recuperados ordenados de mayor a menor `score` (redondeado a 4 decimales), **también cuando falta evidencia** (no se filtra por umbral: son las fuentes revisadas). Si el cliente no tiene documentos indexados, responde **200** con `"sufficientEvidence": false`, `"bestScore": null`, `"reason": "sin_resultados"`, `"resultsCount": 0` y `"results": []`.
 
 ### Errores posibles
 
@@ -626,10 +639,10 @@ curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicat
 
 ### Log de consulta
 
-Cada consulta respondida (`200` en nivel `INFO` y `400 QUERY_TOO_LONG` en nivel `WARNING`) emite una línea en el logger `app.api.consulta` **sin el texto de la pregunta** (`mejor_score=-` cuando no hay resultados):
+Cada consulta respondida (`200` en nivel `INFO` y `400 QUERY_TOO_LONG` en nivel `WARNING`) emite una línea en el logger `app.api.consulta` **sin el texto de la pregunta** (`mejor_score=-` cuando no hay resultados; `evidencia_suficiente=- motivo=-` en `400 QUERY_TOO_LONG`):
 
 ```text
-Consulta POST /api/query clienteId=omint largo_pregunta=26 k=5 resultados=5 mejor_score=0.8731 codigo=200 duracion_ms=41.27
+Consulta POST /api/query clienteId=omint largo_pregunta=26 k=5 resultados=5 mejor_score=0.8977 evidencia_suficiente=true motivo=score_suficiente codigo=200 duracion_ms=41.27
 ```
 
 ## Evidencia suficiente (M2-09)
@@ -640,7 +653,7 @@ El servicio `app/services/evidencia.py` (`get_evaluador_evidencia()`) recibe los
 - **Modo `EVIDENCIA_BACKEND=desactivado`:** pensado para tests y comparaciones; no aplica umbral (`umbral=None`) y considera suficiente cualquier lista con al menos un fragmento (`motivo="evaluacion_desactivada"`), aunque sin resultados sigue devolviendo `suficiente=False` (`motivo="sin_resultados"`).
 - **Por qué `0.865`:** ese umbral surge del spike comparativo de Laya frente al baseline por umbral ([`docs/spike-laya.md`](docs/spike-laya.md), M2-11) sobre el set de 116 preguntas de Omint con `intfloat/multilingual-e5-small` y chunking `500/100`. Si cambian el modelo de embeddings o el tamaño/solapamiento de chunks (por ejemplo, M2-08 observó mejor `hit@5` con `800/150`), hay que **volver a medir el umbral** ejecutando `python -m eval.baseline_umbral`.
 - **Proveedor `fake`:** con `EMBEDDING_PROVIDER=fake` los vectores son pseudoaleatorios y los `score` no reflejan similitud semántica, por lo que el umbral `0.865` no aplica.
-- **Alcance actual:** esta tarea crea únicamente el evaluador; todavía **no** modifica el endpoint ni la respuesta de `POST /api/query` (se conecta en **M2-10**).
+- **Alcance actual:** desde **M2-10**, esta decisión se evalúa en cada consulta de `POST /api/query` y se incluye en su respuesta (`sufficientEvidence`, `bestScore`, `threshold`, `reason`, `message`) y en sus logs (`evidencia_suficiente`, `motivo`).
 
 ## Repositorios de GitHub por cliente (M2-15)
 

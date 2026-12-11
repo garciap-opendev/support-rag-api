@@ -71,6 +71,11 @@ class ConsultaResponse(BaseModel):
 
     question: str
     k: int
+    sufficientEvidence: bool
+    bestScore: float | None
+    threshold: float | None
+    reason: str
+    message: str
     resultsCount: int
     results: list[ResultadoConsulta]
 
