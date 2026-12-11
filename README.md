@@ -34,6 +34,7 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
 - [Búsqueda vectorial](#búsqueda-vectorial)
   - [Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)](#evaluación-de-búsqueda-hitk-y-mrr-m2-08)
 - [Consulta (`POST /api/query`)](#consulta-post-apiquery)
+- [Página de prueba (`/ui`, M2-21)](#página-de-prueba-ui-m2-21)
 - [Evidencia suficiente (M2-09)](#evidencia-suficiente-m2-09)
 - [Repositorios de GitHub por cliente (M2-15)](#repositorios-de-github-por-cliente-m2-15)
 - [Métricas de base de datos](#métricas-de-base-de-datos)
@@ -91,6 +92,7 @@ Copy-Item .env.example .env
    - `GITHUB_TOKEN` (opcional, vacío por defecto): token de solo lectura de GitHub para la sincronización de repositorios; sin token GitHub limita a 60 pedidos por hora (con token, 5000) y es obligatorio para repos privados (`GITHUB_API_URL` y `GITHUB_TIMEOUT_SEGUNDOS` también son configurables)
    - `REPOS_POR_CLIENTE` (opcional, vacío por defecto `{}`): JSON en una sola línea que mapea cada `clienteId` a su lista de repositorios de GitHub (ver [Repositorios de GitHub por cliente (M2-15)](#repositorios-de-github-por-cliente-m2-15))
    - `PRECARGAR_MODELO` (`true` por defecto): precarga el modelo de embeddings al arrancar la API; ponerlo en `false` para arrancar más rápido al desarrollar con `--reload`
+   - `UI_HABILITADA` (`false` por defecto): habilita la página de prueba `/ui`; no habilitarla en producción
 
 ## Levantar el proyecto
 
@@ -649,6 +651,22 @@ Cada consulta respondida (`200` en nivel `INFO` y `400 QUERY_TOO_LONG` en nivel 
 ```text
 Consulta POST /api/query clienteId=omint largo_pregunta=26 k=5 resultados=5 mejor_score=0.8977 evidencia_suficiente=true motivo=score_suficiente codigo=200 duracion_ms=41.27
 ```
+
+## Página de prueba (`/ui`, M2-21)
+
+La API incluye una página HTML simple en `GET /ui` pensada para hacer consultas de prueba y demostraciones en vivo contra `POST /api/query` directamente desde el navegador, sin necesidad de abrir Postman.
+
+- **Cómo habilitarla:** agregar `UI_HABILITADA=true` en `.env` (no en `.env.example`) y recrear el contenedor para que lea la nueva variable:
+
+  ```bash
+  docker compose up -d --force-recreate api
+  ```
+
+- **Acceso:** abrir `http://localhost:8000/ui` en el navegador.
+- **Token:** generar un JWT temporal con el comando de [Generar un token de prueba (30 minutos)](#generar-un-token-de-prueba-30-minutos) (sección [Autenticación](#autenticación)) y pegarlo en el campo de token.
+- **Qué muestra:** un aviso destacado indicando **Evidencia suficiente** o **Falta evidencia**, el mejor score comparado contra el umbral y el motivo de la decisión, el tiempo de respuesta en milisegundos y todas las fuentes revisadas en orden de score con su página (PDF) o sección (`.md` y repos de GitHub), incluso cuando falta evidencia.
+- **Manejo del token:** el campo se oculta por defecto (con botón para mostrar u ocultar) y el token **no se guarda** en `localStorage`, `sessionStorage` ni cookies; vive únicamente en memoria mientras la página permanece abierta.
+- **Deshabilitada por defecto:** con `UI_HABILITADA=false`, `GET /ui` responde `404` (`{"error": "NOT_FOUND", ...}`), igual que cualquier ruta inexistente. No habilitarla en producción.
 
 ## Evidencia suficiente (M2-09)
 

@@ -144,6 +144,8 @@ class Settings(BaseSettings):
     github_timeout_segundos: float = 15
     # Precarga el modelo de embeddings al arrancar la API (false para arrancar más rápido con --reload).
     precargar_modelo: bool = True
+    # Habilita la página HTML de prueba GET /ui (no habilitar en producción).
+    ui_habilitada: bool = False
 
     @field_validator("evidencia_backend")
     @classmethod

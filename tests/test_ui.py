@@ -1,0 +1,110 @@
+"""Tests para la página HTML de prueba GET /ui y su flag UI_HABILITADA (M2-21)."""
+
+import re
+
+from fastapi.testclient import TestClient
+import pytest
+
+from app.config import JWT_SECRET_MIN_LENGTH, Settings, settings
+from app.main import app
+
+_DATABASE_URL_TEST = "postgresql+psycopg://test:test@localhost:5432/test"
+_SECRETO_VALIDO = "a" * JWT_SECRET_MIN_LENGTH
+
+
+def _cliente_sin_lifespan() -> TestClient:
+    """Devuelve TestClient sin context manager para no disparar lifespan ni init_db."""
+    return TestClient(app)
+
+
+def test_ui_deshabilitada_responde_404_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con ui_habilitada=False, GET /ui responde 404 con el formato estándar NOT_FOUND."""
+    monkeypatch.setattr(settings, "ui_habilitada", False)
+
+    respuesta = _cliente_sin_lifespan().get("/ui")
+
+    assert respuesta.status_code == 404
+    cuerpo = respuesta.json()
+    assert cuerpo["error"] == "NOT_FOUND"
+    assert isinstance(cuerpo["mensaje"], str) and cuerpo["mensaje"]
+
+
+def test_ui_habilitada_devuelve_html_con_consulta_y_bearer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con ui_habilitada=True, GET /ui responde 200 text/html con el flujo de consulta."""
+    monkeypatch.setattr(settings, "ui_habilitada", True)
+
+    respuesta = _cliente_sin_lifespan().get("/ui")
+
+    assert respuesta.status_code == 200
+    content_type = respuesta.headers["content-type"].lower()
+    assert content_type.startswith("text/html")
+    assert "charset=utf-8" in content_type
+
+    html = respuesta.text
+    assert "/api/query" in html
+    assert "Authorization" in html
+    assert "Bearer" in html
+
+
+def test_ui_guardia_sin_recursos_externos_ni_insercion_html_insegura(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """El HTML servido no referencia recursos externos ni usa APIs peligrosas de inserción DOM."""
+    monkeypatch.setattr(settings, "ui_habilitada", True)
+
+    respuesta = _cliente_sin_lifespan().get("/ui")
+
+    assert respuesta.status_code == 200
+    html = respuesta.text
+
+    assert (
+        re.search(r"""(?:src|href)\s*=\s*["']?\s*https?://""", html, re.IGNORECASE)
+        is None
+    )
+    for prohibido in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"):
+        assert prohibido not in html
+        assert prohibido.lower() not in html.lower()
+
+    for almacenamiento in ("localStorage", "sessionStorage", "document.cookie"):
+        assert almacenamiento not in html
+
+
+def test_settings_ui_habilitada_default_es_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sin UI_HABILITADA en el entorno, Settings deja ui_habilitada en False."""
+    monkeypatch.setenv("DATABASE_URL", _DATABASE_URL_TEST)
+    monkeypatch.setenv("JWT_SECRET", _SECRETO_VALIDO)
+    monkeypatch.delenv("UI_HABILITADA", raising=False)
+
+    cfg = Settings(_env_file=None)
+
+    assert cfg.ui_habilitada is False
+
+
+def test_settings_ui_habilitada_acepta_true(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """UI_HABILITADA=true activa ui_habilitada en Settings."""
+    monkeypatch.setenv("DATABASE_URL", _DATABASE_URL_TEST)
+    monkeypatch.setenv("JWT_SECRET", _SECRETO_VALIDO)
+    monkeypatch.setenv("UI_HABILITADA", "true")
+
+    cfg = Settings(_env_file=None)
+
+    assert cfg.ui_habilitada is True
+
+
+def test_ui_no_aparece_en_openapi(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GET /ui está excluido del schema OpenAPI incluso cuando ui_habilitada=True."""
+    monkeypatch.setattr(settings, "ui_habilitada", True)
+
+    respuesta = _cliente_sin_lifespan().get("/openapi.json")
+
+    assert respuesta.status_code == 200
+    esquema = respuesta.json()
+    assert "/ui" not in esquema.get("paths", {})

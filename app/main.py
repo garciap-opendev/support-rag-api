@@ -2,9 +2,11 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import logging
+from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -98,3 +100,14 @@ def health(db: Session = Depends(get_db)) -> dict[str, str]:
     """Return service health and database connectivity status."""
     db.execute(text("SELECT 1"))
     return {"status": "ok", "database": "connected"}
+
+
+_UI_INDEX_PATH = Path(__file__).parent / "static" / "ui" / "index.html"
+
+
+@app.get("/ui", include_in_schema=False)
+def ui_consulta() -> FileResponse:
+    """Sirve la página HTML de prueba para consultar la API cuando UI_HABILITADA=true."""
+    if not settings.ui_habilitada:
+        raise StarletteHTTPException(status_code=404)
+    return FileResponse(_UI_INDEX_PATH, media_type="text/html; charset=utf-8")
