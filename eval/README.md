@@ -1,5 +1,7 @@
 # Set de preguntas de Omint
 
+> Para los casos de oro (técnicos y funcionales), ver [`docs/casos-de-oro.md`](../docs/casos-de-oro.md).
+
 `preguntas_omint.jsonl` es el set fijo de preguntas para evaluar la búsqueda (M2-08) y el clasificador Nivel 1 / Nivel 2 (M2-09 y M2-11). Las respuestas salen de los dos manuales de OMINT – Auditoría de Terreno, versión 3.0 del 17/11/2026: `Manual_OMINT_Auditor.pdf` (18 páginas) y `Manual_OMINT_Supervisor.pdf` (30 páginas).
 
 - **Nivel 1:** la respuesta está en los manuales. Se indica dónde: documento, página, capítulo y una cita literal.
