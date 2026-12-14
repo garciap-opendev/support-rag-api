@@ -32,6 +32,7 @@ def test_lifespan_precarga_modelo_cuando_esta_habilitado(
 ) -> None:
     """Con PRECARGAR_MODELO=true, lifespan invoca la precarga y loguea modelo y tiempo."""
     monkeypatch.setattr("app.main.init_db", MagicMock())
+    monkeypatch.setattr(settings, "sync_intervalo_minutos", 0)
     monkeypatch.setattr(settings, "repos_por_cliente", {})
     monkeypatch.setattr(settings, "precargar_modelo", True)
     monkeypatch.setattr(settings, "embedding_model", "intfloat/multilingual-e5-small")
@@ -64,6 +65,7 @@ def test_lifespan_no_precarga_cuando_precargar_modelo_es_false(
 ) -> None:
     """Con PRECARGAR_MODELO=false, lifespan no llama a la precarga y deja un log INFO."""
     monkeypatch.setattr("app.main.init_db", MagicMock())
+    monkeypatch.setattr(settings, "sync_intervalo_minutos", 0)
     monkeypatch.setattr(settings, "repos_por_cliente", {})
     monkeypatch.setattr(settings, "precargar_modelo", False)
 
@@ -94,6 +96,7 @@ def test_lifespan_loguea_info_sin_precargar_con_provider_fake(
 ) -> None:
     """Con EMBEDDING_PROVIDER=fake y PRECARGAR_MODELO=true, no carga el modelo y deja log INFO."""
     monkeypatch.setattr("app.main.init_db", MagicMock())
+    monkeypatch.setattr(settings, "sync_intervalo_minutos", 0)
     monkeypatch.setattr(settings, "repos_por_cliente", {})
     monkeypatch.setattr(settings, "precargar_modelo", True)
     monkeypatch.setattr(settings, "embedding_provider", "fake")
@@ -127,6 +130,7 @@ def test_lifespan_arranca_igual_si_falla_la_precarga(
 ) -> None:
     """Si la precarga lanza una excepción, la API arranca igual y registra un log ERROR."""
     monkeypatch.setattr("app.main.init_db", MagicMock())
+    monkeypatch.setattr(settings, "sync_intervalo_minutos", 0)
     monkeypatch.setattr(settings, "repos_por_cliente", {})
     monkeypatch.setattr(settings, "precargar_modelo", True)
     monkeypatch.setattr(settings, "embedding_model", "intfloat/multilingual-e5-small")

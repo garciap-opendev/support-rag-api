@@ -498,6 +498,14 @@ curl.exe -si -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applica
 
 Cada pedido emite una línea de log sin token ni JWT: `Sync manual clienteId=<id> repo=<repo> status=<status> modo=<modo|-> duracion_ms=<ms>`.
 
+### Sync programado (opcional)
+
+- **Cómo se prende:** con `SYNC_INTERVALO_MINUTOS=15` en el `.env`, un hilo de fondo sincroniza cada 15 minutos todos los repos activos de los clientes activos de `REPOS_POR_CLIENTE`. Con `SYNC_AL_ARRANCAR=true`, además corre una ronda apenas arranca la API, sin bloquear el arranque.
+- **Default:** `SYNC_INTERVALO_MINUTOS=0` lo apaga. Si no es 0, tiene que estar entre 5 y 1440; si no, la API no arranca.
+- **Costo en GitHub:** cada repo sin cambios gasta 1 pedido por ronda; un repo con cambios gasta más (compare y descargas). Sin `GITHUB_TOKEN` el límite es 60 pedidos por hora: por ejemplo, 2 repos cada 5 minutos = 24 por hora.
+- **Convive con el sync manual:** gracias al advisory lock, si el repo ya se está sincronizando (`POST /api/repos/sync` u otro proceso), ese repo se saltea en la ronda. Con varios workers o réplicas, cada proceso corre su propio hilo y el lock evita que dos syncs del mismo repo corran juntos.
+- **Log:** cada ronda deja `Sync programado ronda terminada repos=<n> ok=<n> sin_cambios=<n> en_curso=<n> errores=<n> archivos_con_error=<n> ...` (con Docker: `docker compose logs api`).
+
 ## Búsqueda vectorial
 
 El servicio `buscar_fragmentos` (`app/services/busqueda.py`) resuelve la recuperación de fragmentos por cliente sin depender de HTTP (recibe el `cliente_id` ya validado):
