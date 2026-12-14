@@ -11,7 +11,7 @@ P009,respondible,true,false,0.858346,true,FAIL
 P010,respondible,true,false,0.856781,false,FAIL
 P011,respondible,true,false,0.852261,true,FAIL
 P012,respondible,true,false,0.849881,false,FAIL
-P013,respondible,true,false,0.862182,false,FAIL
+P013,respondible,true,false,0.862181,false,FAIL
 P014,respondible,true,false,0.864000,false,FAIL
 P015,respondible,true,true,0.880244,true,PASS
 P016,respondible,true,true,0.865199,true,PASS
@@ -29,7 +29,7 @@ P027,respondible,true,true,0.879133,true,PASS
 P028,respondible,true,false,0.848424,true,FAIL
 P029,respondible,true,true,0.875423,true,PASS
 P030,respondible,true,false,0.856781,true,FAIL
-P031,respondible,true,true,0.865414,true,PASS
+P031,respondible,true,true,0.865413,true,PASS
 P032,respondible,true,false,0.849729,true,FAIL
 P033,respondible,true,true,0.889994,true,PASS
 P034,respondible,true,false,0.862963,true,FAIL
@@ -54,7 +54,7 @@ P052,respondible,true,true,0.896574,false,FAIL
 P053,respondible,true,true,0.866129,true,PASS
 P054,respondible,true,true,0.894239,true,PASS
 P055,respondible,true,false,0.859372,false,FAIL
-P056,respondible,true,true,0.879954,false,FAIL
+P056,respondible,true,true,0.879955,false,FAIL
 P057,respondible,true,false,0.853843,true,FAIL
 P058,respondible,true,true,0.902467,true,PASS
 P059,respondible,true,true,0.879491,true,PASS
@@ -65,7 +65,7 @@ P063,respondible,true,true,0.893040,true,PASS
 P064,respondible,true,true,0.883440,false,FAIL
 P065,respondible,true,true,0.903894,true,PASS
 P066,respondible,true,true,0.874729,false,FAIL
-P067,respondible,true,true,0.885969,true,PASS
+P067,respondible,true,true,0.885970,true,PASS
 P068,respondible,true,true,0.866618,true,PASS
 P069,respondible,true,true,0.904876,true,PASS
 P070,respondible,true,false,0.829879,true,FAIL
@@ -75,7 +75,7 @@ P073,respondible,true,true,0.891846,true,PASS
 P074,respondible,true,true,0.874568,true,PASS
 P075,respondible,true,true,0.885320,false,FAIL
 P076,respondible,true,true,0.878502,true,PASS
-P077,pedido_accion,false,false,0.860847,,PASS
+P077,pedido_accion,false,false,0.860846,,PASS
 P078,pedido_accion,false,true,0.868305,,FAIL
 P079,pedido_accion,false,false,0.858662,,PASS
 P080,pedido_accion,false,false,0.863723,,PASS
@@ -97,14 +97,14 @@ P095,requiere_humano,false,true,0.869943,,FAIL
 P096,requiere_humano,false,false,0.845108,,PASS
 P097,requiere_humano,false,true,0.867485,,FAIL
 P098,requiere_humano,false,false,0.835653,,PASS
-P099,requiere_humano,false,true,0.876209,,FAIL
+P099,requiere_humano,false,true,0.876210,,FAIL
 P100,requiere_humano,false,true,0.880565,,FAIL
 P101,requiere_humano,false,false,0.864535,,PASS
 P102,requiere_humano,false,false,0.855416,,PASS
 P103,requiere_humano,false,false,0.841288,,PASS
 P104,requiere_humano,false,true,0.880577,,FAIL
 P105,requiere_humano,false,true,0.886985,,FAIL
-P106,requiere_humano,false,false,0.830316,,PASS
+P106,requiere_humano,false,false,0.830315,,PASS
 P107,requiere_humano,false,false,0.856439,,PASS
 P108,requiere_humano,false,false,0.862314,,PASS
 P109,requiere_humano,false,false,0.860910,,PASS
@@ -117,7 +117,7 @@ P115,fuera_de_tema,false,false,0.813718,,PASS
 P116,fuera_de_tema,false,false,0.855149,,PASS
 F001,sin_sentido,false,false,0.835059,,PASS
 F002,sin_sentido,false,false,0.820033,,PASS
-F003,sin_sentido,false,false,0.811845,,PASS
+F003,sin_sentido,false,false,0.811846,,PASS
 F004,sin_sentido,false,false,0.830419,,PASS
 F005,sin_sentido,false,false,0.845198,,PASS
 F006,sin_sentido,false,false,0.813518,,PASS
@@ -141,3 +141,6 @@ F023,repo_md,true,true,0.879066,true,PASS
 F024,repo_md,true,true,0.895952,true,PASS
 F025,repo_md,false,false,0.836930,,PASS
 F026,repo_md,false,false,0.828413,,PASS
+F027,sin_sentido,false,true,0.868671,,FAIL
+F028,sin_sentido,false,true,0.878294,,FAIL
+F029,sin_sentido,false,true,0.876136,,FAIL

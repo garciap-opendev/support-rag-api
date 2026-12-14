@@ -151,18 +151,30 @@ Cubre todos los casos marcados como *Sí* o *Parcial* (quedan manuales CO-05, `j
 
 ## 3. Casos funcionales
 
-Evalúan la lógica de `POST /api/query` (`buscar_fragmentos` con `k=5` + `get_evaluador_evidencia`) sobre **142 casos** (116 de `eval/preguntas_omint.jsonl` + 26 de `eval/casos_oro_funcionales.jsonl`):
+Mientras los **casos técnicos** (CO-01 a CO-16, arriba) validan que la API funcione, los **casos funcionales** validan que las respuestas de `POST /api/query` sean correctas (`buscar_fragmentos` con `k=5` + `get_evaluador_evidencia`). Se arman con dos archivos de preguntas que suman **145 casos**: `eval/preguntas_omint.jsonl` (116 del set original de M2-07, que también usan `eval/busqueda.py` y el spike de Laya) y `eval/preguntas_extra.jsonl` (29 con las categorías que faltaban: sin sentido, mezcladas y `.md` de repo).
 
-| Categoría | Qué son | Qué se espera | Ejemplo |
-| --- | --- | --- | --- |
-| `respondible` | Preguntas Nivel 1 de M2-07 | Evidencia + fuente | `"¿Cómo cargo un débito en un caso?"` |
-| `fuera_de_tema` | Consultas ajenas al sistema (M2-07) | Sin evidencia | `"¿A qué hora juega la selección el domingo?"` |
-| `pedido_accion` | Pedidos de que alguien ejecute una acción (M2-07) | Sin evidencia | `"Reabrí la auditoría de la habitación 12"` |
-| `requiere_humano` | Problemas de acceso, errores de sistema o sin info (M2-07) | Sin evidencia | `"Me tira error 500 al validar el censo"` |
-| `sin_sentido` | Texto al azar, teclas aporreadas o palabras sueltas | Sin evidencia | `"asdfghjkl qwertyy 12345"` |
-| `mezclada_no_respondible` | Término del manual mezclado con algo absurdo | Sin evidencia | `"¿Puedo cargar un débito porque el perro de mi vecino se comió la receta?"` |
-| `mezclada_con_ruido` | Pregunta real del manual con texto irrelevante | Evidencia + fuente | `"Recién volví de almorzar milanesas: ¿hasta cuántos megas puede pesar un adjunto?"` |
-| `repo_md` | Preguntas sobre los `.md` del repo ficticio | Según el caso (evidencia + fuente o sin evidencia) | `"¿Cuál es el peso máximo por bulto en DespachoNube?"` |
+Ambos archivos comparten el formato JSONL (`id`, `pregunta`, `categoria` y `respuestas` con `documento`, `paginas` en PDF o `seccion` en `.md`, y `evidencia`):
+
+`eval/preguntas_omint.jsonl`:
+```json
+{"id": "P014", "pregunta": "como cargo un debito en un caso?", "nivel": 1, "rol": "ambos", "categoria": "debitos", "respuestas": [{"documento": "Manual_OMINT_Auditor.pdf", "paginas": [12], "seccion": "Alertas: registrar débitos", "evidencia": "Abrí Alertas. En el bloque Débitos, elegí el Motivo de débito."}], "motivo": null}
+```
+
+`eval/preguntas_extra.jsonl`:
+```json
+{"id": "F016", "pregunta": "Hoy el subte anduvo malísimo y llegué re tarde, pero decime: ¿cómo hago para cargar un débito en una auditoría?", "categoria": "mezclada_con_ruido", "espera_evidencia": true, "respuestas": [{"documento": "Manual_OMINT_Auditor.pdf", "paginas": [12], "evidencia": "Abrí Alertas. En el bloque Débitos, elegí el Motivo de débito."}]}
+```
+
+| Categoría | Archivo | Qué son | Qué se espera | Ejemplo |
+| --- | --- | --- | --- | --- |
+| `respondible` | `eval/preguntas_omint.jsonl` | Preguntas Nivel 1 de M2-07 | Evidencia + fuente | `"¿Cómo cargo un débito en un caso?"` |
+| `fuera_de_tema` | `eval/preguntas_omint.jsonl` | Consultas ajenas al sistema (M2-07) | Sin evidencia | `"¿A qué hora juega la selección el domingo?"` |
+| `pedido_accion` | `eval/preguntas_omint.jsonl` | Pedidos de que alguien ejecute una acción (M2-07) | Sin evidencia | `"Reabrí la auditoría de la habitación 12"` |
+| `requiere_humano` | `eval/preguntas_omint.jsonl` | Problemas de acceso, errores de sistema o sin info (M2-07) | Sin evidencia | `"Me tira error 500 al validar el censo"` |
+| `sin_sentido` | `eval/preguntas_extra.jsonl` | Texto al azar, teclas aporreadas o palabras sueltas | Sin evidencia | `"asdfghjkl qwertyy 12345"` |
+| `mezclada_no_respondible` | `eval/preguntas_extra.jsonl` | Término del manual mezclado con algo absurdo | Sin evidencia | `"¿Puedo cargar un débito porque el perro de mi vecino se comió la receta?"` |
+| `mezclada_con_ruido` | `eval/preguntas_extra.jsonl` | Pregunta real del manual con texto irrelevante | Evidencia + fuente | `"Recién volví de almorzar milanesas: ¿hasta cuántos megas puede pesar un adjunto?"` |
+| `repo_md` | `eval/preguntas_extra.jsonl` | Preguntas sobre los `.md` del repo ficticio | Según el caso (evidencia + fuente o sin evidencia) | `"¿Cuál es el peso máximo por bulto en DespachoNube?"` |
 
 ### Documentos de prueba
 
@@ -183,6 +195,6 @@ docker compose run --rm --no-deps -v C:\ruta\manuales-omint:/manuales:ro api pyt
 
 - **PASS sin evidencia esperada:** `sufficientEvidence=false`.
 - **PASS con evidencia esperada:** `sufficientEvidence=true` **y** al menos un fragmento del top-5 pertenece al documento esperado (`filename` para PDF, `path` para `.md`) y contiene la cita literal.
-- La consola muestra la tabla por categoría y la lista de `FAIL`. Los resultados se guardan en `eval/resultados/casos_oro_umbral.csv` (detalle por caso, sin texto de los documentos) y `eval/resultados/casos_oro_umbral.md` (metadatos y tabla por categoría).
+- La consola muestra la tabla por categoría y la lista de `FAIL`. Los resultados se guardan en `eval/resultados/casos_oro_umbral.csv` (detalle por caso, sin texto de los documentos) y `eval/resultados/casos_oro_umbral.md` (metadatos, tabla por categoría y lista de `FAIL`).
 
 > **Algunos `FAIL` son esperables:** esta corrida no busca un 100%, sino fijar la **línea base** del evaluador por umbral (`0.865`) para compararlo después con otros evaluadores (como Laya).

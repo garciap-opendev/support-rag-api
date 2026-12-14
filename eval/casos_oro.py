@@ -37,7 +37,7 @@ from eval.validar_preguntas import (
     leer_preguntas,
 )
 
-ARCHIVO_FUNCIONALES = Path(__file__).with_name("casos_oro_funcionales.jsonl")
+ARCHIVO_PREGUNTAS_EXTRA = Path(__file__).with_name("preguntas_extra.jsonl")
 CARPETA_REPO_PRUEBA_DOCS = Path(__file__).with_name("repo_prueba") / "docs"
 CARPETA_RESULTADOS = Path(__file__).with_name("resultados")
 ARCHIVO_SALIDA_CSV = CARPETA_RESULTADOS / "casos_oro_umbral.csv"
@@ -66,7 +66,8 @@ _MOTIVOS_REQUIERE_HUMANO = frozenset({"acceso", "error_sistema", "sin_informacio
 _CATEGORIAS_SIN_EVIDENCIA = frozenset({"sin_sentido", "mezclada_no_respondible"})
 _CATEGORIAS_CON_EVIDENCIA = frozenset({"mezclada_con_ruido"})
 
-CAMPOS_CASO = ("id", "pregunta", "categoria", "espera_evidencia", "fuentes")
+CAMPOS_CASO = ("id", "pregunta", "categoria", "espera_evidencia", "respuestas")
+CAMPOS_OPCIONALES_CASO = ("notas",)
 PATRON_ID_FUNCIONAL = re.compile(r"^F\d{3}$")
 
 COLUMNAS_CSV = (
@@ -86,13 +87,13 @@ class FuenteEsperada:
 
     documento: str
     evidencia: str
-    pagina: int | None = None
+    paginas: tuple[int, ...] = ()
     seccion: str | None = None
 
 
 @dataclass(frozen=True)
 class CasoOro:
-    """Caso funcional unificado (proveniente de M2-07 o de casos_oro_funcionales.jsonl)."""
+    """Caso funcional unificado (proveniente de M2-07 o de `eval/preguntas_extra.jsonl`)."""
 
     id: str
     pregunta: str
@@ -134,10 +135,10 @@ def _texto_no_vacio(valor: Any) -> bool:
 # --- Lectura, validación y mapeo de casos ----------------------------------------------------
 
 
-def leer_casos_funcionales(
-    ruta: Path = ARCHIVO_FUNCIONALES,
+def leer_preguntas_extra(
+    ruta: Path = ARCHIVO_PREGUNTAS_EXTRA,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Lee `casos_oro_funcionales.jsonl` validando UTF-8 sin BOM, LF y objetos JSON."""
+    """Lee `eval/preguntas_extra.jsonl` validando UTF-8 sin BOM, LF y objetos JSON."""
     errores: list[str] = []
     datos = ruta.read_bytes()
     if datos.startswith(b"\xef\xbb\xbf"):
@@ -166,45 +167,53 @@ def leer_casos_funcionales(
     return casos, errores
 
 
-def _validar_fuente(etiqueta: str, indice: int, fuente: Any) -> list[str]:
-    donde = f"{etiqueta}: fuentes[{indice}]"
-    if not isinstance(fuente, dict):
+def _validar_respuesta(etiqueta: str, indice: int, respuesta: Any) -> list[str]:
+    donde = f"{etiqueta}: respuestas[{indice}]"
+    if not isinstance(respuesta, dict):
         return [f"{donde} tiene que ser un objeto"]
 
     errores: list[str] = []
-    documento = fuente.get("documento")
+    documento = respuesta.get("documento")
     if not _texto_no_vacio(documento):
         errores.append(f"{donde}: documento tiene que ser un texto no vacío")
         return errores
 
     doc_lower = documento.lower()
     if doc_lower.endswith(".pdf"):
-        esperados = ("documento", "pagina", "evidencia")
-        if "pagina" in fuente and (not _es_entero(fuente["pagina"]) or fuente["pagina"] < 1):
-            errores.append(f"{donde}: pagina tiene que ser un entero >= 1")
+        esperados = ("documento", "paginas", "evidencia")
+        if "paginas" in respuesta:
+            paginas = respuesta["paginas"]
+            if (
+                not isinstance(paginas, list)
+                or not paginas
+                or not all(_es_entero(p) and p >= 1 for p in paginas)
+            ):
+                errores.append(f"{donde}: paginas tiene que ser una lista de enteros >= 1")
+            elif len(set(paginas)) != len(paginas):
+                errores.append(f"{donde}: paginas tiene números repetidos")
     elif doc_lower.endswith(".md"):
         esperados = ("documento", "seccion", "evidencia")
-        if "seccion" in fuente and not _texto_no_vacio(fuente["seccion"]):
+        if "seccion" in respuesta and not _texto_no_vacio(respuesta["seccion"]):
             errores.append(f"{donde}: seccion tiene que ser un texto no vacío")
     else:
         errores.append(f"{donde}: documento {documento!r} tiene que terminar en .pdf o .md")
         return errores
 
-    faltan = [c for c in esperados if c not in fuente]
-    sobran = sorted(set(fuente) - set(esperados))
+    faltan = [c for c in esperados if c not in respuesta]
+    sobran = sorted(set(respuesta) - set(esperados))
     if faltan:
         errores.append(f"{donde}: faltan los campos {', '.join(faltan)}")
     if sobran:
         errores.append(f"{donde}: campos desconocidos {', '.join(sobran)}")
 
-    if "evidencia" in fuente and not _texto_no_vacio(fuente["evidencia"]):
+    if "evidencia" in respuesta and not _texto_no_vacio(respuesta["evidencia"]):
         errores.append(f"{donde}: evidencia tiene que ser un texto no vacío")
 
     return errores
 
 
-def validar_casos_funcionales(datos: Sequence[dict[str, Any]]) -> list[str]:
-    """Valida formato, ids `F###` únicos, categorías válidas y coherencia espera/fuentes."""
+def validar_preguntas_extra(datos: Sequence[dict[str, Any]]) -> list[str]:
+    """Valida formato, ids `F###` únicos, categorías válidas y coherencia espera/respuestas."""
     errores: list[str] = []
     ids: Counter[str] = Counter()
 
@@ -213,11 +222,14 @@ def validar_casos_funcionales(datos: Sequence[dict[str, Any]]) -> list[str]:
         etiqueta = id_ if isinstance(id_, str) and id_ else f"línea {posicion}"
 
         faltan = [c for c in CAMPOS_CASO if c not in item]
-        sobran = sorted(set(item) - set(CAMPOS_CASO))
+        sobran = sorted(set(item) - set(CAMPOS_CASO) - set(CAMPOS_OPCIONALES_CASO))
         if faltan:
             errores.append(f"{etiqueta}: faltan los campos {', '.join(faltan)}")
         if sobran:
             errores.append(f"{etiqueta}: campos desconocidos {', '.join(sobran)}")
+
+        if "notas" in item and not _texto_no_vacio(item["notas"]):
+            errores.append(f"{etiqueta}: notas tiene que ser un texto no vacío")
 
         if not isinstance(id_, str) or not PATRON_ID_FUNCIONAL.match(id_):
             errores.append(f"{etiqueta}: id tiene que tener el formato F001")
@@ -244,19 +256,19 @@ def validar_casos_funcionales(datos: Sequence[dict[str, Any]]) -> list[str]:
             if categoria in _CATEGORIAS_CON_EVIDENCIA and not espera:
                 errores.append(f"{etiqueta}: {categoria} debe tener espera_evidencia=true")
 
-        fuentes = item.get("fuentes")
-        if not isinstance(fuentes, list):
-            errores.append(f"{etiqueta}: fuentes tiene que ser una lista")
+        respuestas = item.get("respuestas")
+        if not isinstance(respuestas, list):
+            errores.append(f"{etiqueta}: respuestas tiene que ser una lista")
             continue
 
         if isinstance(espera, bool):
-            if espera and not fuentes:
-                errores.append(f"{etiqueta}: espera_evidencia=true exige al menos una fuente")
-            elif not espera and fuentes:
-                errores.append(f"{etiqueta}: espera_evidencia=false exige fuentes=[]")
+            if espera and not respuestas:
+                errores.append(f"{etiqueta}: espera_evidencia=true exige al menos una respuesta")
+            elif not espera and respuestas:
+                errores.append(f"{etiqueta}: espera_evidencia=false exige respuestas=[]")
 
-        for indice, fuente in enumerate(fuentes):
-            errores.extend(_validar_fuente(etiqueta, indice, fuente))
+        for indice, respuesta in enumerate(respuestas):
+            errores.extend(_validar_respuesta(etiqueta, indice, respuesta))
 
     return errores
 
@@ -272,7 +284,7 @@ def mapear_pregunta_m2_07(pregunta: Mapping[str, Any]) -> CasoOro:
             FuenteEsperada(
                 documento=str(resp["documento"]),
                 evidencia=str(resp["evidencia"]),
-                pagina=(resp["paginas"][0] if resp.get("paginas") else None),
+                paginas=tuple(resp.get("paginas") or ()),
                 seccion=resp.get("seccion"),
             )
             for resp in (pregunta.get("respuestas") or ())
@@ -314,10 +326,10 @@ def cargar_casos_m2_07(ruta: Path = ARCHIVO_PREGUNTAS) -> list[CasoOro]:
     return [mapear_pregunta_m2_07(p) for p in preguntas]
 
 
-def cargar_casos_funcionales(ruta: Path = ARCHIVO_FUNCIONALES) -> list[CasoOro]:
-    """Lee, valida y convierte los casos de `eval/casos_oro_funcionales.jsonl`."""
-    datos, errores = leer_casos_funcionales(ruta)
-    errores.extend(validar_casos_funcionales(datos))
+def cargar_preguntas_extra(ruta: Path = ARCHIVO_PREGUNTAS_EXTRA) -> list[CasoOro]:
+    """Lee, valida y convierte las preguntas de `eval/preguntas_extra.jsonl`."""
+    datos, errores = leer_preguntas_extra(ruta)
+    errores.extend(validar_preguntas_extra(datos))
     if errores:
         raise ValueError(f"Error al validar {ruta}: {'; '.join(errores)}")
 
@@ -325,12 +337,12 @@ def cargar_casos_funcionales(ruta: Path = ARCHIVO_FUNCIONALES) -> list[CasoOro]:
     for item in datos:
         fuentes = tuple(
             FuenteEsperada(
-                documento=str(f["documento"]),
-                evidencia=str(f["evidencia"]),
-                pagina=f.get("pagina"),
-                seccion=f.get("seccion"),
+                documento=str(r["documento"]),
+                evidencia=str(r["evidencia"]),
+                paginas=tuple(r.get("paginas") or ()),
+                seccion=r.get("seccion"),
             )
-            for f in item["fuentes"]
+            for r in item["respuestas"]
         )
         casos.append(
             CasoOro(
@@ -346,10 +358,10 @@ def cargar_casos_funcionales(ruta: Path = ARCHIVO_FUNCIONALES) -> list[CasoOro]:
 
 def cargar_todos_los_casos(
     ruta_m2_07: Path = ARCHIVO_PREGUNTAS,
-    ruta_funcionales: Path = ARCHIVO_FUNCIONALES,
+    ruta_extra: Path = ARCHIVO_PREGUNTAS_EXTRA,
 ) -> list[CasoOro]:
-    """Carga el set completo: M2-07 mapeado + casos funcionales nuevos."""
-    return [*cargar_casos_m2_07(ruta_m2_07), *cargar_casos_funcionales(ruta_funcionales)]
+    """Carga el set completo: M2-07 mapeado + preguntas extra."""
+    return [*cargar_casos_m2_07(ruta_m2_07), *cargar_preguntas_extra(ruta_extra)]
 
 
 # --- Recuperación y evaluación (separadas para reusar la primera con Laya) -------------------
@@ -537,7 +549,7 @@ def formatear_resumen_consola(
         "|---------------|------------------------|----------"
     )
     for res in fallos:
-        score_txt = "-" if res.best_score is None else f"{res.best_score:.4f}"
+        score_txt = "-" if res.best_score is None else f"{res.best_score:.6f}"
         lineas.append(
             f"{res.caso.id:<4} | {res.caso.categoria:<23} | {_recortar(res.caso.pregunta, 55):<55} "
             f"| {_etiqueta_esperado(res.caso):<13} | {_etiqueta_obtenido(res):<22} | {score_txt:>9}"
@@ -601,6 +613,26 @@ def guardar_markdown(
         f"| **Total** | **{total.casos}** | **{total.pasados}** | "
         f"**{total.fallados}** | **{total.porcentaje_pass:.1f}%** |"
     )
+
+    fallos = [r for r in resultados if r.resultado == "FAIL"]
+    lineas.append("")
+    if not fallos:
+        lineas.append("## FAIL")
+        lineas.append("")
+        lineas.append("Sin fallos.")
+    else:
+        lineas.append(f"## FAIL ({len(fallos)})")
+        lineas.append("")
+        lineas.append("| ID | Categoría | Pregunta | Esperado | Obtenido | bestScore |")
+        lineas.append("| --- | --- | --- | --- | --- | ---: |")
+        for res in fallos:
+            score_txt = "-" if res.best_score is None else f"{res.best_score:.6f}"
+            pregunta_md = normalizar(res.caso.pregunta).replace("|", "\\|")
+            lineas.append(
+                f"| `{res.caso.id}` | `{res.caso.categoria}` | {pregunta_md} | "
+                f"{_etiqueta_esperado(res.caso)} | {_etiqueta_obtenido(res)} | `{score_txt}` |"
+            )
+
     lineas.append("")
     ruta.parent.mkdir(parents=True, exist_ok=True)
     ruta.write_text("\n".join(lineas), encoding="utf-8", newline="\n")

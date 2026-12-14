@@ -279,7 +279,7 @@ act pull_request
 Set fijo de pruebas contra la API y la base reales en Docker, dividido en dos tipos:
 
 - **Técnicos (CO-01 a CO-16):** validan que la API responda bien (token, subida, límites, borrado y aislamiento por cliente).
-- **Funcionales (142 casos en 8 categorías):** validan si `POST /api/query` decide bien evidencia suficiente/insuficiente y recupera la fuente esperada.
+- **Funcionales (145 casos en 8 categorías):** validan si `POST /api/query` decide bien evidencia suficiente/insuficiente y recupera la fuente esperada.
 
 ```powershell
 # Técnicos (colección Postman con newman, con la API levantada)
