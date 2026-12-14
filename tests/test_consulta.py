@@ -111,6 +111,7 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
     assert list(cuerpo.keys()) == [
         "question",
         "k",
+        "repos",
         "sufficientEvidence",
         "bestScore",
         "threshold",
@@ -122,6 +123,7 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
     assert cuerpo == {
         "question": "¿Cómo registro un débito?",
         "k": 3,
+        "repos": None,
         "sufficientEvidence": True,
         "bestScore": 0.8731,
         "threshold": 0.865,
@@ -153,7 +155,9 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
             },
         ],
     }
-    mock_buscar.assert_called_once_with(db_falsa, "omint", "¿Cómo registro un débito?", 3)
+    mock_buscar.assert_called_once_with(
+        db_falsa, "omint", "¿Cómo registro un débito?", 3, repos=None
+    )
 
 
 def test_consulta_k_por_defecto_es_5(
@@ -174,7 +178,9 @@ def test_consulta_k_por_defecto_es_5(
     assert respuesta.status_code == 200
     cuerpo = respuesta.json()
     assert cuerpo["k"] == 5
-    mock_buscar.assert_called_once_with(db_falsa, "omint", "¿Cómo registro un débito?", 5)
+    mock_buscar.assert_called_once_with(
+        db_falsa, "omint", "¿Cómo registro un débito?", 5, repos=None
+    )
 
 
 def test_consulta_200_sin_resultados(
@@ -195,6 +201,7 @@ def test_consulta_200_sin_resultados(
     assert respuesta.json() == {
         "question": "¿Hay algún manual cargado?",
         "k": 5,
+        "repos": None,
         "sufficientEvidence": False,
         "bestScore": None,
         "threshold": 0.865,
@@ -527,20 +534,20 @@ def test_consulta_422_campo_extra_rechazado(
     auth_headers,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Campos extra en el body (como `repos`) se rechazan con 422 (`extra="forbid"`)."""
+    """Campos extra en el body se rechazan con 422 (`extra="forbid"`)."""
     mock_buscar = _mock_buscar(monkeypatch)
 
     respuesta = client.post(
         "/api/query",
         headers=auth_headers("omint"),
-        json={"question": "¿Cómo registro un débito?", "repos": ["org/repo"]},
+        json={"question": "¿Cómo registro un débito?", "campoExtra": "valor"},
     )
 
     assert respuesta.status_code == 422
     cuerpo = respuesta.json()
     assert set(cuerpo) == {"error", "mensaje"}
     assert cuerpo["error"] == "VALIDATION_ERROR"
-    assert "'repos'" in cuerpo["mensaje"]
+    assert "'campoExtra'" in cuerpo["mensaje"]
     mock_buscar.assert_not_called()
 
 
@@ -593,7 +600,7 @@ def test_consulta_400_query_too_long_y_exacto_en_limite_200(
 
     assert respuesta_justa.status_code == 200
     assert respuesta_justa.json()["question"] == "a" * 10
-    mock_buscar.assert_called_once_with(db_falsa, "omint", "a" * 10, 5)
+    mock_buscar.assert_called_once_with(db_falsa, "omint", "a" * 10, 5, repos=None)
 
 
 def test_consulta_get_405_method_not_allowed(client: TestClient) -> None:
@@ -675,7 +682,7 @@ def test_consulta_log_200_sin_texto_de_pregunta(
     linea = registro.getMessage()
     assert re.fullmatch(
         rf"Consulta POST /api/query clienteId=omint largo_pregunta={len(pregunta_secreta)} "
-        r"k=5 resultados=1 mejor_score=0\.8731 evidencia_suficiente=true "
+        r"k=5 repos=- resultados=1 mejor_score=0\.8731 evidencia_suficiente=true "
         r"motivo=score_suficiente codigo=200 duracion_ms=\d+\.\d{2}",
         linea,
     ), linea
@@ -706,7 +713,7 @@ def test_consulta_log_200_sin_resultados_usa_guion_en_mejor_score(
     assert registros[0].levelno == logging.INFO
     assert (
         "Consulta POST /api/query clienteId=omint largo_pregunta=6 "
-        "k=3 resultados=0 mejor_score=- evidencia_suficiente=false "
+        "k=3 repos=- resultados=0 mejor_score=- evidencia_suficiente=false "
         "motivo=sin_resultados codigo=200 duracion_ms="
     ) in registros[0].getMessage()
 
@@ -737,7 +744,7 @@ def test_consulta_log_400_query_too_long_en_warning_sin_texto(
     assert registros[0].levelno == logging.WARNING
     assert (
         f"Consulta POST /api/query clienteId=omint largo_pregunta={len(pregunta_larga)} "
-        "k=4 resultados=0 mejor_score=- evidencia_suficiente=- motivo=- codigo=400 duracion_ms="
+        "k=4 repos=- resultados=0 mejor_score=- evidencia_suficiente=- motivo=- codigo=400 duracion_ms="
     ) in registros[0].getMessage()
 
     todos_los_logs = "\n".join(r.getMessage() for r in caplog.records)

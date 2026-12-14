@@ -147,6 +147,7 @@ def test_post_query_aislamiento_entre_clientes(
     assert consulta_demo.json() == {
         "question": "Para registrar un débito seleccione el motivo correspondiente.",
         "k": 5,
+        "repos": None,
         "sufficientEvidence": False,
         "bestScore": None,
         "threshold": 0.865,
