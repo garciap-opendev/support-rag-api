@@ -1,5 +1,7 @@
 # Spike de Laya (System 1) — Clasificador Nivel 1 / Nivel 2 (M2-11)
 
+> Resultados actualizados con los 145 casos funcionales en [docs/comparativa-evidencia.md](comparativa-evidencia.md).
+
 Investigación experimental para decidir si en **MVP2** conviene incorporar **Laya** como clasificador Nivel 1 (consulta que se responde con los manuales de OMINT) vs. Nivel 2 (apertura de ticket) o mantener el **baseline por umbral** sobre el mejor `score` de la búsqueda vectorial (`app/services/busqueda.py`). Los resultados alimentan **M2-09** (clasificador) y **M2-12** (eventual fine-tuning de Laya).
 
 ---

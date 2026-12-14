@@ -665,6 +665,7 @@ El servicio `app/services/evidencia.py` (`get_evaluador_evidencia()`) recibe los
 - **Por qué `0.865`:** ese umbral surge del spike comparativo de Laya frente al baseline por umbral ([`docs/spike-laya.md`](docs/spike-laya.md), M2-11) sobre el set de 116 preguntas de Omint con `intfloat/multilingual-e5-small` y chunking `500/100`. Si cambian el modelo de embeddings o el tamaño/solapamiento de chunks (por ejemplo, M2-08 observó mejor `hit@5` con `800/150`), hay que **volver a medir el umbral** ejecutando `python -m eval.baseline_umbral`.
 - **Proveedor `fake`:** con `EMBEDDING_PROVIDER=fake` los vectores son pseudoaleatorios y los `score` no reflejan similitud semántica, por lo que el umbral `0.865` no aplica.
 - **Alcance actual:** desde **M2-10**, esta decisión se evalúa en cada consulta de `POST /api/query` y se incluye en su respuesta (`sufficientEvidence`, `bestScore`, `threshold`, `reason`, `message`) y en sus logs (`evidencia_suficiente`, `motivo`).
+- **Comparativa umbral vs. Laya (145 casos funcionales):** ver [`docs/comparativa-evidencia.md`](docs/comparativa-evidencia.md).
 
 ## Repositorios de GitHub por cliente (M2-15)
 

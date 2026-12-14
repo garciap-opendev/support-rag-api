@@ -15,5 +15,6 @@ postman/*
 !postman/archivos/
 postman/archivos/grande.pdf
 
-# Fragmentos extraídos de manuales del cliente para el spike de Laya (no versionar contenido del cliente)
+# Fragmentos extraídos de manuales del cliente para el spike de Laya y la comparativa (no versionar contenido del cliente)
 eval/resultados/fragmentos_top3.jsonl
+eval/resultados/fragmentos_casos.jsonl
