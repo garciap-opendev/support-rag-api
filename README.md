@@ -287,10 +287,14 @@ $s = (Select-String '^JWT_SECRET=' .env).Line.Split('=',2)[1]
 npx newman run postman/support-rag-api.postman_collection.json -e postman/local.postman_environment.json --env-var "jwtSecret=$s"
 
 # Funcionales (ingesta temporal de los manuales de Omint y eval/repo_prueba)
-docker compose run --rm --no-deps -v C:\ruta\manuales-omint:/manuales:ro api python -m eval.casos_oro --manuales /manuales
+docker compose up -d db
+docker compose run --rm --no-deps `
+  -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_db `
+  -v "C:\ruta\manuales-omint:/manuales:ro" `
+  api python -m eval.casos_oro --manuales /manuales
 ```
 
-Detalle completo (preparación, tabla CO-01 a CO-16, casos manuales y resultados) en [`docs/casos-de-oro.md`](docs/casos-de-oro.md).
+El `-e DATABASE_URL` evita escribir en la base del `.env` (por ejemplo Neon). Detalle completo (preparación, tabla CO-01 a CO-16, casos manuales y resultados) en [`docs/casos-de-oro.md`](docs/casos-de-oro.md).
 
 ## Listar y borrar documentos
 

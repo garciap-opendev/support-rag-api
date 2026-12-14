@@ -2,7 +2,7 @@
 
 ## 1. Qué son
 
-Los casos de oro son un set fijo de pruebas contra la API y la base reales en Docker para detectar regresiones. Se dividen en dos tipos: **técnicos** (validan que la API responda bien: token, subida, límites, borrado y aislamiento por cliente) y **funcionales** (validan que las respuestas sean correctas: evidencia suficiente o no, y la fuente recuperada).
+Los casos de oro son un set fijo de pruebas contra la API y la base reales en Docker para detectar regresiones. Se dividen en dos tipos: **técnicos** (validan que la API responda bien: token, subida, límites, borrado y aislamiento por cliente) y **funcionales** (validan que las respuestas sean correctas —evidencia suficiente o no y fuente recuperada— usando la misma lógica que `POST /api/query` pero corriendo en proceso, sin pasar por HTTP ni token).
 
 Conviene correrlos antes de abrir un PR, después de un merge a `dev` y cada vez que cambia el chunker, el extractor, el modelo de embeddings o el evaluador de evidencia.
 
@@ -121,8 +121,9 @@ curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/chico.p
 ```powershell
 # CO-13
 curl.exe -si -F file=@postman/archivos/chico.pdf $API
-# CO-14 (alterar 1 carácter de la firma)
-$TOKEN_MALO = $TOKEN.Substring(0, $TOKEN.Length - 1) + $(if ($TOKEN.EndsWith('A')) {'B'} else {'A'})
+# CO-14 (alterar el primer carácter de la firma)
+$p = $TOKEN.Split('.'); $c = if ($p[2][0] -eq 'A') {'B'} else {'A'}
+$TOKEN_MALO = "$($p[0]).$($p[1]).$c$($p[2].Substring(1))"
 curl.exe -si -H "Authorization: Bearer $TOKEN_MALO" -F file=@postman/archivos/chico.pdf $API
 # CO-15
 $TOKEN_VENCIDO = docker compose exec -T api python -c "import os, jwt; from datetime import UTC, datetime, timedelta; print(jwt.encode({'clienteId': 'omint', 'exp': int((datetime.now(UTC) + timedelta(minutes=-5)).timestamp())}, os.environ['JWT_SECRET'], algorithm='HS256'))"
@@ -185,11 +186,15 @@ El script crea un cliente temporal (`eval-casos-<uuid8>`), ingesta todo, corre l
 
 ### Cómo correrlo
 
-Con la base levantada (`docker compose up -d db`):
-
 ```powershell
-docker compose run --rm --no-deps -v C:\ruta\manuales-omint:/manuales:ro api python -m eval.casos_oro --manuales /manuales
+docker compose up -d db
+docker compose run --rm --no-deps `
+  -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_db `
+  -v "C:\ruta\manuales-omint:/manuales:ro" `
+  api python -m eval.casos_oro --manuales /manuales
 ```
+
+El `-e DATABASE_URL` evita escribir en la base del `.env` (por ejemplo Neon).
 
 ### Cómo leer el resultado
 
