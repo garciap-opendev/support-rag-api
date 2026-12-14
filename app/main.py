@@ -20,6 +20,7 @@ from app.config import settings
 from app.database import SessionLocal, get_db, init_db
 from app.services.embeddings import precargar_modelo
 from app.services.repositorios import advertir_clientes_desconocidos
+from app.services.sync_programado import SyncProgramado, contar_repos_activos
 from app.errors import (
     ApiError,
     api_error_handler,
@@ -75,7 +76,24 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
                     segundos,
                 )
 
-    yield
+    sync_programado: SyncProgramado | None = None
+    if settings.sync_intervalo_minutos == 0:
+        logger.info("Sync programado apagado (SYNC_INTERVALO_MINUTOS=0)")
+    elif contar_repos_activos() == 0:
+        logger.info("Sync programado: no hay repos configurados; no se inicia.")
+    else:
+        sync_programado = SyncProgramado(
+            intervalo_segundos=settings.sync_intervalo_minutos * 60,
+            al_arrancar=settings.sync_al_arrancar,
+        )
+        sync_programado.iniciar()
+    _app.state.sync_programado = sync_programado
+
+    try:
+        yield
+    finally:
+        if sync_programado is not None:
+            await asyncio.to_thread(sync_programado.detener)
 
 
 app = FastAPI(title="Support RAG API", lifespan=lifespan)

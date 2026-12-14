@@ -115,13 +115,16 @@ def estado_repos(
     }
 
 
-def advertir_clientes_desconocidos(db: Session) -> None:
-    """Advierte por log si `REPOS_POR_CLIENTE` incluye clientes inexistentes o inactivos."""
+def clientes_configurados_activos(db: Session) -> set[str]:
+    """Devuelve los clientes de `REPOS_POR_CLIENTE` que existen y están activos (una sola consulta).
+
+    Si no hay clientes configurados, no consulta la base.
+    """
     clientes_configurados = list(settings.repos_por_cliente.keys())
     if not clientes_configurados:
-        return
+        return set()
 
-    activos = set(
+    return set(
         db.scalars(
             select(Cliente.id).where(
                 Cliente.id.in_(clientes_configurados),
@@ -129,6 +132,15 @@ def advertir_clientes_desconocidos(db: Session) -> None:
             )
         ).all()
     )
+
+
+def advertir_clientes_desconocidos(db: Session) -> None:
+    """Advierte por log si `REPOS_POR_CLIENTE` incluye clientes inexistentes o inactivos."""
+    clientes_configurados = list(settings.repos_por_cliente.keys())
+    if not clientes_configurados:
+        return
+
+    activos = clientes_configurados_activos(db)
     for cliente_id in clientes_configurados:
         if cliente_id not in activos:
             logger.warning(

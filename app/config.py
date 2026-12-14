@@ -10,6 +10,9 @@ JWT_SECRET_MIN_LENGTH = 32
 ALLOWED_JWT_ALGORITHMS = frozenset({"HS256"})
 ALLOWED_EVIDENCIA_BACKENDS = frozenset({"umbral", "desactivado"})
 REPO_SLUG_REGEX = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+# Rango del sync programado (0 = apagado). Sin GITHUB_TOKEN, GitHub permite 60 pedidos por hora.
+SYNC_INTERVALO_MIN = 5
+SYNC_INTERVALO_MAX = 1440
 
 
 class RepoConfig(BaseModel):
@@ -146,6 +149,21 @@ class Settings(BaseSettings):
     precargar_modelo: bool = True
     # Habilita la página HTML de prueba GET /ui (no habilitar en producción).
     ui_habilitada: bool = False
+    # Sync programado de repos de GitHub: cada cuántos minutos (0 = apagado; si no, entre 5 y 1440).
+    sync_intervalo_minutos: int = 0
+    # Corre una ronda apenas arranca la API, en segundo plano (solo si el intervalo es mayor que 0).
+    sync_al_arrancar: bool = False
+
+    @field_validator("sync_intervalo_minutos")
+    @classmethod
+    def validate_sync_intervalo_minutos(cls, value: int) -> int:
+        if value == 0 or SYNC_INTERVALO_MIN <= value <= SYNC_INTERVALO_MAX:
+            return value
+        raise ValueError(
+            f"SYNC_INTERVALO_MINUTOS inválido ({value}): usá 0 para apagarlo o un valor "
+            f"entre {SYNC_INTERVALO_MIN} y {SYNC_INTERVALO_MAX}. Menos de {SYNC_INTERVALO_MIN} "
+            "puede agotar el límite de GitHub (60 pedidos por hora sin token)."
+        )
 
     @field_validator("evidencia_backend")
     @classmethod
