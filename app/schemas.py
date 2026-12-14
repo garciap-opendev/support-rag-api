@@ -39,6 +39,9 @@ class DocumentoResumen(BaseModel):
     createdAt: datetime
 
 
+MAX_QUERY_REPOS = 10
+
+
 class ConsultaRequest(BaseModel):
     """Body JSON de POST /api/query."""
 
@@ -46,6 +49,7 @@ class ConsultaRequest(BaseModel):
 
     question: StrictStr
     k: StrictInt = Field(default=5, ge=1, le=20)
+    repos: list[StrictStr] | None = None
 
     @field_validator("question")
     @classmethod
@@ -54,6 +58,27 @@ class ConsultaRequest(BaseModel):
         if not limpia:
             raise ValueError("La pregunta no puede estar vacía.")
         return limpia
+
+    @field_validator("repos")
+    @classmethod
+    def validar_y_normalizar_repos(cls, valor: list[str] | None) -> list[str] | None:
+        if valor is None:
+            return None
+        if not 1 <= len(valor) <= MAX_QUERY_REPOS:
+            raise ValueError(
+                f"La lista de repositorios debe tener entre 1 y {MAX_QUERY_REPOS} elementos."
+            )
+        normalizados: list[str] = []
+        vistos: set[str] = set()
+        for item in valor:
+            limpio = item.strip()
+            if not limpio:
+                raise ValueError("Los nombres de repositorio no pueden estar vacíos.")
+            clave = limpio.lower()
+            if clave not in vistos:
+                vistos.add(clave)
+                normalizados.append(limpio)
+        return normalizados
 
 
 class ResultadoConsulta(BaseModel):
@@ -75,6 +100,7 @@ class ConsultaResponse(BaseModel):
 
     question: str
     k: int
+    repos: list[str] | None
     sufficientEvidence: bool
     bestScore: float | None
     threshold: float | None

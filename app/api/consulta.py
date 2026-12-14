@@ -1,4 +1,4 @@
-"""Endpoint de consulta vectorial con evaluación de evidencia (`POST /api/query`, M2-06 / M2-10)."""
+"""Endpoint de consulta vectorial con evaluación de evidencia y filtro por repos (`POST /api/query`, M2-06 / M2-10 / M2-19)."""
 
 import logging
 import time
@@ -13,6 +13,7 @@ from app.errors import ApiError, ErrorCode
 from app.schemas import ConsultaRequest, ConsultaResponse, ResultadoConsulta
 from app.services.busqueda import buscar_fragmentos
 from app.services.evidencia import MotivoEvidencia, get_evaluador_evidencia
+from app.services.repositorios import RepoDesconocidoError, obtener_repo_del_cliente
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +24,9 @@ MENSAJE_EVIDENCIA_INSUFICIENTE = (
     "No se encontró evidencia suficiente en la documentación para responder la pregunta."
 )
 MENSAJE_SIN_DOCUMENTOS = "No hay documentos indexados para responder la pregunta."
+MENSAJE_REPO_DESCONOCIDO = (
+    "Alguno de los repositorios indicados no está configurado o está inactivo para este cliente."
+)
 
 _MENSAJES_POR_MOTIVO: dict[MotivoEvidencia, str] = {
     MotivoEvidencia.SCORE_SUFICIENTE: MENSAJE_EVIDENCIA_SUFICIENTE,
@@ -53,6 +57,7 @@ def _log_consulta(
     cliente_id: str,
     largo_pregunta: int,
     k: int,
+    repos_count: int | None,
     resultados: int,
     mejor_score: float | None,
     evidencia_suficiente: bool | None,
@@ -60,8 +65,9 @@ def _log_consulta(
     codigo: int,
     duracion_ms: float,
 ) -> None:
-    """Emite una línea de log por consulta respondida sin incluir el texto de la pregunta."""
+    """Emite una línea de log por consulta respondida sin incluir la pregunta ni nombres de repos."""
     nivel = logging.WARNING if codigo >= 400 else logging.INFO
+    repos_texto = "-" if repos_count is None else str(repos_count)
     score_texto = "-" if mejor_score is None else f"{mejor_score:.4f}"
     evidencia_texto = (
         "-"
@@ -71,11 +77,12 @@ def _log_consulta(
     motivo_texto = "-" if motivo is None else motivo
     logger.log(
         nivel,
-        "Consulta POST /api/query clienteId=%s largo_pregunta=%d k=%d resultados=%d "
+        "Consulta POST /api/query clienteId=%s largo_pregunta=%d k=%d repos=%s resultados=%d "
         "mejor_score=%s evidencia_suficiente=%s motivo=%s codigo=%d duracion_ms=%.2f",
         cliente_id,
         largo_pregunta,
         k,
+        repos_texto,
         resultados,
         score_texto,
         evidencia_texto,
@@ -96,6 +103,7 @@ def consultar(
     cliente_log = _sanitizar_valor_log(cliente_id)
     pregunta = cuerpo.question
     largo_pregunta = len(pregunta)
+    repos_count = None if cuerpo.repos is None else len(cuerpo.repos)
 
     if largo_pregunta > settings.max_query_chars:
         duracion_ms = (time.perf_counter() - inicio) * 1000
@@ -103,6 +111,7 @@ def consultar(
             cliente_id=cliente_log,
             largo_pregunta=largo_pregunta,
             k=cuerpo.k,
+            repos_count=repos_count,
             resultados=0,
             mejor_score=None,
             evidencia_suficiente=None,
@@ -116,7 +125,36 @@ def consultar(
             f"La pregunta supera el máximo de {settings.max_query_chars} caracteres.",
         )
 
-    fragmentos = buscar_fragmentos(db, cliente_id, pregunta, cuerpo.k)
+    repos_resueltos: list[str] | None = None
+    if cuerpo.repos is not None:
+        try:
+            repos_resueltos = [
+                obtener_repo_del_cliente(cliente_id, repo).repo
+                for repo in cuerpo.repos
+            ]
+        except RepoDesconocidoError as exc:
+            duracion_ms = (time.perf_counter() - inicio) * 1000
+            _log_consulta(
+                cliente_id=cliente_log,
+                largo_pregunta=largo_pregunta,
+                k=cuerpo.k,
+                repos_count=repos_count,
+                resultados=0,
+                mejor_score=None,
+                evidencia_suficiente=None,
+                motivo=None,
+                codigo=status.HTTP_400_BAD_REQUEST,
+                duracion_ms=duracion_ms,
+            )
+            raise ApiError(
+                status.HTTP_400_BAD_REQUEST,
+                ErrorCode.UNKNOWN_REPO,
+                MENSAJE_REPO_DESCONOCIDO,
+            ) from exc
+
+    fragmentos = buscar_fragmentos(
+        db, cliente_id, pregunta, cuerpo.k, repos=repos_resueltos
+    )
     decision = get_evaluador_evidencia().evaluar(pregunta, fragmentos)
     mejor_score = (
         round(decision.mejor_score, 4) if decision.mejor_score is not None else None
@@ -143,6 +181,7 @@ def consultar(
         cliente_id=cliente_log,
         largo_pregunta=largo_pregunta,
         k=cuerpo.k,
+        repos_count=repos_count,
         resultados=len(resultados),
         mejor_score=mejor_score,
         evidencia_suficiente=decision.suficiente,
@@ -154,6 +193,7 @@ def consultar(
     return ConsultaResponse(
         question=pregunta,
         k=cuerpo.k,
+        repos=repos_resueltos,
         sufficientEvidence=decision.suficiente,
         bestScore=mejor_score,
         threshold=decision.umbral,
