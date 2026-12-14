@@ -706,12 +706,25 @@ curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicat
   - `sin_resultados` → `"No hay documentos indexados para responder la pregunta."`
 - `results`: siempre se devuelve completo con los hasta `k` fragmentos recuperados ordenados de mayor a menor `score` (redondeado a 4 decimales), **también cuando falta evidencia** (no se filtra por umbral: son las fuentes revisadas). Si el cliente no tiene documentos indexados, responde **200** con `"sufficientEvidence": false`, `"bestScore": null`, `"reason": "sin_resultados"`, `"resultsCount": 0` y `"results": []`.
 
+### Filtrar por repositorios (M2-19)
+
+El body de `POST /api/query` acepta el campo opcional `repos` (`list[str] | null`, entre `1` y `10` elementos):
+
+- Si se omite o es `null`, busca en toda la documentación del cliente (uploads y repos) y responde `"repos": null`.
+- Si se indica una lista, restringe la búsqueda únicamente a esos repositorios de GitHub del cliente (**los uploads quedan excluidos**) y devuelve los nombres exactos de `REPOS_POR_CLIENTE` en `"repos"` (normalizando espacios, mayúsculas y duplicados).
+- Si algún repo no está configurado para el cliente o está inactivo responde **400 `UNKNOWN_REPO`** (sin revelar nombres). Si la lista es vacía, supera 10 elementos o incluye valores vacíos/no string responde **422 `VALIDATION_ERROR`**.
+
+```json
+{"question": "¿Cómo registro un débito?", "k": 5, "repos": ["owner/nombre"]}
+```
+
 ### Errores posibles
 
 - **401 `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`:** falta el token Bearer, es inválido o está vencido.
 - **400 `UNKNOWN_CLIENT`:** el `clienteId` del token no existe o está inactivo.
 - **400 `QUERY_TOO_LONG`:** `question` (tras `strip()`) supera `MAX_QUERY_CHARS`.
-- **422 `VALIDATION_ERROR`:** falta `question`, está vacío, `k` fuera de `1..20` o de tipo inválido, campo extra o body no JSON.
+- **400 `UNKNOWN_REPO`:** alguno de los repositorios indicados en `repos` no está configurado o está inactivo para el cliente.
+- **422 `VALIDATION_ERROR`:** falta `question`, está vacío, `k` fuera de `1..20` o de tipo inválido, `repos` inválido, campo extra o body no JSON.
 - **405 `METHOD_NOT_ALLOWED`:** por ejemplo `GET /api/query`.
 - **500 `INTERNAL_ERROR`:** error inesperado (por ejemplo falla al calcular el embedding); el detalle va solo al log del servidor.
 

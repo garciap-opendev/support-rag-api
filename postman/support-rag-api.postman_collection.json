@@ -1403,7 +1403,7 @@
     },
     {
       "name": "Consulta",
-      "description": "Casos de consulta vectorial con evaluación de evidencia (`POST /api/query`, M2-06 / M2-10), autenticados con Bearer Token (`{{token}}`).",
+      "description": "Casos de consulta vectorial con evaluación de evidencia y filtro opcional por repositorios (`POST /api/query`, M2-06 / M2-10 / M2-19), autenticados con Bearer Token (`{{token}}`).",
       "item": [
         {
           "name": "Consulta OK (200)",
@@ -1422,6 +1422,7 @@
                   "pm.test(\"Estructura y conteo coherentes con k\", function () {",
                   "    pm.expect(cuerpo.question).to.eql(\"¿Cómo registro un débito?\");",
                   "    pm.expect(cuerpo.k).to.eql(5);",
+                  "    pm.expect(cuerpo.repos).to.eql(null);",
                   "    pm.expect(cuerpo.results).to.be.an(\"array\");",
                   "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
                   "    pm.expect(cuerpo.results.length).to.be.at.most(cuerpo.k);",
@@ -1809,6 +1810,180 @@
             "description": "`GET /api/query` no está soportado (las consultas se envían por `POST` con body JSON para no exponer la pregunta en la URL ni en los logs de acceso).",
             "method": "GET",
             "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta filtrada por repo (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"repos es un array de largo 1 y resultsCount coincide\", function () {",
+                  "    pm.expect(cuerpo.repos).to.be.an(\"array\").with.lengthOf(1);",
+                  "    pm.expect(cuerpo.repos[0]).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "});",
+                  "",
+                  "pm.test(\"Todos los results pertenecen al repo filtrado\", function () {",
+                  "    const esperado = cuerpo.repos[0].toLowerCase();",
+                  "    const todosCoinciden = cuerpo.results.every(",
+                  "        (item) => typeof item.repo === \"string\" && item.repo.toLowerCase() === esperado",
+                  "    );",
+                  "    pm.expect(todosCoinciden).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Consulta `POST /api/query` filtrando por el repositorio `{{repoSync}}` (excluye uploads y otros repositorios).\n\n**Requisito previo:** igual que en M2-18 (`Sync repo del cliente`), depende de tener el repositorio configurado en `REPOS_POR_CLIENTE` para `{{clienteId}}`, sincronizado, y cargado en la variable `repoSync` del environment. Si el repo está configurado pero todavía no se sincronizó, la API devuelve `200` con `results: []` (`reason: \"sin_resultados\"`) y el test de `results` pasa igual (`every` sobre un array vacío).",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cuál es el código de verificación de prueba?\",\n  \"k\": 5,\n  \"repos\": [\"{{repoSync}}\"]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta con repo desconocido (400 UNKNOWN_REPO)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error UNKNOWN_REPO sin revelar nombres\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"UNKNOWN_REPO\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.mensaje.toLowerCase()).to.not.include(\"no-existe\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `repos: [\"no-existe/no-existe\"]` (no configurado o inactivo para `{{clienteId}}`). Responde **400 UNKNOWN_REPO** con un mensaje fijo sin revelar nombres ni si el repo existe para otro cliente.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 5,\n  \"repos\": [\"no-existe/no-existe\"]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta con repos vacío (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo repos\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"'repos'\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `repos: []` (lista vacía no permitida; para buscar en todos los documentos se omite `repos` o se manda `null`). Responde **422 VALIDATION_ERROR**.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 5,\n  \"repos\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
             "url": {
               "raw": "{{baseUrl}}/api/query",
               "host": [
