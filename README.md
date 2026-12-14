@@ -22,11 +22,6 @@ API de ingesta documental (MVP1) construida con **Python 3.12**, **FastAPI**, **
   - [Tests de integración (PostgreSQL + `pgvector`)](#tests-de-integración-postgresql--pgvector)
   - [CI (GitHub Actions y prueba local con `act`)](#ci-github-actions-y-prueba-local-con-act)
 - [Casos de oro](#casos-de-oro)
-  - [Preparación](#preparación)
-  - [Casos](#casos)
-  - [Verificación en la base](#verificación-en-la-base)
-  - [Correr de una sola vez los casos que están en Postman](#correr-de-una-sola-vez-los-casos-que-están-en-postman)
-  - [Casos de oro pendientes](#casos-de-oro-pendientes)
 - [Listar y borrar documentos](#listar-y-borrar-documentos)
 - [Actualizar documentos (`PUT /api/documents/{id}`)](#actualizar-documentos-put-apidocumentsid)
 - [Ingesta de documentos de repositorios (servicio interno, M2-16)](#ingesta-de-documentos-de-repositorios-servicio-interno-m2-16)
@@ -281,116 +276,25 @@ act pull_request
 
 ## Casos de oro
 
-Los casos de oro son un set chico y fijo de casos críticos, cada uno con su entrada, su comando y su resultado esperado exacto, que se corren contra la API y la base reales en Docker. Tienen que pasar siempre: antes de abrir un PR, después de un merge a `dev` y cada vez que cambia el chunker, el extractor o el modelo de embeddings. Son la línea base contra regresiones; los tests de pytest no los reemplazan porque usan una base simulada (`tests/conftest.py`). Si un caso da otro resultado, es una regresión o un cambio intencional; si es intencional, se actualiza el valor esperado en esta sección en el mismo PR que lo cambia.
+Set fijo de pruebas contra la API y la base reales en Docker, dividido en dos tipos:
 
-### Preparación
-
-Siempre igual, en PowerShell desde la raíz del repo y con el `.env` en los valores de `.env.example` (`DATABASE_URL` a la base `db` de Docker, `EMBEDDING_PROVIDER=sentence-transformers`, `CHUNK_SIZE=500`, `CHUNK_OVERLAP=100`, `MAX_UPLOAD_MB=12`):
-
-```powershell
-docker compose down -v
-docker compose up --build -d
-fsutil file createnew postman\archivos\grande.pdf 13631488
-fsutil file createnew "$env:TEMP\justo12.pdf" 12582912
-$API = "http://localhost:8000/api/documents"
-$TOKEN = .venv\Scripts\python -c "from datetime import UTC, datetime, timedelta; import jwt; s = next(l.split('=',1)[1].strip() for l in open('.env', encoding='utf-8') if l.startswith('JWT_SECRET=')); print(jwt.encode({'clienteId': 'omint', 'exp': int((datetime.now(UTC) + timedelta(minutes=30)).timestamp())}, s, algorithm='HS256'))"
-```
-
-> **`docker compose down -v` borra la base local** (documentos, chunks y clientes agregados a mano). Para no perderla, se pueden correr los casos en un proyecto aparte: bajar el stack normal con `docker compose down`, levantar `docker compose -p casos-de-oro up --build -d`, correr los casos (las consultas a la base con `docker compose -p casos-de-oro exec db ...`) y al terminar `docker compose -p casos-de-oro down -v` y `docker compose up -d`. Usa los mismos puertos (`5432` y `8000`), así que no puede haber otro stack levantado en ellos.
-
-- `grande.pdf` (13 MB, más que el límite) y `justo12.pdf` (12 MB exactos, `12582912` bytes) son archivos llenos de ceros y **no se versionan**. `justo12.pdf` se genera en una carpeta temporal (`$env:TEMP`) para no dejarlo en el repo. En Linux/macOS: `truncate -s 13M postman/archivos/grande.pdf` y `truncate -s 12M /tmp/justo12.pdf`.
-- En PowerShell se usa `curl.exe`: `curl` a secas es un alias de `Invoke-WebRequest`. Con `-si` se ve el status en la primera línea de la respuesta.
-
-### Casos
-
-Se corren en orden, sobre una base recién creada: CO-03 depende de CO-02, CO-05 cuenta los chunks de CO-02 y CO-04, y CO-11 y CO-12 usan el `chico.pdf` de `omint` de CO-02.
-
-| ID | Qué valida | Cómo se corre | Resultado esperado | Cubierto por |
-|---|---|---|---|---|
-| CO-01 | API levantada y conectada a la base (sin token) | `curl.exe -si http://localhost:8000/health` | 200 `{"status":"ok","database":"connected"}` | Postman: Salud / GET /health (200). pytest: `test_health_ok`, `test_health_consulta_la_base` |
-| CO-02 | Ingesta de un PDF nuevo | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/chico.pdf $API` | 201, `chunksCount: 1`, `alreadyIndexed: false`, `"message": "Documento indexado correctamente."` | Postman (parcial): Ingesta OK / PDF válido (201 o 200). pytest: `test_post_documents_crea_documento_con_content_y_source_upload`, `test_log_ingesta_documento_nuevo_201` |
-| CO-03 | Deduplicación idempotente | El mismo comando de CO-02 | 200, el mismo `documentId` de CO-02, `chunksCount: 1`, `alreadyIndexed: true`, `"message": "El documento ya estaba indexado para este cliente."` y `"warning"` indicando usar `PUT /api/documents/{id}` | Postman: Ingesta OK / PDF repetido (200). pytest: `test_ingesta_idempotente_no_duplica_documento`, `test_post_documento_ya_indexado_incluye_aviso_de_put`, `test_log_ingesta_documento_duplicado_200` |
-| CO-04 | Ingesta de un `.md` con secciones `##` | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/rag-docs-01-introduccion.md $API` | 201, `chunksCount: 5` (introducción + 4 secciones `##`, con `CHUNK_SIZE=500` y `CHUNK_OVERLAP=100`), `alreadyIndexed: false` | Postman (parcial): Ingesta OK / Subir .md de rag-docs. pytest: `test_ingesta_md_con_secciones_h2_persiste_documento_y_chunks_por_seccion`, `test_md_valido_se_ingesta_de_punta_a_punta` |
-| CO-05 | Vectores guardados, de dimensión 384 (`intfloat/multilingual-e5-small`) | Consultas 1 y 2 de "Verificación en la base", después de CO-04 | Consulta 1: `total = con_vector` y `dims = 384` (con CO-02 y CO-04: total 6, con_vector 6, dims 384). Consulta 2: `chico.pdf` 1 chunk, `rag-docs-01-introduccion.md` 5 chunks | Solo manual. pytest, sin base real: `test_chunk_mantiene_embedding_384_y_define_indice_hnsw`, `test_sentence_transformer_provider_dimension_normalizacion_y_prefijo` |
-| CO-06 | Tipo de archivo no permitido | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/invalido.txt $API` | 400 `{"error":"UNSUPPORTED_FILE_TYPE","mensaje":"Tipo de archivo no permitido. Se aceptan .pdf y .md."}` | Postman: Errores / Tipo no permitido .txt. pytest: `test_tipo_no_permitido_400_y_no_ingesta[notas.txt]` |
-| CO-07 | Contenido que no coincide con la extensión | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/falso.pdf $API` y lo mismo con `file=@postman/archivos/binario.md` | `falso.pdf`: 400 `INVALID_PDF` `"El archivo no es un PDF válido."`. `binario.md`: 400 `INVALID_MD` `"El archivo .md no es texto UTF-8 válido."` | Postman: Errores / .pdf que no es PDF y .md binario. pytest: `test_pdf_con_contenido_que_no_es_pdf_400_invalid_pdf`, `test_md_binario_o_utf8_invalido_400_invalid_md` |
-| CO-08 | Archivos sin contenido útil | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/vacio.pdf $API` y lo mismo con `file=@postman/archivos/sin-texto.pdf` | `vacio.pdf`: 400 `EMPTY_FILE` `"El archivo enviado está vacío."`. `sin-texto.pdf`: 400 `PDF_WITHOUT_TEXT` `"El PDF no contiene texto extraíble."` | Postman: Errores / Archivo vacío y PDF sin texto. pytest: `test_400_archivo_vacio`, `test_400_pdf_sin_texto` |
-| CO-09 | Límite de tamaño (12 MB) | `curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/grande.pdf $API` y `curl.exe -si -H "Authorization: Bearer $TOKEN" -F "file=@$env:TEMP\justo12.pdf" $API` | `grande.pdf`: 413 `FILE_TOO_LARGE` `"El archivo supera el tamaño máximo de 12 MB."`. `justo12.pdf`: 400 `INVALID_PDF` `"El archivo no es un PDF válido."`, porque pasa el límite y falla recién en el contenido (está lleno de ceros) | Postman: Errores / Archivo de más de 12 MB (solo `grande.pdf`; `justo12.pdf` es manual). pytest: `test_413_archivo_mayor_al_limite`, `test_archivo_justo_en_el_limite_no_da_413` |
-| CO-10 | Cliente inexistente en el token | Generar `$TOKEN_OMIMT` (igual que `$TOKEN`, con `clienteId: 'omimt'`) y correr `curl.exe -si -H "Authorization: Bearer $TOKEN_OMIMT" -F file=@postman/archivos/chico.pdf $API` | 400 `UNKNOWN_CLIENT` `"El cliente 'omimt' no existe o está inactivo."` | Postman (parcial, usa `no-existe`): Token / Cliente inexistente en el token. pytest: `test_cliente_desconocido_400_y_no_ingesta`, `test_post_token_cliente_inexistente_400_unknown_client` |
-| CO-11 | Aislamiento por cliente (token de otro cliente) | Pasos de CO-11, abajo | Subida para `demo`: 201 con **otro** `documentId` (distinto del de `omint`). Listado de `demo`: un solo documento, `chico.pdf`. Consulta 3: una fila de `omint` y una de `demo`. Borrar el documento de `omint` con token de `demo`: 404 `DOCUMENT_NOT_FOUND` `"El documento no existe."` | Solo manual. pytest, sin base real: `test_borrar_de_otro_cliente_404_igual_que_inexistente`, `test_listar_consulta_filtra_por_cliente_ordena_y_no_trae_content` |
-| CO-12 | Borrar y volver a subir | Pasos de CO-12, abajo | DELETE: 204 sin cuerpo. El mismo DELETE otra vez: 404 `DOCUMENT_NOT_FOUND`. Consulta 4: 0 chunks de ese documento. Volver a subir: 201, `alreadyIndexed: false`, `documentId` nuevo | Postman: Listar y borrar / Borrar documento (204), Borrar el mismo documento otra vez (404) y Re-subir el PDF borrado (201); los 0 chunks son manuales. pytest: `test_borrar_ok_204_borra_chunks_y_documento`, `test_borrar_inexistente_404`, `test_resubir_despues_de_borrar_da_201` |
-| CO-13 | Pedido sin token | `curl.exe -si -F file=@postman/archivos/chico.pdf $API` | 401 `{"error":"TOKEN_MISSING","mensaje":"Se requiere un token Bearer en el header Authorization."}` y header `WWW-Authenticate: Bearer` | Postman: Token / Sin token (401 TOKEN_MISSING). pytest: `test_post_sin_token_401_token_missing`, `test_listar_sin_token_401`, `test_borrar_sin_token_401` |
-| CO-14 | Token con firma alterada (ej. en JWT.io) | Cambiar 1 carácter de la firma de `$TOKEN` en `$TOKEN_MALO` y correr `curl.exe -si -H "Authorization: Bearer $TOKEN_MALO" -F file=@postman/archivos/chico.pdf $API` | 401 `{"error":"TOKEN_INVALID","mensaje":"El token de autenticación es inválido."}` y header `WWW-Authenticate: Bearer` | Postman: Token / Firma alterada (401 TOKEN_INVALID). pytest: `test_post_token_firma_alterada_401_token_invalid`, `test_token_firma_alterada_401_token_invalid` |
-| CO-15 | Token vencido | Generar `$TOKEN_VENCIDO` con `timedelta(minutes=-5)` y correr `curl.exe -si -H "Authorization: Bearer $TOKEN_VENCIDO" -F file=@postman/archivos/chico.pdf $API` | 401 `{"error":"TOKEN_EXPIRED","mensaje":"El token de autenticación está vencido."}` y header `WWW-Authenticate: Bearer` | Postman: Token / Token vencido (401 TOKEN_EXPIRED). pytest: `test_post_token_expirado_401_token_expired`, `test_token_expirado_401_token_expired` |
-| CO-16 | Archivo de 13 MB sin token (401, no 413) | `curl.exe -si -F file=@postman/archivos/grande.pdf $API` | 401 `{"error":"TOKEN_MISSING","mensaje":"Se requiere un token Bearer en el header Authorization."}` y header `WWW-Authenticate: Bearer` (no 413 `FILE_TOO_LARGE`) | Postman: Token / 13 MB sin token (401 TOKEN_MISSING). pytest: `test_post_archivo_13mb_sin_token_da_401_no_413` |
-
-"(parcial)" quiere decir que el pedido de Postman cubre el caso pero no mira el valor exacto (acepta 200 en la primera subida, pide `chunksCount > 1` o usa otro `clienteId`); el valor exacto se confirma con el comando de la tabla.
-
-Pasos de CO-11 (crea el cliente `demo` como en la sección "Clientes" y firma un token para `demo`):
+- **Técnicos (CO-01 a CO-16):** validan que la API responda bien (token, subida, límites, borrado y aislamiento por cliente).
+- **Funcionales (145 casos en 8 categorías):** validan si `POST /api/query` decide bien evidencia suficiente/insuficiente y recupera la fuente esperada.
 
 ```powershell
-docker compose exec db psql -U postgres -d rag_db -c "INSERT INTO clientes (id, nombre) VALUES ('demo', 'Demo');"
-$TOKEN_DEMO = .venv\Scripts\python -c "from datetime import UTC, datetime, timedelta; import jwt; s = next(l.split('=',1)[1].strip() for l in open('.env', encoding='utf-8') if l.startswith('JWT_SECRET=')); print(jwt.encode({'clienteId': 'demo', 'exp': int((datetime.now(UTC) + timedelta(minutes=30)).timestamp())}, s, algorithm='HS256'))"
-curl.exe -si -H "Authorization: Bearer $TOKEN_DEMO" -F file=@postman/archivos/chico.pdf $API
-curl.exe -s -H "Authorization: Bearer $TOKEN_DEMO" $API
-$ID = ((curl.exe -s -H "Authorization: Bearer $TOKEN" $API | ConvertFrom-Json) | Where-Object filename -eq 'chico.pdf').id
-curl.exe -si -X DELETE -H "Authorization: Bearer $TOKEN_DEMO" "$API/$ID"
-```
-
-`$ID` es el `documentId` del `chico.pdf` de `omint`. Los paréntesis alrededor de `ConvertFrom-Json` hacen falta en Windows PowerShell 5.1: sin ellos, el filtro no recorre la lista y `$ID` queda vacío.
-
-Pasos de CO-12 (sigue con el `$ID` de CO-11):
-
-```powershell
-curl.exe -si -X DELETE -H "Authorization: Bearer $TOKEN" "$API/$ID"
-curl.exe -si -X DELETE -H "Authorization: Bearer $TOKEN" "$API/$ID"
-docker compose exec db psql -U postgres -d rag_db -c "select count(*) chunks from chunks where document_id = '$ID';"
-curl.exe -si -H "Authorization: Bearer $TOKEN" -F file=@postman/archivos/chico.pdf $API
-```
-
-### Verificación en la base
-
-```powershell
-# 1. Todos los chunks tienen vector y son de dimensión 384 (CO-05)
-docker compose exec db psql -U postgres -d rag_db -c "select count(*) total, count(embedding) con_vector, min(vector_dims(embedding)) dims from chunks;"
-# 2. Chunks por documento de omint (CO-05)
-docker compose exec db psql -U postgres -d rag_db -c "select d.filename, count(c.id) chunks from documents d join chunks c on c.document_id = d.id where d.client_id = 'omint' group by d.filename order by d.filename;"
-# 3. El mismo archivo guardado por separado para cada cliente (CO-11)
-docker compose exec db psql -U postgres -d rag_db -c "select client_id, filename from documents where filename = 'chico.pdf';"
-# 4. Chunks del documento borrado (CO-12, con el $ID de CO-11)
-docker compose exec db psql -U postgres -d rag_db -c "select count(*) chunks from chunks where document_id = '$ID';"
-```
-
-Para dejar la base limpia al terminar, borrar `demo` y sus documentos (los chunks se borran en cascada) y el archivo temporal:
-
-```powershell
-docker compose exec db psql -U postgres -d rag_db -c "delete from documents where client_id = 'demo';" -c "delete from clientes where id = 'demo';"
-Remove-Item "$env:TEMP\justo12.pdf"
-```
-
-O, si no importa perder lo indexado, `docker compose down -v`.
-
-### Correr de una sola vez los casos que están en Postman
-
-Con la API levantada, desde la raíz del repo (en PowerShell, pasando `JWT_SECRET` desde `.env` sin mostrarlo):
-
-```powershell
+# Técnicos (colección Postman con newman, con la API levantada)
 $s = (Select-String '^JWT_SECRET=' .env).Line.Split('=',2)[1]
 npx newman run postman/support-rag-api.postman_collection.json -e postman/local.postman_environment.json --env-var "jwtSecret=$s"
+
+# Funcionales (ingesta temporal de los manuales de Omint y eval/repo_prueba)
+docker compose up -d db
+docker compose run --rm --no-deps `
+  -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_db `
+  -v "C:\ruta\manuales-omint:/manuales:ro" `
+  api python -m eval.casos_oro --manuales /manuales
 ```
 
-Cubre CO-01 a CO-04, CO-06 a CO-08, CO-09 con `grande.pdf`, CO-10, CO-12 (sin el conteo de chunks) y CO-13 a CO-16, con las salvedades de "(parcial)". Quedan solo manuales CO-05, CO-09 con `justo12.pdf` y CO-11. La colección borra y vuelve a subir el `chico.pdf` de `omint`, así que conviene correrla después de los casos manuales o sobre una base limpia. En la carpeta **Repos**, el caso `Sync repo del cliente (200)` requiere tener un repo real en `REPOS_POR_CLIENTE` y pasar `--env-var "repoSync=owner/nombre"` (si no está configurado, ese caso falla y es esperable).
-
-### Casos de oro pendientes
-
-El endpoint `POST /api/query` ya está disponible con evaluación de evidencia suficiente (M2-10); los casos de oro completos de consulta (incluido el filtro por `repos`) se completan en M2-22:
-
-| Caso | Cómo se corre | Resultado esperado |
-|---|---|---|
-| `POST /api/query` con evidencia suficiente (`"¿Cómo registro un débito?"`) | `[IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Cómo registro un débito?", "k": 5}')` y `curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query` | 200 OK; `sufficientEvidence: true`, `reason: "score_suficiente"`, `bestScore >= threshold` (`0.865`), `message: "Se encontró evidencia suficiente en la documentación."`, y hasta 5 chunks del documento esperado (`05-alertas-y-debitos.md` / `Manual_OMINT_Auditor.pdf`) ordenados por `score` descendente |
-| `POST /api/query` sin evidencia / fuera de tema (`"¿Quién ganó el mundial de fútbol 2022?"`) | `[IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Quién ganó el mundial de fútbol 2022?", "k": 5}')` y `curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query` | 200 OK (con `EMBEDDING_PROVIDER=sentence-transformers`); `sufficientEvidence: false`, `reason: "score_bajo_umbral"`, `bestScore < threshold`, `message: "No se encontró evidencia suficiente en la documentación para responder la pregunta."`, y `results` sigue trayendo los fragmentos revisados |
-
-El set de preguntas de Omint para evaluar la búsqueda y el clasificador Nivel 1 / Nivel 2, y cómo validarlo, está en [`eval/README.md`](eval/README.md). El informe comparativo del spike de Laya frente al baseline por umbral (M2-11) está en [`docs/spike-laya.md`](docs/spike-laya.md).
+El `-e DATABASE_URL` evita escribir en la base del `.env` (por ejemplo Neon). Detalle completo (preparación, tabla CO-01 a CO-16, casos manuales y resultados) en [`docs/casos-de-oro.md`](docs/casos-de-oro.md).
 
 ## Listar y borrar documentos
 
