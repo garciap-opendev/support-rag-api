@@ -11,9 +11,10 @@ from app.config import settings
 from app.database import get_db
 from app.errors import ApiError, ErrorCode
 from app.schemas import ConsultaRequest, ConsultaResponse, ResultadoConsulta
-from app.services.busqueda import buscar_fragmentos
+from app.services.busqueda import ResultadoBusqueda, buscar_fragmentos
 from app.services.evidencia import MotivoEvidencia, get_evaluador_evidencia
 from app.services.repositorios import RepoDesconocidoError, obtener_repo_del_cliente
+from app.services.seleccion_evidencia import seleccionar_evidencia_con_config
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,21 @@ def _sanitizar_valor_log(valor: str | None) -> str:
     return limpio
 
 
+def _a_resultado_consulta(item: ResultadoBusqueda) -> ResultadoConsulta:
+    """Convierte un `ResultadoBusqueda` en el esquema de salida con score redondeado."""
+    return ResultadoConsulta(
+        content=item.fragmento,
+        score=round(item.score, 4),
+        documentId=item.document_id,
+        filename=item.filename,
+        source=item.source,
+        repo=item.repo,
+        path=item.path,
+        page=item.pagina,
+        chunkIndex=item.chunk_index,
+    )
+
+
 def _log_consulta(
     *,
     cliente_id: str,
@@ -59,15 +75,23 @@ def _log_consulta(
     k: int,
     repos_count: int | None,
     resultados: int,
+    evidencia: int | None,
+    desc_duplicado: int | None,
+    desc_score: int | None,
+    desc_tope: int | None,
     mejor_score: float | None,
     evidencia_suficiente: bool | None,
     motivo: str | None,
     codigo: int,
     duracion_ms: float,
 ) -> None:
-    """Emite una línea de log por consulta respondida sin incluir la pregunta ni nombres de repos."""
+    """Emite una línea de log por consulta respondida sin incluir la pregunta, contenido ni repos."""
     nivel = logging.WARNING if codigo >= 400 else logging.INFO
     repos_texto = "-" if repos_count is None else str(repos_count)
+    evidencia_cant_texto = "-" if evidencia is None else str(evidencia)
+    desc_duplicado_texto = "-" if desc_duplicado is None else str(desc_duplicado)
+    desc_score_texto = "-" if desc_score is None else str(desc_score)
+    desc_tope_texto = "-" if desc_tope is None else str(desc_tope)
     score_texto = "-" if mejor_score is None else f"{mejor_score:.4f}"
     evidencia_texto = (
         "-"
@@ -78,12 +102,17 @@ def _log_consulta(
     logger.log(
         nivel,
         "Consulta POST /api/query clienteId=%s largo_pregunta=%d k=%d repos=%s resultados=%d "
+        "evidencia=%s desc_duplicado=%s desc_score=%s desc_tope=%s "
         "mejor_score=%s evidencia_suficiente=%s motivo=%s codigo=%d duracion_ms=%.2f",
         cliente_id,
         largo_pregunta,
         k,
         repos_texto,
         resultados,
+        evidencia_cant_texto,
+        desc_duplicado_texto,
+        desc_score_texto,
+        desc_tope_texto,
         score_texto,
         evidencia_texto,
         motivo_texto,
@@ -113,6 +142,10 @@ def consultar(
             k=cuerpo.k,
             repos_count=repos_count,
             resultados=0,
+            evidencia=None,
+            desc_duplicado=None,
+            desc_score=None,
+            desc_tope=None,
             mejor_score=None,
             evidencia_suficiente=None,
             motivo=None,
@@ -140,6 +173,10 @@ def consultar(
                 k=cuerpo.k,
                 repos_count=repos_count,
                 resultados=0,
+                evidencia=None,
+                desc_duplicado=None,
+                desc_score=None,
+                desc_tope=None,
                 mejor_score=None,
                 evidencia_suficiente=None,
                 motivo=None,
@@ -161,20 +198,19 @@ def consultar(
     )
     mensaje = _MENSAJES_POR_MOTIVO[decision.motivo]
 
-    resultados = [
-        ResultadoConsulta(
-            content=item.fragmento,
-            score=round(item.score, 4),
-            documentId=item.document_id,
-            filename=item.filename,
-            source=item.source,
-            repo=item.repo,
-            path=item.path,
-            page=item.pagina,
-            chunkIndex=item.chunk_index,
-        )
-        for item in fragmentos
-    ]
+    resultados = [_a_resultado_consulta(item) for item in fragmentos]
+
+    if decision.suficiente:
+        seleccion = seleccionar_evidencia_con_config(fragmentos)
+        evidencia = [_a_resultado_consulta(item) for item in seleccion.evidencia]
+        desc_duplicado = seleccion.descartados_duplicado
+        desc_score = seleccion.descartados_score
+        desc_tope = seleccion.descartados_tope
+    else:
+        evidencia = []
+        desc_duplicado = 0
+        desc_score = 0
+        desc_tope = 0
 
     duracion_ms = (time.perf_counter() - inicio) * 1000
     _log_consulta(
@@ -183,6 +219,10 @@ def consultar(
         k=cuerpo.k,
         repos_count=repos_count,
         resultados=len(resultados),
+        evidencia=len(evidencia),
+        desc_duplicado=desc_duplicado,
+        desc_score=desc_score,
+        desc_tope=desc_tope,
         mejor_score=mejor_score,
         evidencia_suficiente=decision.suficiente,
         motivo=decision.motivo.value,
@@ -201,4 +241,6 @@ def consultar(
         message=mensaje,
         resultsCount=len(resultados),
         results=resultados,
+        evidenceCount=len(evidencia),
+        evidence=evidencia,
     )

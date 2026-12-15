@@ -255,4 +255,6 @@ def test_post_query_con_repo_configurado_sin_documentos_responde_200_vacio(
         "message": MENSAJE_SIN_DOCUMENTOS,
         "resultsCount": 0,
         "results": [],
+        "evidenceCount": 0,
+        "evidence": [],
     }

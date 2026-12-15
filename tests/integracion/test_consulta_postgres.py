@@ -15,6 +15,7 @@ from app.api.consulta import (
 )
 from app.config import settings
 from app.models import Chunk, Cliente
+from app.services.ingestion import ingest_repo_document
 
 MD_DEBITOS = (
     "# Manual de auditoría\n\n"
@@ -155,4 +156,70 @@ def test_post_query_aislamiento_entre_clientes(
         "message": MENSAJE_SIN_DOCUMENTOS,
         "resultsCount": 0,
         "results": [],
+        "evidenceCount": 0,
+        "evidence": [],
     }
+
+
+@pytest.mark.integracion
+def test_post_query_deduplica_evidencia_entre_upload_y_repo_mismo_cliente(
+    client_integracion: TestClient,
+    db_integracion: Session,
+    auth_headers: Callable[..., dict[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upload y documento de GitHub con contenido idéntico del mismo cliente: `results` trae ambos, `evidence` uno solo."""
+    monkeypatch.setattr(settings, "evidencia_backend", "umbral")
+    monkeypatch.setattr(settings, "umbral_evidencia", 0.865)
+    monkeypatch.setattr(settings, "evidencia_score_minimo", 0.84)
+    monkeypatch.setattr(settings, "evidencia_max_fragmentos", 20)
+    monkeypatch.setattr(settings, "evidencia_max_caracteres", 0)
+
+    texto_compartido = (
+        "## Protocolo de conciliación de reintegros\n\n"
+        "El área de liquidaciones valida el comprobante fiscal y confirma el reintegro dentro de las 48 horas hábiles.\n"
+    )
+    contenido_bytes = texto_compartido.encode("utf-8")
+
+    subida = client_integracion.post(
+        "/api/documents",
+        headers=auth_headers("omint"),
+        files={"file": ("protocolo_reintegros.md", contenido_bytes, "text/markdown")},
+    )
+    assert subida.status_code == 201
+    doc_upload_id = subida.json()["documentId"]
+
+    res_repo = ingest_repo_document(
+        db_integracion,
+        client_id="omint",
+        repo="owner/docs-reintegros",
+        path="docs/copia-protocolo-reintegros.md",
+        commit_sha="dedup1234",
+        file_bytes=contenido_bytes,
+    )
+    assert res_repo.accion == "creado"
+
+    chunks = db_integracion.scalars(
+        select(Chunk).where(Chunk.document_id == UUID(doc_upload_id))
+    ).all()
+    assert len(chunks) == 1
+    texto_chunk = chunks[0].content
+
+    consulta = client_integracion.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": texto_chunk, "k": 5},
+    )
+
+    assert consulta.status_code == 200
+    cuerpo = consulta.json()
+    assert cuerpo["sufficientEvidence"] is True
+    assert cuerpo["resultsCount"] == 2
+    assert {item["source"] for item in cuerpo["results"]} == {"upload", "github"}
+    assert {item["documentId"] for item in cuerpo["results"]} == {
+        doc_upload_id,
+        str(res_repo.document_id),
+    }
+    assert cuerpo["evidenceCount"] == 1
+    assert len(cuerpo["evidence"]) == 1
+    assert cuerpo["evidence"][0]["content"] == texto_chunk

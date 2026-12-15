@@ -1456,6 +1456,15 @@
                   "    for (let i = 1; i < cuerpo.results.length; i++) {",
                   "        pm.expect(cuerpo.results[i - 1].score).to.be.at.least(cuerpo.results[i].score);",
                   "    }",
+                  "});",
+                  "",
+                  "pm.test(\"Evidencia filtrada coherente con results y sufficientEvidence\", function () {",
+                  "    pm.expect(cuerpo.evidence).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(cuerpo.evidence.length);",
+                  "    pm.expect(cuerpo.evidence.length).to.be.at.most(cuerpo.results.length);",
+                  "    if (!cuerpo.sufficientEvidence) {",
+                  "        pm.expect(cuerpo.evidence).to.eql([]);",
+                  "    }",
                   "});"
                 ]
               }
@@ -1473,6 +1482,67 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta sin k (default 20)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Usa k=20 por defecto y devuelve evidence coherente\", function () {",
+                  "    pm.expect(cuerpo.k).to.eql(20);",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "    pm.expect(cuerpo.results.length).to.be.at.most(20);",
+                  "    pm.expect(cuerpo.evidence).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(cuerpo.evidence.length);",
+                  "    pm.expect(cuerpo.evidence.length).to.be.at.most(cuerpo.results.length);",
+                  "    if (!cuerpo.sufficientEvidence) {",
+                  "        pm.expect(cuerpo.evidence).to.eql([]);",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Consulta `POST /api/query` omitiendo `k` para verificar el valor por defecto `20` (techo de candidatos) y la estructura de `evidence` y `evidenceCount`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1512,6 +1582,8 @@
                   "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
                   "    pm.expect(cuerpo.results).to.be.an(\"array\");",
                   "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "    pm.expect(cuerpo.evidence).to.eql([]);",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(0);",
                   "});"
                 ]
               }

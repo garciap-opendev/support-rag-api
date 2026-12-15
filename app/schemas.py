@@ -48,7 +48,7 @@ class ConsultaRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: StrictStr
-    k: StrictInt = Field(default=5, ge=1, le=20)
+    k: StrictInt = Field(default=20, ge=1, le=20)
     repos: list[StrictStr] | None = None
 
     @field_validator("question")
@@ -108,6 +108,8 @@ class ConsultaResponse(BaseModel):
     message: str
     resultsCount: int
     results: list[ResultadoConsulta]
+    evidenceCount: int
+    evidence: list[ResultadoConsulta]
 
 
 class RepoResumen(BaseModel):

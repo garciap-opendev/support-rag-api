@@ -83,6 +83,9 @@ Copy-Item .env.example .env
    - `MAX_QUERY_CHARS` (`1000` por defecto): longitud máxima de `question` (luego de `strip()`) en `POST /api/query`; si se supera, la API responde 400 `QUERY_TOO_LONG`
    - `EVIDENCIA_BACKEND` (`umbral` por defecto): estrategia para evaluar si la evidencia recuperada alcanza (`umbral` o `desactivado`; cualquier otro valor frena el arranque; ver [Evidencia suficiente (M2-09)](#evidencia-suficiente-m2-09))
    - `UMBRAL_EVIDENCIA` (`0.865` por defecto, rango `(0, 1]`): score mínimo exigido al mejor fragmento cuando `EVIDENCIA_BACKEND=umbral`
+   - `EVIDENCIA_SCORE_MINIMO` (`0.84` por defecto, rango `[0, 1]`): score mínimo de cada fragmento para entrar a `evidence` (`0` = sin filtro por score)
+   - `EVIDENCIA_MAX_FRAGMENTOS` (`20` por defecto, rango `1..20`): máximo de fragmentos en `evidence`
+   - `EVIDENCIA_MAX_CARACTERES` (`0` por defecto; `0` = sin tope, si no `>= 500`): máximo de caracteres sumando el `content` de `evidence`
    - `JWT_SECRET` (obligatoria, sin valor por defecto; mínimo 32 caracteres/bytes para `HS256`): clave secreta simétrica para JWT. Reemplazar el placeholder de `.env.example` por un secreto aleatorio local (por ejemplo con `python -c "import secrets; print(secrets.token_urlsafe(32))"`) y nunca versionar `.env` ni compartir el valor en logs o repositorios
    - `JWT_ALGORITHM` (`HS256` por defecto): algoritmo simétrico usado para JWT
    - `GITHUB_TOKEN` (opcional, vacío por defecto): token de solo lectura de GitHub para la sincronización de repositorios; sin token GitHub limita a 60 pedidos por hora (con token, 5000) y es obligatorio para repos privados (`GITHUB_API_URL` y `GITHUB_TIMEOUT_SEGUNDOS` también son configurables)
@@ -568,7 +571,7 @@ Content-Type: application/json
 ```
 
 - `question` *(obligatorio, string)*: se recorta con `strip()`. Si falta, no es string, queda vacío o solo contiene espacios → **422 `VALIDATION_ERROR`**. Si su largo (tras `strip()`) supera `MAX_QUERY_CHARS` (`1000` por defecto) → **400 `QUERY_TOO_LONG`**.
-- `k` *(opcional, entero estricto entre `1` y `20`, por defecto `5`)*: valores fuera de rango, decimales, strings (`"5"`) o booleanos (`true`) → **422 `VALIDATION_ERROR`**.
+- `k` *(opcional, entero estricto entre `1` y `20`, por defecto `20`)*: valores fuera de rango, decimales, strings (`"5"`) o booleanos (`true`) → **422 `VALIDATION_ERROR`**.
 - Campos extra en el body (por ejemplo `repos`) → **422 `VALIDATION_ERROR`** (`extra="forbid"`).
 - **Orden de validación:** primero se valida el token y el cliente activo (`Depends(cliente_id_actual)`), y después los campos del body: sin token y con un JSON de campos inválidos (por ejemplo `{"k": 0}`) responde **401 `TOKEN_MISSING`**. Excepción: un body que **no es JSON válido** responde **422 `VALIDATION_ERROR`** incluso sin token, porque FastAPI parsea el cuerpo antes de ejecutar las dependencias (mismo comportamiento que el multipart en `POST /api/documents`).
 
@@ -617,6 +620,13 @@ curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicat
   - `score_bajo_umbral` → `"No se encontró evidencia suficiente en la documentación para responder la pregunta."`
   - `sin_resultados` → `"No hay documentos indexados para responder la pregunta."`
 - `results`: siempre se devuelve completo con los hasta `k` fragmentos recuperados ordenados de mayor a menor `score` (redondeado a 4 decimales), **también cuando falta evidencia** (no se filtra por umbral: son las fuentes revisadas). Si el cliente no tiene documentos indexados, responde **200** con `"sufficientEvidence": false`, `"bestScore": null`, `"reason": "sin_resultados"`, `"resultsCount": 0` y `"results": []`.
+
+### Evidencia para el MVP3 (MS1)
+
+- **`evidence` vs. `results`:** `results` (`resultsCount`) sigue devolviendo todos los candidatos recuperados; `evidence` (`evidenceCount`) entrega únicamente los fragmentos filtrados listos para el MVP3.
+- **Orden del filtro (`app/services/seleccion_evidencia.py`):** duplicados por texto normalizado (conserva el de mayor score sin importar documento o repo) → score mínimo → tope de cantidad → tope de caracteres (el primer fragmento entra siempre; los que exceden el remanente se saltean).
+- **Evidencia insuficiente:** si `sufficientEvidence` es `false`, `evidence` queda vacía (`[]`) y `evidenceCount` en `0`.
+- **Defaults:** `k` por defecto pasa a `20` (techo de candidatos); con `EVIDENCIA_SCORE_MINIMO=0.84`, `EVIDENCIA_MAX_FRAGMENTOS=20` y `EVIDENCIA_MAX_CARACTERES=0` (sin tope), la cantidad de evidencia la decide el score mínimo.
 
 ### Filtrar por repositorios (M2-19)
 
