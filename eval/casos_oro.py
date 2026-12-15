@@ -661,14 +661,13 @@ def _cargar_docs_repo_prueba(carpeta_docs: Path = CARPETA_REPO_PRUEBA_DOCS) -> d
     return {f"docs/{archivo.name}": archivo.read_bytes() for archivo in archivos}
 
 
-def ejecutar_evaluacion(
+def recuperar_fragmentos_con_ingesta_temporal(
     carpeta_manuales: Path,
+    casos: Sequence[CasoOro] | None = None,
     *,
     k: int = K_DEFECTO,
-    ruta_csv: Path = ARCHIVO_SALIDA_CSV,
-    ruta_md: Path = ARCHIVO_SALIDA_MD,
-) -> list[ResultadoCaso]:
-    """Ingesta documentos en un cliente temporal, evalúa todos los casos y limpia al terminar."""
+) -> tuple[list[CasoOro], dict[str, list[Any]]]:
+    """Ingesta manuales y repo de prueba en un cliente temporal, busca top-k y limpia todo."""
     from sqlalchemy import create_engine, delete, select, text
     from sqlalchemy.orm import sessionmaker
 
@@ -676,10 +675,9 @@ def ejecutar_evaluacion(
     from app.config import settings
     from app.database import Base
     from app.models import Chunk, Cliente, Document
-    from app.services.evidencia import get_evaluador_evidencia
     from app.services.ingestion import ingest_pdf_document, ingest_repo_document
 
-    casos = cargar_todos_los_casos()
+    lista_casos = list(casos) if casos is not None else cargar_todos_los_casos()
     manuales_bytes = _cargar_manuales(carpeta_manuales)
     docs_md = _cargar_docs_repo_prueba()
 
@@ -711,9 +709,7 @@ def ejecutar_evaluacion(
                     file_bytes=contenido,
                 )
 
-            fragmentos_por_caso = buscar_fragmentos_casos(db, cliente_eval, casos, k=k)
-            evaluador = get_evaluador_evidencia()
-            resultados = evaluar_casos(casos, fragmentos_por_caso, evaluador)
+            fragmentos_por_caso = buscar_fragmentos_casos(db, cliente_eval, lista_casos, k=k)
         finally:
             try:
                 db.rollback()
@@ -726,6 +722,26 @@ def ejecutar_evaluacion(
                 db.close()
     finally:
         engine.dispose()
+
+    return lista_casos, fragmentos_por_caso
+
+
+def ejecutar_evaluacion(
+    carpeta_manuales: Path,
+    *,
+    k: int = K_DEFECTO,
+    ruta_csv: Path = ARCHIVO_SALIDA_CSV,
+    ruta_md: Path = ARCHIVO_SALIDA_MD,
+) -> list[ResultadoCaso]:
+    """Ingesta documentos en un cliente temporal, evalúa todos los casos y limpia al terminar."""
+    from app.config import settings
+    from app.services.evidencia import get_evaluador_evidencia
+
+    casos, fragmentos_por_caso = recuperar_fragmentos_con_ingesta_temporal(
+        carpeta_manuales, k=k
+    )
+    evaluador = get_evaluador_evidencia()
+    resultados = evaluar_casos(casos, fragmentos_por_caso, evaluador)
 
     umbral = getattr(evaluador, "umbral", None)
     guardar_csv(ruta_csv, resultados)
