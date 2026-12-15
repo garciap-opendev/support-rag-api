@@ -8,28 +8,51 @@ Ante una pregunta, la API devuelve los fragmentos más relevantes de esa documen
 
 Hoy la API **no redacta respuestas**: devuelve fuentes con su puntaje de similitud, la evidencia seleccionada y una decisión (`sufficientEvidence`).
 
+## Estado del proyecto
+
+El proyecto se construye en tres etapas; hoy la API llega hasta la selección de evidencia.
+
+| Etapa | Qué agrega | Estado |
+| --- | --- | --- |
+| MVP1: ingesta | Subir PDF/MD, fragmentar, vectorizar, guardar | ✅ Hecho |
+| MVP2: consulta y evidencia | Búsqueda, sync de repos, evidencia suficiente, selección de evidencia, borrador con referencias | 🟡 En curso |
+| MVP3: respuesta final | Un LLM revisa el borrador y redacta la respuesta con citas | ⏳ Pendiente |
+
 ## Cómo funciona
 
 ```mermaid
 flowchart LR
-    subgraph Ingesta
+    subgraph ING["Ingesta (MVP1)"]
         A["Archivo (.pdf / .md) o repo GitHub"] --> B["Extracción de texto"]
         B --> C["Fragmentos (chunks)"]
         C --> D["Embeddings (384 dims)"]
-        D --> E["PostgreSQL + pgvector"]
+        D --> E[("PostgreSQL + pgvector")]
     end
 
-    subgraph Consulta
+    subgraph CON["Consulta (MVP2)"]
         Q["Pregunta"] --> QE["Embedding"]
         QE --> S["Búsqueda vectorial"]
         E --> S
-        S --> EV{"¿Evidencia suficiente?\n(umbral 0.865)"}
-        EV --> F["Selección de evidencia"]
+        S --> EV{"¿Evidencia suficiente?<br/>(umbral 0.865)"}
+        EV -- "No" --> N["Derivar a una persona"]
+        EV -- "Sí" --> F["Selección de evidencia"]
+        F --> BR["Borrador con referencias"]
     end
+
+    subgraph RES["Respuesta final (MVP3)"]
+        BR --> LLM["LLM revisa el borrador<br/>y redacta la respuesta"]
+        LLM --> R["Respuesta final con citas"]
+    end
+
+    classDef pendiente stroke-dasharray: 5 5,color:#888
+    class BR,LLM,R pendiente
 ```
+
+Los pasos con borde punteado todavía no están implementados.
 
 - **Ingesta:** extrae el texto de cada PDF (por página) o Markdown (por sección `##`), lo divide en fragmentos con solapamiento sin cortar palabras, calcula un vector por fragmento y guarda todo en PostgreSQL con `pgvector`.
 - **Consulta:** vectoriza la pregunta, busca los fragmentos más parecidos del cliente, compara el mejor puntaje contra el umbral (`0.865` por defecto) para decidir si alcanza y filtra la evidencia (sin duplicados, por score mínimo y topes configurables).
+- **Respuesta final (pendiente):** con la evidencia seleccionada se genera un borrador con referencias y un LLM redacta la respuesta final con citas.
 
 ## Tecnologías
 

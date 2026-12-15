@@ -21,6 +21,7 @@ Reglas para personas y agentes que modifiquen este repositorio.
 ## Reglas de redacción y seguridad
 
 - Describí cómo funciona el sistema hoy: sin códigos de tareas, referencias a hitos internos ni historia de cambios.
+- Los nombres de etapa (MVP1, MVP2, MVP3) solo se usan en la sección 'Estado del proyecto' y en el diagrama del README. Cuando una etapa o un paso se implementa, actualizá su estado en esa tabla y quitá el borde punteado del diagrama.
 - Sin contenido de manuales de clientes, sin rutas personales ni secretos (usá placeholders como `C:\ruta\manuales`, `owner/nombre`, `<token>`).
 - Sin detalles específicos de proveedores de base de datos.
 - Español rioplatense neutro (voseo) y comandos en PowerShell.
