@@ -53,6 +53,8 @@ docker compose up -d --force-recreate api
 | --- | --- | --- | --- |
 | `EVIDENCIA_BACKEND` | `umbral` | `umbral` \| `desactivado` | Estrategia para decidir `sufficientEvidence` (otro valor frena el arranque; ver [busqueda-y-evidencia.md](busqueda-y-evidencia.md)). |
 | `UMBRAL_EVIDENCIA` | `0.865` | Decimal en `(0, 1]` | Score mínimo exigido al mejor fragmento cuando `EVIDENCIA_BACKEND=umbral`. |
+| `FILTRO_SIN_SENTIDO` | `true` | `true` \| `false` | Rechaza preguntas sin texto reconocible o con exceso de tokens basura (`pregunta_sin_sentido`). Solo aplica con `EVIDENCIA_BACKEND=umbral`. |
+| `FILTRO_LEXICO` | `true` | `true` \| `false` | Exige al menos una coincidencia léxica entre la pregunta y los fragmentos candidatos a evidencia (`score >= EVIDENCIA_SCORE_MINIMO`, o todos si es `0`), devolviendo `sin_coincidencia_lexica` si falla. Solo aplica con `EVIDENCIA_BACKEND=umbral`. |
 | `EVIDENCIA_SCORE_MINIMO` | `0.84` | Decimal en `[0, 1]` | Score mínimo de cada fragmento para entrar a `evidence` (`0` = sin filtro por score). Si es mayor que `UMBRAL_EVIDENCIA`, la API emite un `WARNING` al arrancar. |
 | `EVIDENCIA_MAX_FRAGMENTOS` | `20` | Entero `1..20` | Máximo de fragmentos devueltos en `evidence`. |
 | `EVIDENCIA_MAX_CARACTERES` | `0` | `0` (sin tope) o entero `>= 500` | Tope máximo de caracteres acumulados en `evidence` (el primer fragmento entra siempre). |

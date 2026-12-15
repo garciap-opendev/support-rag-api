@@ -210,6 +210,7 @@ El `-e DATABASE_URL` evita escribir en otra base configurada en `.env`.
 
 - **PASS sin evidencia esperada:** `sufficientEvidence=false`.
 - **PASS con evidencia esperada:** `sufficientEvidence=true` **y** al menos un fragmento del top-5 pertenece al documento esperado (`filename` para PDF, `path` para `.md`) y contiene la cita literal.
+- Con `EVIDENCIA_BACKEND=umbral` y los filtros activos (`FILTRO_SIN_SENTIDO=true`, `FILTRO_LEXICO=true`), una consulta que supera el umbral puede pasar a `sufficientEvidence=false` por `pregunta_sin_sentido` (sin texto reconocible o mayoría de tokens basura) o `sin_coincidencia_lexica` (sin términos en común con los fragmentos candidatos a evidencia con `score >= EVIDENCIA_SCORE_MINIMO`); el motivo queda registrado en `eval/resultados/casos_oro_umbral.csv`.
 - La consola muestra la tabla por categoría y la lista de `FAIL`. Los resultados se guardan en `eval/resultados/casos_oro_umbral.csv` (detalle por caso, sin texto de los documentos) y `eval/resultados/casos_oro_umbral.md` (metadatos, tabla por categoría y lista de `FAIL`).
 
 > **Algunos `FAIL` son esperables:** esta corrida fija la **línea base** del evaluador por umbral (`0.865`) para compararlo con otros evaluadores (ver [comparativa-evidencia.md](comparativa-evidencia.md)).

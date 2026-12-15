@@ -25,6 +25,9 @@ MENSAJE_EVIDENCIA_INSUFICIENTE = (
     "No se encontró evidencia suficiente en la documentación para responder la pregunta."
 )
 MENSAJE_SIN_DOCUMENTOS = "No hay documentos indexados para responder la pregunta."
+MENSAJE_PREGUNTA_SIN_SENTIDO = (
+    "La pregunta no tiene texto reconocible para buscar en la documentación."
+)
 MENSAJE_REPO_DESCONOCIDO = (
     "Alguno de los repositorios indicados no está configurado o está inactivo para este cliente."
 )
@@ -34,6 +37,8 @@ _MENSAJES_POR_MOTIVO: dict[MotivoEvidencia, str] = {
     MotivoEvidencia.EVALUACION_DESACTIVADA: MENSAJE_EVIDENCIA_SUFICIENTE,
     MotivoEvidencia.SCORE_BAJO_UMBRAL: MENSAJE_EVIDENCIA_INSUFICIENTE,
     MotivoEvidencia.SIN_RESULTADOS: MENSAJE_SIN_DOCUMENTOS,
+    MotivoEvidencia.PREGUNTA_SIN_SENTIDO: MENSAJE_PREGUNTA_SIN_SENTIDO,
+    MotivoEvidencia.SIN_COINCIDENCIA_LEXICA: MENSAJE_EVIDENCIA_INSUFICIENTE,
 }
 
 router = APIRouter(prefix="/api", tags=["query"])

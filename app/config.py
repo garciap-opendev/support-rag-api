@@ -90,6 +90,9 @@ class Settings(BaseSettings):
     max_query_chars: int = Field(1000, gt=0)
     evidencia_backend: str = "umbral"
     umbral_evidencia: float = Field(0.865, gt=0, le=1)
+    # Filtros deterministas sobre evidencia suficiente (solo aplican con EVIDENCIA_BACKEND=umbral).
+    filtro_sin_sentido: bool = True
+    filtro_lexico: bool = True
     # Selección de evidencia para el MVP3 (MS1): score mínimo por fragmento y topes opcionales.
     evidencia_score_minimo: float = Field(0.84, ge=0, le=1)
     evidencia_max_fragmentos: int = Field(20, ge=1, le=20)

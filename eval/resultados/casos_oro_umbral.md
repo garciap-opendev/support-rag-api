@@ -1,9 +1,10 @@
 # Casos de oro funcionales — Baseline por umbral
 
-- **Fecha:** 2026-12-14
+- **Fecha:** 2026-12-15
 - **Modelo:** `intfloat/multilingual-e5-small`
 - **k:** `5`
 - **Umbral:** `0.865`
+- **Filtros:** sin_sentido=on, lexico=on
 
 | Categoría | Casos | PASS | FAIL | % PASS |
 | --- | ---: | ---: | ---: | ---: |
@@ -11,13 +12,13 @@
 | `fuera_de_tema` | 7 | 7 | 0 | 100.0% |
 | `pedido_accion` | 11 | 7 | 4 | 63.6% |
 | `requiere_humano` | 22 | 14 | 8 | 63.6% |
-| `sin_sentido` | 11 | 8 | 3 | 72.7% |
+| `sin_sentido` | 11 | 9 | 2 | 81.8% |
 | `mezclada_no_respondible` | 6 | 5 | 1 | 83.3% |
 | `mezclada_con_ruido` | 6 | 1 | 5 | 16.7% |
 | `repo_md` | 6 | 6 | 0 | 100.0% |
-| **Total** | **145** | **91** | **54** | **62.8%** |
+| **Total** | **145** | **92** | **53** | **63.4%** |
 
-## FAIL (54)
+## FAIL (53)
 
 | ID | Categoría | Pregunta | Esperado | Obtenido | bestScore |
 | --- | --- | --- | --- | --- | ---: |
@@ -72,6 +73,5 @@
 | `F017` | `mezclada_con_ruido` | Perdón que te joda mientras estoy tomando unos mates con mi compañera, ¿qué opciones de dictamen hay para cerrar un caso? | evidencia | evidencia (sin fuente) | `0.872780` |
 | `F019` | `mezclada_con_ruido` | Qué calor que hace hoy en Buenos Aires, no se aguanta. Aprovecho y te pregunto: ¿cómo reabro una auditoría cerrada siendo supervisor? | evidencia | evidencia (sin fuente) | `0.875026` |
 | `F020` | `mezclada_con_ruido` | Disculpá, se me cortó internet en casa toda la mañana y recién me pude conectar; ¿dónde veo los débitos que ya cargué en un caso? | evidencia | sin evidencia | `0.863134` |
-| `F027` | `sin_sentido` | asca dwefgh6h .pñ.p 123'12l'0xlasxp´ñ{ .{.{ñ,{ñ,ñ | sin evidencia | evidencia | `0.868671` |
 | `F028` | `sin_sentido` | censo débito auditor sanatorio xyz | sin evidencia | evidencia | `0.878294` |
 | `F029` | `sin_sentido` | alertas dictamen adjunto prótesis reabrir | sin evidencia | evidencia | `0.876136` |

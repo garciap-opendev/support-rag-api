@@ -21,12 +21,16 @@ a otros backends (por ejemplo Laya en el futuro) sin acoplarlos al flujo actual.
 
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 import math
 
 from app.config import ALLOWED_EVIDENCIA_BACKENDS, settings
 from app.services.busqueda import ResultadoBusqueda
+from app.services.filtro_pregunta import (
+    es_pregunta_sin_sentido,
+    hay_coincidencia_lexica,
+)
 
 
 class MotivoEvidencia(StrEnum):
@@ -36,6 +40,8 @@ class MotivoEvidencia(StrEnum):
     SCORE_BAJO_UMBRAL = "score_bajo_umbral"
     SIN_RESULTADOS = "sin_resultados"
     EVALUACION_DESACTIVADA = "evaluacion_desactivada"
+    PREGUNTA_SIN_SENTIDO = "pregunta_sin_sentido"
+    SIN_COINCIDENCIA_LEXICA = "sin_coincidencia_lexica"
 
 
 @dataclass(frozen=True)
@@ -156,6 +162,70 @@ class EvaluadorDesactivado(EvaluadorEvidencia):
         )
 
 
+class EvaluadorConFiltros(EvaluadorEvidencia):
+    """Envuelve un evaluador base aplicando filtros deterministas sobre decisiones suficientes.
+
+    Solo puede bajar una decisión de suficiente a insuficiente; nunca convierte un
+    insuficiente en suficiente ni loguea la pregunta o el contenido de los fragmentos.
+    Para el chequeo léxico, la pregunta tiene que compartir al menos un término con los
+    fragmentos candidatos a evidencia (`score >= score_minimo_lexico`, o todos si es `0`).
+    """
+
+    def __init__(
+        self,
+        base: EvaluadorEvidencia,
+        *,
+        filtro_sin_sentido: bool = True,
+        filtro_lexico: bool = True,
+        score_minimo_lexico: float = 0.0,
+    ) -> None:
+        self.base = base
+        self.filtro_sin_sentido = filtro_sin_sentido
+        self.filtro_lexico = filtro_lexico
+        self.score_minimo_lexico = float(score_minimo_lexico)
+
+    @property
+    def umbral(self) -> float | None:
+        """Expone el umbral del evaluador base para reportes y métricas."""
+        return getattr(self.base, "umbral", None)
+
+    def evaluar(
+        self,
+        pregunta: str,
+        resultados: Sequence[ResultadoBusqueda],
+    ) -> DecisionEvidencia:
+        """Evalúa con el evaluador base y aplica los filtros activos si resultó suficiente."""
+        decision = self.base.evaluar(pregunta, resultados)
+        if not decision.suficiente:
+            return decision
+
+        if self.filtro_sin_sentido and es_pregunta_sin_sentido(pregunta):
+            return replace(
+                decision,
+                suficiente=False,
+                motivo=MotivoEvidencia.PREGUNTA_SIN_SENTIDO,
+            )
+
+        if self.filtro_lexico:
+            fragmentos_candidatos = (
+                [r.fragmento for r in resultados]
+                if self.score_minimo_lexico <= 0.0
+                else [
+                    r.fragmento
+                    for r in resultados
+                    if r.score >= self.score_minimo_lexico
+                ]
+            )
+            if not hay_coincidencia_lexica(pregunta, fragmentos_candidatos):
+                return replace(
+                    decision,
+                    suficiente=False,
+                    motivo=MotivoEvidencia.SIN_COINCIDENCIA_LEXICA,
+                )
+
+        return decision
+
+
 def get_evaluador_evidencia() -> EvaluadorEvidencia:
     """Devuelve el evaluador de evidencia según la configuración activa (`settings`).
 
@@ -163,7 +233,15 @@ def get_evaluador_evidencia() -> EvaluadorEvidencia:
     """
     backend = settings.evidencia_backend.strip().lower()
     if backend == "umbral":
-        return EvaluadorPorUmbral(umbral=settings.umbral_evidencia)
+        base = EvaluadorPorUmbral(umbral=settings.umbral_evidencia)
+        if settings.filtro_sin_sentido or settings.filtro_lexico:
+            return EvaluadorConFiltros(
+                base,
+                filtro_sin_sentido=settings.filtro_sin_sentido,
+                filtro_lexico=settings.filtro_lexico,
+                score_minimo_lexico=settings.evidencia_score_minimo,
+            )
+        return base
     if backend == "desactivado":
         return EvaluadorDesactivado()
 

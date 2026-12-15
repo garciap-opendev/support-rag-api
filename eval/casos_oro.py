@@ -78,6 +78,7 @@ COLUMNAS_CSV = (
     "best_score",
     "fuente_en_topk",
     "resultado",
+    "motivo",
 )
 
 
@@ -111,6 +112,7 @@ class ResultadoCaso:
     best_score: float | None
     fuente_en_topk: bool | None
     resultado: Literal["PASS", "FAIL"]
+    motivo: str = ""
 
 
 @dataclass(frozen=True)
@@ -439,6 +441,7 @@ def evaluar_casos(
                 best_score=decision.mejor_score,
                 fuente_en_topk=en_topk,
                 resultado="PASS" if paso else "FAIL",
+                motivo=decision.motivo.value,
             )
         )
     return resultados
@@ -577,6 +580,7 @@ def guardar_csv(ruta: Path, resultados: Sequence[ResultadoCaso]) -> None:
                         else ("true" if res.fuente_en_topk else "false")
                     ),
                     "resultado": res.resultado,
+                    "motivo": res.motivo,
                 }
             )
 
@@ -589,6 +593,7 @@ def guardar_markdown(
     modelo: str,
     k: int,
     umbral: float | None,
+    filtros: str | None = None,
 ) -> None:
     """Guarda metadatos de la corrida y tabla resumen por categoría en Markdown."""
     filas, total = resumir_por_categoria(resultados)
@@ -600,10 +605,16 @@ def guardar_markdown(
         f"- **Modelo:** `{modelo}`",
         f"- **k:** `{k}`",
         f"- **Umbral:** `{umbral_txt}`",
-        "",
-        "| Categoría | Casos | PASS | FAIL | % PASS |",
-        "| --- | ---: | ---: | ---: | ---: |",
     ]
+    if filtros is not None:
+        lineas.append(f"- **Filtros:** {filtros}")
+    lineas.extend(
+        [
+            "",
+            "| Categoría | Casos | PASS | FAIL | % PASS |",
+            "| --- | ---: | ---: | ---: | ---: |",
+        ]
+    )
     for fila in filas:
         lineas.append(
             f"| `{fila.categoria}` | {fila.casos} | {fila.pasados} | "
@@ -744,6 +755,11 @@ def ejecutar_evaluacion(
     resultados = evaluar_casos(casos, fragmentos_por_caso, evaluador)
 
     umbral = getattr(evaluador, "umbral", None)
+    filtros_txt: str | None = None
+    if settings.evidencia_backend.strip().lower() == "umbral":
+        sin_sentido_estado = "on" if settings.filtro_sin_sentido else "off"
+        lexico_estado = "on" if settings.filtro_lexico else "off"
+        filtros_txt = f"sin_sentido={sin_sentido_estado}, lexico={lexico_estado}"
     guardar_csv(ruta_csv, resultados)
     guardar_markdown(
         ruta_md,
@@ -752,6 +768,7 @@ def ejecutar_evaluacion(
         modelo=settings.embedding_model,
         k=k,
         umbral=umbral,
+        filtros=filtros_txt,
     )
     print(
         formatear_resumen_consola(

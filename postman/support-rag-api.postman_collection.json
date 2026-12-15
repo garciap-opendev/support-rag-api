@@ -1578,7 +1578,12 @@
                   "",
                   "pm.test(\"Evidencia insuficiente con motivo válido y results como array\", function () {",
                   "    pm.expect(cuerpo.sufficientEvidence).to.eql(false);",
-                  "    pm.expect(cuerpo.reason).to.be.oneOf([\"score_bajo_umbral\", \"sin_resultados\"]);",
+                  "    pm.expect(cuerpo.reason).to.be.oneOf([",
+                  "        \"score_bajo_umbral\",",
+                  "        \"sin_resultados\",",
+                  "        \"sin_coincidencia_lexica\",",
+                  "        \"pregunta_sin_sentido\"",
+                  "    ]);",
                   "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
                   "    pm.expect(cuerpo.results).to.be.an(\"array\");",
                   "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
@@ -2050,6 +2055,125 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 5,\n  \"repos\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta pregunta sin sentido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Rechaza pregunta sin sentido sin evidencia\", function () {",
+                  "    pm.expect(cuerpo.sufficientEvidence).to.eql(false);",
+                  "    pm.expect(cuerpo.reason).to.eql(\"pregunta_sin_sentido\");",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.evidence).to.eql([]);",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(0);",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía texto sin sentido / teclas aporreadas (`k=20`). Con `EVIDENCIA_BACKEND=umbral` y `FILTRO_SIN_SENTIDO=true`, aunque algún fragmento cruce `UMBRAL_EVIDENCIA` responde **200** con `sufficientEvidence: false`, `reason: \"pregunta_sin_sentido\"` y `evidenceCount: 0`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"asca dwefgh6h .pñ.p 123'12l'0xlasxp´ñ{ .{.{ñ,{ñ,ñ\",\n  \"k\": 20\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta sin coincidencia léxica",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Evidencia insuficiente por filtro léxico o score bajo umbral\", function () {",
+                  "    pm.expect(cuerpo.sufficientEvidence).to.eql(false);",
+                  "    pm.expect(cuerpo.reason).to.be.oneOf([",
+                  "        \"sin_coincidencia_lexica\",",
+                  "        \"score_bajo_umbral\"",
+                  "    ]);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.evidence).to.eql([]);",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(0);",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía palabras válidas ajenas a los documentos (`\"mesa bicicleta lámpara empanada\"`, `k=5`).\n\nSi ningún fragmento supera `UMBRAL_EVIDENCIA`, el evaluador base ya devuelve `score_bajo_umbral` antes de correr el chequeo léxico; si alguno supera el umbral sin compartir términos con la pregunta, el filtro léxico devuelve `sin_coincidencia_lexica`. Por eso el test acepta cualquiera de los dos motivos siempre que `sufficientEvidence` sea `false`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"mesa bicicleta lámpara empanada\",\n  \"k\": 5\n}",
               "options": {
                 "raw": {
                   "language": "json"
