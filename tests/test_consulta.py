@@ -23,9 +23,12 @@ from app.services.embeddings import EmbeddingError
 
 @pytest.fixture(autouse=True)
 def _config_evidencia_por_defecto(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fija backend y umbral por defecto para no depender del `.env` local."""
+    """Fija backend, umbral y selección por defecto para no depender del `.env` local."""
     monkeypatch.setattr(settings, "evidencia_backend", "umbral")
     monkeypatch.setattr(settings, "umbral_evidencia", 0.865)
+    monkeypatch.setattr(settings, "evidencia_score_minimo", 0.84)
+    monkeypatch.setattr(settings, "evidencia_max_fragmentos", 20)
+    monkeypatch.setattr(settings, "evidencia_max_caracteres", 0)
 
 
 def _resultado(
@@ -119,7 +122,20 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
         "message",
         "resultsCount",
         "results",
+        "evidenceCount",
+        "evidence",
     ]
+    primer_resultado = {
+        "content": "Para registrar un débito ingrese a la pestaña Débitos.",
+        "score": 0.8731,
+        "documentId": str(doc_pdf_id),
+        "filename": "Manual_OMINT_Auditor.pdf",
+        "source": "upload",
+        "repo": None,
+        "path": None,
+        "page": 12,
+        "chunkIndex": 31,
+    }
     assert cuerpo == {
         "question": "¿Cómo registro un débito?",
         "k": 3,
@@ -131,17 +147,7 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
         "message": MENSAJE_EVIDENCIA_SUFICIENTE,
         "resultsCount": 2,
         "results": [
-            {
-                "content": "Para registrar un débito ingrese a la pestaña Débitos.",
-                "score": 0.8731,
-                "documentId": str(doc_pdf_id),
-                "filename": "Manual_OMINT_Auditor.pdf",
-                "source": "upload",
-                "repo": None,
-                "path": None,
-                "page": 12,
-                "chunkIndex": 31,
-            },
+            primer_resultado,
             {
                 "content": "Verifique el motivo del débito antes de confirmar.",
                 "score": 0.7124,
@@ -154,19 +160,21 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
                 "chunkIndex": 4,
             },
         ],
+        "evidenceCount": 1,
+        "evidence": [primer_resultado],
     }
     mock_buscar.assert_called_once_with(
         db_falsa, "omint", "¿Cómo registro un débito?", 3, repos=None
     )
 
 
-def test_consulta_k_por_defecto_es_5(
+def test_consulta_k_por_defecto_es_20(
     client: TestClient,
     db_falsa: MagicMock,
     auth_headers,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Si no se envía `k`, usa 5 por defecto."""
+    """Si no se envía `k`, usa 20 por defecto como techo de candidatos."""
     mock_buscar = _mock_buscar(monkeypatch, return_value=[])
 
     respuesta = client.post(
@@ -177,9 +185,9 @@ def test_consulta_k_por_defecto_es_5(
 
     assert respuesta.status_code == 200
     cuerpo = respuesta.json()
-    assert cuerpo["k"] == 5
+    assert cuerpo["k"] == 20
     mock_buscar.assert_called_once_with(
-        db_falsa, "omint", "¿Cómo registro un débito?", 5, repos=None
+        db_falsa, "omint", "¿Cómo registro un débito?", 20, repos=None
     )
 
 
@@ -209,6 +217,8 @@ def test_consulta_200_sin_resultados(
         "message": MENSAJE_SIN_DOCUMENTOS,
         "resultsCount": 0,
         "results": [],
+        "evidenceCount": 0,
+        "evidence": [],
     }
 
 
@@ -600,7 +610,7 @@ def test_consulta_400_query_too_long_y_exacto_en_limite_200(
 
     assert respuesta_justa.status_code == 200
     assert respuesta_justa.json()["question"] == "a" * 10
-    mock_buscar.assert_called_once_with(db_falsa, "omint", "a" * 10, 5, repos=None)
+    mock_buscar.assert_called_once_with(db_falsa, "omint", "a" * 10, 20, repos=None)
 
 
 def test_consulta_get_405_method_not_allowed(client: TestClient) -> None:
@@ -682,7 +692,8 @@ def test_consulta_log_200_sin_texto_de_pregunta(
     linea = registro.getMessage()
     assert re.fullmatch(
         rf"Consulta POST /api/query clienteId=omint largo_pregunta={len(pregunta_secreta)} "
-        r"k=5 repos=- resultados=1 mejor_score=0\.8731 evidencia_suficiente=true "
+        r"k=5 repos=- resultados=1 evidencia=1 desc_duplicado=0 desc_score=0 desc_tope=0 "
+        r"mejor_score=0\.8731 evidencia_suficiente=true "
         r"motivo=score_suficiente codigo=200 duracion_ms=\d+\.\d{2}",
         linea,
     ), linea
@@ -713,7 +724,8 @@ def test_consulta_log_200_sin_resultados_usa_guion_en_mejor_score(
     assert registros[0].levelno == logging.INFO
     assert (
         "Consulta POST /api/query clienteId=omint largo_pregunta=6 "
-        "k=3 repos=- resultados=0 mejor_score=- evidencia_suficiente=false "
+        "k=3 repos=- resultados=0 evidencia=0 desc_duplicado=0 desc_score=0 desc_tope=0 "
+        "mejor_score=- evidencia_suficiente=false "
         "motivo=sin_resultados codigo=200 duracion_ms="
     ) in registros[0].getMessage()
 
@@ -744,7 +756,8 @@ def test_consulta_log_400_query_too_long_en_warning_sin_texto(
     assert registros[0].levelno == logging.WARNING
     assert (
         f"Consulta POST /api/query clienteId=omint largo_pregunta={len(pregunta_larga)} "
-        "k=4 repos=- resultados=0 mejor_score=- evidencia_suficiente=- motivo=- codigo=400 duracion_ms="
+        "k=4 repos=- resultados=0 evidencia=- desc_duplicado=- desc_score=- desc_tope=- "
+        "mejor_score=- evidencia_suficiente=- motivo=- codigo=400 duracion_ms="
     ) in registros[0].getMessage()
 
     todos_los_logs = "\n".join(r.getMessage() for r in caplog.records)
@@ -770,3 +783,129 @@ def test_max_query_chars_no_positivo_falla(
     monkeypatch.setenv("MAX_QUERY_CHARS", valor)
     with pytest.raises(ValidationError, match="max_query_chars"):
         Settings(_env_file=None)
+
+
+# --- Selección de evidencia en POST /api/query (MS1) -------------------------------------
+
+
+def test_consulta_evidencia_suficiente_filtra_duplicados_score_y_tope_sin_cambiar_results(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Con evidencia suficiente, `evidence` aplica filtros y `results` conserva todos los candidatos."""
+    monkeypatch.setattr(settings, "evidencia_score_minimo", 0.84)
+    monkeypatch.setattr(settings, "evidencia_max_fragmentos", 2)
+    monkeypatch.setattr(settings, "evidencia_max_caracteres", 0)
+    pregunta_secreta = "pregunta-secreta-ms1-54321"
+    fragmentos_mock = [
+        _resultado(0.95124, fragmento="Contenido confidencial principal.", chunk_index=0),
+        _resultado(0.91000, fragmento="  CONTENIDO confidencial\nprincipal.  ", chunk_index=1),
+        _resultado(0.89236, fragmento="Segundo fragmento válido.", chunk_index=2),
+        _resultado(0.86500, fragmento="Tercer fragmento recortado por tope.", chunk_index=3),
+        _resultado(0.75000, fragmento="Cuarto fragmento bajo score.", chunk_index=4),
+    ]
+    _mock_buscar(monkeypatch, return_value=fragmentos_mock)
+
+    with caplog.at_level(logging.DEBUG):
+        respuesta = client.post(
+            "/api/query",
+            headers=auth_headers("omint"),
+            json={"question": pregunta_secreta, "k": 5},
+        )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["sufficientEvidence"] is True
+    assert cuerpo["resultsCount"] == 5
+    assert len(cuerpo["results"]) == 5
+    assert cuerpo["evidenceCount"] == 2
+    assert [item["content"] for item in cuerpo["evidence"]] == [
+        "Contenido confidencial principal.",
+        "Segundo fragmento válido.",
+    ]
+    assert [item["score"] for item in cuerpo["evidence"]] == [0.9512, 0.8924]
+
+    registros = [r for r in caplog.records if r.name == "app.api.consulta"]
+    assert len(registros) == 1
+    linea = registros[0].getMessage()
+    assert "resultados=5 evidencia=2 desc_duplicado=1 desc_score=1 desc_tope=1 " in linea
+
+    todos_los_logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert pregunta_secreta not in todos_los_logs
+    for item in fragmentos_mock:
+        assert item.fragmento.strip() not in todos_los_logs
+
+
+def test_consulta_evidencia_insuficiente_devuelve_evidence_vacia_y_descartes_en_cero(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Con `sufficientEvidence=false`, `evidence` queda vacía, no corre selección y descartes van en 0."""
+    mock_seleccion = MagicMock()
+    monkeypatch.setattr("app.api.consulta.seleccionar_evidencia_con_config", mock_seleccion)
+    _mock_buscar(
+        monkeypatch,
+        return_value=[
+            _resultado(0.85, fragmento="Sobre mínimo pero bajo umbral.", chunk_index=0),
+            _resultado(0.72, fragmento="Bajo ambos.", chunk_index=1),
+        ],
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.api.consulta"):
+        respuesta = client.post(
+            "/api/query",
+            headers=auth_headers("omint"),
+            json={"question": "¿Algo fuera de tema?", "k": 5},
+        )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["sufficientEvidence"] is False
+    assert cuerpo["resultsCount"] == 2
+    assert len(cuerpo["results"]) == 2
+    assert cuerpo["evidenceCount"] == 0
+    assert cuerpo["evidence"] == []
+    mock_seleccion.assert_not_called()
+
+    registros = [r for r in caplog.records if r.name == "app.api.consulta"]
+    assert len(registros) == 1
+    assert (
+        "resultados=2 evidencia=0 desc_duplicado=0 desc_score=0 desc_tope=0 "
+        in registros[0].getMessage()
+    )
+
+
+def test_consulta_backend_desactivado_aplica_seleccion_de_evidencia(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con EVIDENCIA_BACKEND=desactivado, la selección de evidencia se aplica igual."""
+    monkeypatch.setattr(settings, "evidencia_backend", "desactivado")
+    monkeypatch.setattr(settings, "evidencia_score_minimo", 0.50)
+    _mock_buscar(
+        monkeypatch,
+        return_value=[
+            _resultado(0.70, fragmento="Fragmento repetido.", chunk_index=0),
+            _resultado(0.60, fragmento="  fragmento   REPETIDO. ", chunk_index=1),
+            _resultado(0.30, fragmento="Fragmento muy bajo.", chunk_index=2),
+        ],
+    )
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "¿Cómo consulto el estado?", "k": 5},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["sufficientEvidence"] is True
+    assert cuerpo["reason"] == "evaluacion_desactivada"
+    assert cuerpo["resultsCount"] == 3
+    assert cuerpo["evidenceCount"] == 1
+    assert [item["content"] for item in cuerpo["evidence"]] == ["Fragmento repetido."]

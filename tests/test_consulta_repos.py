@@ -22,6 +22,9 @@ def _config_repos_y_evidencia(monkeypatch: pytest.MonkeyPatch) -> None:
     """Configura repos de prueba (2 activos + 1 inactivo de omint, 1 de demo) y umbral fijo."""
     monkeypatch.setattr(settings, "evidencia_backend", "umbral")
     monkeypatch.setattr(settings, "umbral_evidencia", 0.865)
+    monkeypatch.setattr(settings, "evidencia_score_minimo", 0.84)
+    monkeypatch.setattr(settings, "evidencia_max_fragmentos", 20)
+    monkeypatch.setattr(settings, "evidencia_max_caracteres", 0)
     monkeypatch.setattr(
         settings,
         "repos_por_cliente",
@@ -101,6 +104,8 @@ def test_consulta_sin_filtro_repos_llama_con_none_y_responde_null(
         "message",
         "resultsCount",
         "results",
+        "evidenceCount",
+        "evidence",
     ]
     mock_buscar.assert_called_once_with(
         db_falsa, "omint", "¿Cómo registro un débito?", 4, repos=None
@@ -154,7 +159,7 @@ def test_consulta_normaliza_mayusculas_y_espacios_al_nombre_de_config(
     assert respuesta.status_code == 200
     assert respuesta.json()["repos"] == ["owner/RepoA"]
     mock_buscar.assert_called_once_with(
-        db_falsa, "omint", "¿Cómo funciona A?", 5, repos=["owner/RepoA"]
+        db_falsa, "omint", "¿Cómo funciona A?", 20, repos=["owner/RepoA"]
     )
 
 
@@ -179,7 +184,7 @@ def test_consulta_deduplica_repos_sin_distinguir_mayusculas(
     assert respuesta.status_code == 200
     assert respuesta.json()["repos"] == ["owner/RepoA"]
     mock_buscar.assert_called_once_with(
-        db_falsa, "omint", "¿Cómo funciona A?", 5, repos=["owner/RepoA"]
+        db_falsa, "omint", "¿Cómo funciona A?", 20, repos=["owner/RepoA"]
     )
 
 
@@ -201,7 +206,7 @@ def test_consulta_con_dos_repos_conserva_el_orden(
     assert respuesta.status_code == 200
     assert respuesta.json()["repos"] == ["owner/RepoB", "owner/RepoA"]
     mock_buscar.assert_called_once_with(
-        db_falsa, "omint", "¿Qué cambia?", 5, repos=["owner/RepoB", "owner/RepoA"]
+        db_falsa, "omint", "¿Qué cambia?", 20, repos=["owner/RepoB", "owner/RepoA"]
     )
 
 
@@ -337,6 +342,8 @@ def test_consulta_repo_valido_sin_documentos_devuelve_200_sin_resultados(
         "message": MENSAJE_SIN_DOCUMENTOS,
         "resultsCount": 0,
         "results": [],
+        "evidenceCount": 0,
+        "evidence": [],
     }
 
 
@@ -368,7 +375,8 @@ def test_consulta_log_con_filtro_repos_muestra_cantidad_sin_nombres_ni_pregunta(
     linea = registros[0].getMessage()
     assert re.fullmatch(
         rf"Consulta POST /api/query clienteId=omint largo_pregunta={len(pregunta_secreta)} "
-        r"k=5 repos=2 resultados=1 mejor_score=0\.9123 evidencia_suficiente=true "
+        r"k=5 repos=2 resultados=1 evidencia=1 desc_duplicado=0 desc_score=0 desc_tope=0 "
+        r"mejor_score=0\.9123 evidencia_suficiente=true "
         r"motivo=score_suficiente codigo=200 duracion_ms=\d+\.\d{2}",
         linea,
     ), linea
@@ -405,9 +413,55 @@ def test_consulta_log_400_unknown_repo_en_warning_sin_nombres_ni_pregunta(
     linea = registros[0].getMessage()
     assert (
         f"Consulta POST /api/query clienteId=omint largo_pregunta={len(pregunta_secreta)} "
-        "k=3 repos=1 resultados=0 mejor_score=- evidencia_suficiente=- motivo=- codigo=400 duracion_ms="
+        "k=3 repos=1 resultados=0 evidencia=- desc_duplicado=- desc_score=- desc_tope=- "
+        "mejor_score=- evidencia_suficiente=- motivo=- codigo=400 duracion_ms="
     ) in linea
 
     todos_los_logs = "\n".join(r.getMessage() for r in caplog.records)
     assert pregunta_secreta not in todos_los_logs
     assert repo_secreto not in todos_los_logs
+
+
+def test_consulta_con_repos_evidencia_sale_solo_del_repo_filtrado_y_aplica_seleccion(
+    client: TestClient,
+    db_falsa: MagicMock,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con `repos`, `evidence` se selecciona sobre los fragmentos del repo filtrado."""
+    mock_buscar = _mock_buscar(
+        monkeypatch,
+        return_value=[
+            _resultado_github("owner/RepoA", score=0.92),
+            _resultado_github("owner/RepoA", score=0.88),  # mismo texto -> duplicado
+            ResultadoBusqueda(
+                fragmento="Fragmento bajo de RepoA",
+                score=0.70,
+                document_id=uuid4(),
+                filename="otra.md",
+                source="github",
+                repo="owner/RepoA",
+                path="docs/otra.md",
+                pagina=1,
+                chunk_index=0,
+            ),
+        ],
+    )
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "¿Cómo funciona A?", "k": 5, "repos": ["owner/RepoA"]},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["repos"] == ["owner/RepoA"]
+    assert cuerpo["resultsCount"] == 3
+    assert cuerpo["evidenceCount"] == 1
+    assert len(cuerpo["evidence"]) == 1
+    assert cuerpo["evidence"][0]["repo"] == "owner/RepoA"
+    assert cuerpo["evidence"][0]["score"] == 0.92
+    mock_buscar.assert_called_once_with(
+        db_falsa, "omint", "¿Cómo funciona A?", 5, repos=["owner/RepoA"]
+    )

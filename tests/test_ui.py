@@ -48,6 +48,7 @@ def test_ui_habilitada_devuelve_html_con_consulta_y_bearer(
     assert "/api/query" in html
     assert "Authorization" in html
     assert "Bearer" in html
+    assert 'value="20"' in html
 
 
 def test_ui_guardia_sin_recursos_externos_ni_insercion_html_insegura(
