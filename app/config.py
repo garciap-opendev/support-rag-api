@@ -1,4 +1,5 @@
 import json
+import logging
 import re
 from typing import Annotated
 
@@ -6,9 +7,12 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, f
 from pydantic_core import InitErrorDetails, PydanticCustomError
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+logger = logging.getLogger(__name__)
+
 JWT_SECRET_MIN_LENGTH = 32
 ALLOWED_JWT_ALGORITHMS = frozenset({"HS256"})
 ALLOWED_EVIDENCIA_BACKENDS = frozenset({"umbral", "desactivado"})
+EVIDENCIA_MAX_CARACTERES_MIN = 500
 REPO_SLUG_REGEX = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # Rango del sync programado (0 = apagado). Sin GITHUB_TOKEN, GitHub permite 60 pedidos por hora.
 SYNC_INTERVALO_MIN = 5
@@ -86,6 +90,10 @@ class Settings(BaseSettings):
     max_query_chars: int = Field(1000, gt=0)
     evidencia_backend: str = "umbral"
     umbral_evidencia: float = Field(0.865, gt=0, le=1)
+    # Selección de evidencia para el MVP3 (MS1): score mínimo por fragmento y topes opcionales.
+    evidencia_score_minimo: float = Field(0.84, ge=0, le=1)
+    evidencia_max_fragmentos: int = Field(20, ge=1, le=20)
+    evidencia_max_caracteres: int = 0
     jwt_secret: SecretStr
     jwt_algorithm: str = "HS256"
     # Una línea de log por request con consultas, tráfico en MB y MB/s a la base (app/metricas_db.py).
@@ -165,6 +173,16 @@ class Settings(BaseSettings):
             "puede agotar el límite de GitHub (60 pedidos por hora sin token)."
         )
 
+    @field_validator("evidencia_max_caracteres")
+    @classmethod
+    def validate_evidencia_max_caracteres(cls, value: int) -> int:
+        if value == 0 or value >= EVIDENCIA_MAX_CARACTERES_MIN:
+            return value
+        raise ValueError(
+            f"EVIDENCIA_MAX_CARACTERES inválido ({value}): usá 0 para sin tope o un valor "
+            f"mayor o igual a {EVIDENCIA_MAX_CARACTERES_MIN}."
+        )
+
     @field_validator("evidencia_backend")
     @classmethod
     def validate_evidencia_backend(cls, value: str) -> str:
@@ -198,6 +216,13 @@ class Settings(BaseSettings):
         ):
             raise _jwt_secret_validation_error(
                 f"JWT_SECRET debe tener al menos {JWT_SECRET_MIN_LENGTH} caracteres/bytes para HS256."
+            )
+        if self.evidencia_score_minimo > self.umbral_evidencia:
+            logger.warning(
+                "EVIDENCIA_SCORE_MINIMO (%s) es mayor que UMBRAL_EVIDENCIA (%s): "
+                "evidence puede quedar vacía aunque haya evidencia suficiente.",
+                self.evidencia_score_minimo,
+                self.umbral_evidencia,
             )
 
 
