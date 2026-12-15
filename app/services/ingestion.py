@@ -571,7 +571,7 @@ def _ingestar_doc_repo(
                 raise IngestionError(
                     "La base tiene la restricción vieja UNIQUE (client_id, file_hash) de "
                     "antes de M2-03, que impide guardar documentos de GitHub con contenido "
-                    "repetido. Hay que recrear la base (ver README, 'Esquema de base de datos')."
+                    "repetido. Hay que recrear la base (ver docs/base-de-datos.md)."
                 ) from exc
             raise IngestionError(
                 "Error al guardar el documento del repositorio y sus fragmentos en la base de datos."

@@ -1,13 +1,15 @@
-# Set de preguntas de Omint
+# Set de preguntas y scripts de evaluación
 
-> Para los casos de oro (técnicos y funcionales, que combinan este set con `eval/preguntas_extra.jsonl`), ver [`docs/casos-de-oro.md`](../docs/casos-de-oro.md).
+> Para los casos de oro (técnicos y funcionales, que combinan este set con `eval/preguntas_extra.jsonl`), ver [`docs/evaluacion/casos-de-oro.md`](../docs/evaluacion/casos-de-oro.md).
 
-`preguntas_omint.jsonl` es el set fijo de preguntas para evaluar la búsqueda (M2-08) y el clasificador Nivel 1 / Nivel 2 (M2-09 y M2-11). Las respuestas salen de los dos manuales de OMINT – Auditoría de Terreno, versión 3.0 del 17/11/2026: `Manual_OMINT_Auditor.pdf` (18 páginas) y `Manual_OMINT_Supervisor.pdf` (30 páginas).
+`preguntas_omint.jsonl` es el set fijo de preguntas para evaluar la búsqueda (`eval.busqueda`) y la clasificación Nivel 1 / Nivel 2 (`eval.baseline_umbral` y `eval.spike_laya`). Las respuestas salen de los dos manuales de OMINT – Auditoría de Terreno, versión 3.0 del 17/11/2026: `Manual_OMINT_Auditor.pdf` (18 páginas) y `Manual_OMINT_Supervisor.pdf` (30 páginas).
 
 - **Nivel 1:** la respuesta está en los manuales. Se indica dónde: documento, página, capítulo y una cita literal.
 - **Nivel 2:** hay que abrir un ticket. Se indica el motivo.
 
 Los PDF **no se versionan** (son documentos del cliente): el set solo los nombra.
+
+> **Nota sobre `k`:** `POST /api/query` usa **`k=20`** por defecto, mientras que `eval.busqueda`, `eval.baseline_umbral`, `eval.casos_oro` y la comparativa usan **`k=5` fijo** por defecto. No compares métricas medidas con valores de `k` distintos.
 
 ## Formato
 
@@ -28,31 +30,33 @@ Cada entrada de `respuestas`:
 
 | Campo | Contenido |
 |---|---|
-| `documento` | Nombre exacto del PDF: es el `filename` con el que M2-08 lo sube. |
+| `documento` | Nombre exacto del PDF: es el `filename` con el que `eval.busqueda` lo sube. |
 | `paginas` | Páginas del PDF como las numera la extracción (`page_number` en `chunks`, desde 1). No es el número del índice ni el pie "3 / 17". |
 | `seccion` | Capítulo tal como figura en el índice del manual. |
 | `evidencia` | Cita literal de 8 a 25 palabras, tal como queda en `chunks.content`, entera dentro de una de las `paginas`. |
 
 - Si la respuesta está en los dos manuales, o en dos capítulos del mismo manual (por ejemplo, un capítulo y su anexo), hay una entrada por cada lugar, aunque se repita el documento.
-- **M2-08 cuenta un acierto** si un fragmento devuelto por la búsqueda contiene la `evidencia` de **cualquiera** de las entradas (comparando con los espacios normalizados). Así no depende del `CHUNK_SIZE`.
+- `eval.busqueda` cuenta un acierto si un fragmento devuelto por la búsqueda contiene la `evidencia` de **cualquiera** de las entradas (comparando con los espacios normalizados). Así no depende del `CHUNK_SIZE`.
 - Los casos trampa son pedidos de acción, problemas de acceso o errores que se parecen mucho a un texto del manual. Son los que un umbral por score puede clasificar mal.
 
 ## Validar el set
 
-Desde la raíz del repo, sin base ni API:
+Desde la raíz del repo, en Docker (sin base ni API levantada):
 
 ```powershell
-.venv\Scripts\python -m eval.validar_preguntas
+docker compose run --rm --no-deps api python -m eval.validar_preguntas
 ```
 
 - Valida el formato de cada línea: campos y tipos, `id` únicos y correlativos, coherencia entre `nivel`, `motivo` y `respuestas`, documentos y capítulos existentes, evidencias de 8 a 25 palabras y que no haya preguntas repetidas.
 - Imprime un resumen: total, por nivel, por motivo, por rol, por documento y por capítulo, y la cantidad de casos trampa.
 - Sale con código 1 si hay errores. `tests/test_set_preguntas.py` corre la misma validación en pytest y en CI.
 
-Para verificar además que cada `evidencia` esté en su página, con la misma extracción que la ingesta (`extract_text_from_pdf`), pasá la carpeta de los manuales. Los PDF tienen que llamarse exactamente `Manual_OMINT_Auditor.pdf` y `Manual_OMINT_Supervisor.pdf`:
+Para verificar además que cada `evidencia` esté en su página, con la misma extracción que la ingesta (`extract_text_from_pdf`), montá la carpeta de los manuales. Los PDF tienen que llamarse exactamente `Manual_OMINT_Auditor.pdf` y `Manual_OMINT_Supervisor.pdf`:
 
 ```powershell
-.venv\Scripts\python -m eval.validar_preguntas --manuales C:\dev\manuales-omint
+docker compose run --rm --no-deps `
+  -v "C:\ruta\manuales:/manuales:ro" `
+  api python -m eval.validar_preguntas --manuales /manuales
 ```
 
 ## Muestra para revisión
@@ -60,30 +64,32 @@ Para verificar además que cada `evidencia` esté en su página, con la misma ex
 Tabla Markdown con N preguntas al azar, con Nivel 1 y Nivel 2 en la misma proporción que el set. Con la misma semilla sale siempre la misma muestra:
 
 ```powershell
-.venv\Scripts\python -m eval.validar_preguntas --muestra 20 --semilla 7
+docker compose run --rm --no-deps api python -m eval.validar_preguntas --muestra 20 --semilla 7
 ```
 
 ## Agregar o corregir preguntas
 
 1. Leé el texto del manual con la extracción de la ingesta, para usar el mismo texto y las mismas páginas que quedan en `chunks`:
    ```powershell
-   .venv\Scripts\python -c "from pathlib import Path; from app.services.pdf_extractor import extract_text_from_pdf; [print(f'--- pagina {p.page_number}\n{p.text}\n') for p in extract_text_from_pdf(Path(r'C:\dev\manuales-omint\Manual_OMINT_Auditor.pdf').read_bytes())]"
+   docker compose run --rm --no-deps `
+     -v "C:\ruta\manuales:/manuales:ro" `
+     api python -c "from pathlib import Path; from app.services.pdf_extractor import extract_text_from_pdf; [print(f'--- pagina {p.page_number}\n{p.text}\n') for p in extract_text_from_pdf(Path('/manuales/Manual_OMINT_Auditor.pdf').read_bytes())]"
    ```
 2. Agregá la línea al final, con el `id` siguiente.
 3. Antes de etiquetar una pregunta como Nivel 2 (`acceso` o `sin_informacion`), buscá sus palabras clave en el texto: si el manual la responde, es Nivel 1. Si se parece al manual pero no la responde, explicalo en `notas`.
 4. No uses datos personales reales: si hace falta un dato, que sea claramente ficticio ("la habitación 12", "credencial 0000").
 5. Corré la validación con `--manuales`.
 
-## Evaluación de búsqueda (`hit@k` y `MRR`, M2-08)
+## Evaluación de búsqueda (`hit@k` y `MRR`)
 
-`python -m eval.busqueda` evalúa la búsqueda vectorial real (`buscar_fragmentos`) sobre las **76 preguntas de Nivel 1** del set, reportando `hit@1`, `hit@3`, `hit@5`, `MRR`, distribución de scores y fallos (distinguiendo si la evidencia quedó cortada por chunking o fuera del top-k).
+`python -m eval.busqueda` evalúa la búsqueda vectorial real (`buscar_fragmentos`, `k=5` por defecto) sobre las **76 preguntas de Nivel 1** del set, reportando `hit@1`, `hit@3`, `hit@5`, `MRR`, distribución de scores y fallos (distinguiendo si la evidencia quedó cortada por chunking o fuera del top-k).
 
 - **Con `--manuales`:** ingesta los PDF en un cliente temporal aislado (`eval-busqueda-<id>`) que se borra al finalizar, sin modificar `omint`. Permite variar `CHUNK_SIZE` y `CHUNK_OVERLAP` por variables de entorno, `--chunk-size`/`--chunk-overlap` o `--config SIZE:OVERLAP` repetible para comparar configuraciones en una sola corrida:
   ```powershell
   docker compose run --rm --no-deps `
     -e HF_HUB_OFFLINE=1 `
     -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_db `
-    -v C:\dev\manuales-omint:/manuales:ro `
+    -v "C:\ruta\manuales:/manuales:ro" `
     api python -m eval.busqueda --manuales /manuales --config 500:100 --config 800:150 --evaluar-umbral
   ```
 - **Sin `--manuales` (solo lectura):** evalúa los manuales ya indexados para `--cliente` (por defecto `omint`):
@@ -92,18 +98,18 @@ Tabla Markdown con N preguntas al azar, con Nivel 1 y Nivel 2 en la misma propor
   ```
 - Con `--salida-csv <ruta>` guarda el detalle por pregunta sin incluir texto de los manuales. Los tests unitarios puros están en `tests/test_eval_busqueda.py`.
 
-## Spike de Laya y baseline por umbral (M2-11)
+## Spike de Laya y baseline por umbral
 
-El informe comparativo con resultados, licencias y recomendación para MVP2 está en [`docs/spike-laya.md`](../docs/spike-laya.md). Las métricas puras (`eval/metricas.py`) no requieren Laya ni base de datos.
+El informe del spike está en [`docs/evaluacion/spike-laya.md`](../docs/evaluacion/spike-laya.md) y la comparativa actualizada sobre los 145 casos en [`docs/evaluacion/comparativa-evidencia.md`](../docs/evaluacion/comparativa-evidencia.md). Las métricas puras (`eval/metricas.py`) no requieren Laya ni base de datos.
 
-1. **Baseline por umbral** (corre dentro del contenedor `api`, solo lectura contra `rag_db` con los manuales de `omint` ya indexados):
+1. **Baseline por umbral** (corre dentro del contenedor `api`, solo lectura contra `rag_db` con los manuales de `omint` ya indexados, `k=5` por defecto):
    ```powershell
    docker compose exec api python -m eval.baseline_umbral
    ```
    Genera `eval/resultados/baseline_umbral.csv` (sin texto de los manuales) y `eval/resultados/fragmentos_top3.jsonl` (ignorado en `.gitignore` por contener fragmentos de los manuales del cliente).
 
-2. **Laya sin entrenar en CPU** (corre con el entorno aislado `C:\dev\venv-laya`, sin enviar datos a servicios externos):
+2. **Laya sin entrenar en CPU** (corre fuera de Docker, en el entorno aislado `C:\ruta\venv-laya`, sin enviar datos a servicios externos):
    ```powershell
-   C:\dev\venv-laya\Scripts\python -m eval.spike_laya
+   C:\ruta\venv-laya\Scripts\python -m eval.spike_laya
    ```
-   Evalúa las variantes A (solo pregunta) y B (pregunta + top 3 fragmentos de `fragmentos_top3.jsonl`) en español e inglés, y guarda las predicciones con probabilidades en `eval/resultados/laya_*.csv`.
+   Evalúa las variantes A (solo pregunta) y B (pregunta + top 3 fragmentos de `fragmentos_top3.jsonl`) en español e inglés, y guarda las predicciones con probabilidades en `eval/resultados/laya_*.csv`. Para la comparativa sobre los 145 casos, ver [`docs/evaluacion/comparativa-evidencia.md`](../docs/evaluacion/comparativa-evidencia.md).

@@ -12,7 +12,7 @@ Regla del baseline por umbral:
 
 El valor por defecto `0.865` surge del spike comparativo de Laya frente al baseline
 por umbral sobre el set de 116 preguntas de Omint con `intfloat/multilingual-e5-small`
-y chunking `500/100` (ver `docs/spike-laya.md` y `eval/baseline_umbral.py`). Si
+y chunking `500/100` (ver `docs/evaluacion/spike-laya.md` y `eval/baseline_umbral.py`). Si
 cambian el modelo de embeddings o el chunking, conviene volver a medir el umbral.
 
 El diseño con la interfaz abstracta `EvaluadorEvidencia` deja preparada la extensión
@@ -71,7 +71,7 @@ class EvaluadorPorUmbral(EvaluadorEvidencia):
 
     Regla: `max(r.score for r in resultados) >= umbral` implica evidencia suficiente
     (el caso de igualdad cuenta como suficiente). El umbral por defecto `0.865`
-    proviene del baseline evaluado en `docs/spike-laya.md` (M2-11).
+    proviene del baseline evaluado en `docs/evaluacion/spike-laya.md` (M2-11).
     """
 
     def __init__(self, umbral: float) -> None:

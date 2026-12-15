@@ -1,0 +1,420 @@
+# Referencia de la API
+
+Contrato completo de los endpoints HTTP, autenticación, códigos de error, logs y administración de clientes.
+
+## Índice
+
+- [Autenticación](#autenticación)
+- [Salud y página de prueba](#salud-y-página-de-prueba)
+- [Documentos](#documentos)
+- [Consulta](#consulta)
+- [Repositorios](#repositorios)
+- [Códigos de error](#códigos-de-error)
+- [Clientes](#clientes)
+
+## Autenticación
+
+Todos los endpoints bajo `/api/*` requieren un JWT en el header `Authorization`:
+
+```http
+Authorization: Bearer <token>
+```
+
+- **Algoritmo y clave:** `HS256` firmado con `JWT_SECRET` (rechaza `alg: none` y cualquier otro algoritmo).
+- **Payload esperado:** `{"clienteId": "omint", "exp": <timestamp_unix>}` (`exp` y `clienteId` no vacío son obligatorios).
+- **Aislamiento:** el `clienteId` sale únicamente del token (`app/api/cliente_actual.py`), ignorando cualquier `clienteId` en form, body o query. La API verifica que exista y esté activo en la tabla `clientes`; si no, responde `400 UNKNOWN_CLIENT`.
+- **Orden de validación:** primero se valida el token y el cliente activo (`Depends(cliente_id_actual)`), y recién después el archivo o los campos del body. Así, un archivo de 13 MB o un JSON con campos inválidos sin token responde `401 TOKEN_MISSING`. Excepción: un body que no es JSON válido en endpoints JSON responde `422 VALIDATION_ERROR` incluso sin token, porque FastAPI parsea el cuerpo antes de ejecutar dependencias.
+
+Para generar un token de prueba local de 30 minutos, ver [Generar un token de prueba](../README.md#generar-un-token-de-prueba).
+
+### Probar el token en JWT.io
+
+1. Abrí [jwt.io](https://jwt.io/), pegá `$TOKEN` en **Encoded** y el valor de `JWT_SECRET` de `.env` en **Verify Signature** → debe mostrar **"Signature Verified"** y en **Payload** se ven `clienteId` y `exp`.
+2. Modificá un carácter de la firma (tercer bloque después del segundo `.`) y enviá el token alterado en `Authorization: Bearer <token_alterado>` → responde `401 TOKEN_INVALID` con header `WWW-Authenticate: Bearer`.
+
+## Salud y página de prueba
+
+### `GET /health`
+
+Endpoint público (sin autenticación). Ejecuta `SELECT 1` contra PostgreSQL y devuelve `200 OK`:
+
+```json
+{"status": "ok", "database": "connected"}
+```
+
+### `GET /ui`
+
+Página HTML simple para probar `POST /api/query` desde el navegador sin Postman (excluida del esquema OpenAPI).
+
+- **Deshabilitada por defecto:** con `UI_HABILITADA=false`, responde `404 NOT_FOUND`. No habilitarla en producción.
+- **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`.
+- **Uso:** pegá un token generado como en [Generar un token de prueba](../README.md#generar-un-token-de-prueba), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta.
+- **Qué muestra:** un aviso de **Evidencia suficiente** o **Falta evidencia**, el mejor score contra el umbral, el motivo, el tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (PDF) o sección (`.md` y repos de GitHub).
+
+## Documentos
+
+`POST /api/documents` y `PUT /api/documents/{id}` aceptan archivos `.pdf` y `.md` enviados como `multipart/form-data` en el campo `file`. El tipo se decide por extensión (sin distinguir mayúsculas) y se confirma por contenido (`%PDF-` o UTF-8 válido sin bytes nulos), ignorando `Content-Type`.
+
+### `POST /api/documents`
+
+Ingesta un documento para el cliente autenticado de forma idempotente por hash SHA-256 (entre uploads del mismo cliente).
+
+```powershell
+curl.exe -si -H "Authorization: Bearer $TOKEN" -F "file=@postman/archivos/chico.pdf" http://localhost:8000/api/documents
+```
+
+- **201 Created (documento nuevo):**
+
+```json
+{
+  "documentId": "b5289814-1579-4517-a029-3f3ba51fb6f4",
+  "chunksCount": 1,
+  "alreadyIndexed": false,
+  "message": "Documento indexado correctamente."
+}
+```
+
+- **200 OK (documento ya indexado):** si el mismo contenido (SHA-256) ya está indexado como upload del cliente, no se reprocesa y devuelve `warning` indicando cómo actualizarlo con `PUT`:
+
+```json
+{
+  "documentId": "b5289814-1579-4517-a029-3f3ba51fb6f4",
+  "chunksCount": 1,
+  "alreadyIndexed": true,
+  "message": "El documento ya estaba indexado para este cliente.",
+  "warning": "El documento no se volvió a procesar porque su contenido ya estaba indexado. Si querés actualizarlo con una nueva versión, usá PUT /api/documents/b5289814-1579-4517-a029-3f3ba51fb6f4 adjuntando el archivo nuevo en 'file'."
+}
+```
+
+- **Errores posibles:** `401` (`TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`), `400` (`UNKNOWN_CLIENT`, `BAD_REQUEST`, `EMPTY_FILE`, `UNSUPPORTED_FILE_TYPE`, `INVALID_PDF`, `INVALID_MD`, `PDF_WITHOUT_TEXT`), `413 FILE_TOO_LARGE`, `422 VALIDATION_ERROR`, `500 INTERNAL_ERROR`.
+
+### `GET /api/documents`
+
+Devuelve los documentos del cliente autenticado del más nuevo al más viejo (`created_at DESC`), sin texto completo ni embeddings. Si no tiene documentos, devuelve `[]`.
+
+```powershell
+curl.exe -s -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/documents
+```
+
+```json
+[
+  {
+    "id": "b5289814-1579-4517-a029-3f3ba51fb6f4",
+    "filename": "chico.pdf",
+    "fileHash": "sha256-del-archivo",
+    "source": "upload",
+    "repo": null,
+    "path": null,
+    "commitSha": null,
+    "chunksCount": 1,
+    "createdAt": "2026-12-15T12:00:00Z"
+  }
+]
+```
+
+En documentos sincronizados desde GitHub, `source` vale `"github"` y `repo`, `path` y `commitSha` vienen poblados.
+
+### `PUT /api/documents/{id}`
+
+Reemplaza el contenido de un documento existente del cliente manteniendo su `documentId`. Recalcula texto, fragmentos y embeddings antes de escribir y actualiza metadatos y chunks en una transacción atómica (`SELECT ... FOR UPDATE`).
+
+```powershell
+curl.exe -si -X PUT -H "Authorization: Bearer $TOKEN" -F "file=@postman/archivos/chico.pdf" "http://localhost:8000/api/documents/$ID"
+```
+
+- **200 OK (`updated: true`):**
+
+```json
+{
+  "documentId": "b5289814-1579-4517-a029-3f3ba51fb6f4",
+  "chunksCount": 4,
+  "updated": true,
+  "message": "Documento actualizado correctamente."
+}
+```
+
+- **200 OK (`updated: false`):** el archivo tiene el mismo SHA-256 que el ya indexado para ese documento; no se reprocesa:
+
+```json
+{
+  "documentId": "b5289814-1579-4517-a029-3f3ba51fb6f4",
+  "chunksCount": 4,
+  "updated": false,
+  "message": "El archivo enviado es idéntico al ya indexado; no se realizaron cambios."
+}
+```
+
+- **Errores posibles:** `404 DOCUMENT_NOT_FOUND` (no existe o es de otro cliente, sin revelarlo), `409 DUPLICATE_DOCUMENT` (el contenido ya está indexado en otro upload del mismo cliente), y las mismas validaciones de token, cliente, UUID (`422`) y archivo (`400`/`413`/`500`) que `POST /api/documents`.
+
+### `DELETE /api/documents/{id}`
+
+Borra el documento del cliente autenticado y sus fragmentos. Responde **204 No Content** sin cuerpo.
+
+```powershell
+curl.exe -si -X DELETE -H "Authorization: Bearer $TOKEN" "http://localhost:8000/api/documents/$ID"
+```
+
+- **404 `DOCUMENT_NOT_FOUND`:** no existe o pertenece a otro cliente (sin revelar existencia).
+- **422 `VALIDATION_ERROR`:** `id` no es un UUID válido.
+- Luego de borrarlo, volver a subir el mismo archivo responde `201 Created`.
+
+### Logs de ingesta
+
+Cada solicitud a `POST /api/documents` o `PUT /api/documents/{id}` (éxito o error) emite una línea estructurada en `app.api.documents`, sin tokens ni contenido del archivo:
+
+```text
+Ingesta POST /api/documents clienteId=omint archivo=chico.pdf fragmentos=1 estado=nuevo codigo=201 duracion_ms=42.15
+```
+
+Estados posibles: `nuevo`, `duplicado`, `actualizado`, `sin_cambios`, `error`.
+
+## Consulta
+
+### `POST /api/query`
+
+Busca los fragmentos más similares en los documentos del cliente autenticado, decide si la evidencia recuperada alcanza y devuelve tanto los candidatos revisados (`results`) como la evidencia filtrada (`evidence`). Es `POST` (y no `GET`) para evitar que el texto de la pregunta aparezca en URLs, proxies y logs de acceso.
+
+#### Request
+
+```json
+{
+  "question": "¿Cómo reinicio el equipo?"
+}
+```
+
+- `question` *(obligatorio, string)*: se recorta con `strip()`. Vacío o tipo inválido → `422 VALIDATION_ERROR`. Largo mayor a `MAX_QUERY_CHARS` (`1000` por defecto) → `400 QUERY_TOO_LONG`.
+- `k` *(opcional, entero estricto `1..20`, default `20`)*: cantidad máxima de fragmentos candidatos a recuperar. Fuera de rango, decimal, string o booleano → `422 VALIDATION_ERROR`.
+- `repos` *(opcional, `list[str] | null`, entre `1` y `10` elementos)*: si se omite o es `null`, busca en toda la documentación del cliente (uploads y repos); si se envía una lista, restringe la búsqueda únicamente a esos repositorios de GitHub (**excluye uploads**) y devuelve los nombres exactos configurados en `REPOS_POR_CLIENTE`.
+- Campos extra en el body → `422 VALIDATION_ERROR` (`extra="forbid"`).
+
+Ejemplo en PowerShell (UTF-8 sin BOM para preservar tildes) y variante filtrando por repositorio:
+
+```powershell
+[IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Cómo reinicio el equipo?"}')
+curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query
+
+[IO.File]::WriteAllText("$PWD\consulta-repo.json", '{"question": "¿Cómo reinicio el equipo?", "repos": ["owner/nombre"]}')
+curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta-repo.json" http://localhost:8000/api/query
+```
+
+#### Response (`200 OK`)
+
+Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/multilingual-e5-small`:
+
+```json
+{
+  "question": "¿Cómo reinicio el equipo?",
+  "k": 20,
+  "repos": null,
+  "sufficientEvidence": true,
+  "bestScore": 0.8967,
+  "threshold": 0.865,
+  "reason": "score_suficiente",
+  "message": "Se encontró evidencia suficiente en la documentación.",
+  "resultsCount": 1,
+  "results": [
+    {
+      "content": "Manual de soporte de prueba (support-rag-api). Para reiniciar el equipo mantenga presionado el boton de encendido diez segundos. Si el problema persiste, contacte a la mesa de ayuda.",
+      "score": 0.8967,
+      "documentId": "b5289814-1579-4517-a029-3f3ba51fb6f4",
+      "filename": "chico.pdf",
+      "source": "upload",
+      "repo": null,
+      "path": null,
+      "page": 1,
+      "chunkIndex": 0
+    }
+  ],
+  "evidenceCount": 1,
+  "evidence": [
+    {
+      "content": "Manual de soporte de prueba (support-rag-api). Para reiniciar el equipo mantenga presionado el boton de encendido diez segundos. Si el problema persiste, contacte a la mesa de ayuda.",
+      "score": 0.8967,
+      "documentId": "b5289814-1579-4517-a029-3f3ba51fb6f4",
+      "filename": "chico.pdf",
+      "source": "upload",
+      "repo": null,
+      "path": null,
+      "page": 1,
+      "chunkIndex": 0
+    }
+  ]
+}
+```
+
+- `sufficientEvidence` (`bool`): decisión del evaluador (`EVIDENCIA_BACKEND`).
+- `bestScore` (`float | null`): mayor `score` redondeado a 4 decimales (`null` sin resultados). La comparación contra `threshold` usa el valor sin redondear, por lo que en el borde `bestScore` redondeado puede mostrarse igual al umbral aun con `sufficientEvidence: false`.
+- `threshold` (`float | null`): `UMBRAL_EVIDENCIA` (`0.865` por defecto), o `null` si `EVIDENCIA_BACKEND=desactivado`.
+- `reason` y `message`:
+  - `"score_suficiente"` / `"evaluacion_desactivada"` → `"Se encontró evidencia suficiente en la documentación."`
+  - `"score_bajo_umbral"` → `"No se encontró evidencia suficiente en la documentación para responder la pregunta."`
+  - `"sin_resultados"` → `"No hay documentos indexados para responder la pregunta."`
+- `results` (`resultsCount`): todos los candidatos recuperados ordenados de mayor a menor `score` (también cuando falta evidencia).
+- `evidence` (`evidenceCount`): subconjunto filtrado de `results` listo para un futuro paso de generación de respuestas (ver reglas de filtrado en [busqueda-y-evidencia.md](busqueda-y-evidencia.md#selección-de-evidencia)). Si `sufficientEvidence` es `false`, `evidence` siempre es `[]` y `evidenceCount` es `0`.
+- Si el cliente no tiene documentos indexados responde `200 OK` con `sufficientEvidence: false`, `bestScore: null`, `reason: "sin_resultados"`, `resultsCount: 0`, `results: []`, `evidenceCount: 0`, `evidence: []`.
+
+#### Errores posibles
+
+- `401` `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`
+- `400` `UNKNOWN_CLIENT`, `QUERY_TOO_LONG`, `UNKNOWN_REPO` (alguno de los repos de `repos` no está configurado o está inactivo para el cliente, sin revelar nombres)
+- `422` `VALIDATION_ERROR`
+- `405` `METHOD_NOT_ALLOWED` (por ejemplo `GET /api/query`)
+- `500` `INTERNAL_ERROR`
+
+#### Log de consulta
+
+Cada consulta respondida (`200` en `INFO`; `400 QUERY_TOO_LONG` y `400 UNKNOWN_REPO` en `WARNING`) emite una línea en `app.api.consulta` sin el texto de la pregunta, sin contenido de documentos y sin nombres de repos:
+
+```text
+Consulta POST /api/query clienteId=omint largo_pregunta=25 k=20 repos=- resultados=1 evidencia=1 desc_duplicado=0 desc_score=0 desc_tope=0 mejor_score=0.8967 evidencia_suficiente=true motivo=score_suficiente codigo=200 duracion_ms=63.90
+```
+
+En errores `400`, los campos de evidencia, descartes, score y motivo salen como `-`.
+
+## Repositorios
+
+### `GET /api/repos`
+
+Lista los repositorios configurados en `REPOS_POR_CLIENTE` para el cliente autenticado (en el orden del JSON, incluidos inactivos) junto con su estado calculado desde `documents`. Si no tiene repos configurados, devuelve `200 []` sin consultar `documents`.
+
+```powershell
+curl.exe -s -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/repos
+```
+
+```json
+[
+  {
+    "repo": "owner/nombre",
+    "branch": "main",
+    "folder": "docs",
+    "active": true,
+    "documentsCount": 12,
+    "lastCommitSha": "a1b2c3d4e5f6...",
+    "lastSyncAt": "2026-12-10T13:00:00Z"
+  },
+  {
+    "repo": "owner/otro",
+    "branch": "main",
+    "folder": null,
+    "active": true,
+    "documentsCount": 0,
+    "lastCommitSha": null,
+    "lastSyncAt": null
+  }
+]
+```
+
+Errores posibles: `401` (`TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`), `400 UNKNOWN_CLIENT`.
+
+### `POST /api/repos/sync`
+
+Dispara manualmente la sincronización de un repositorio configurado y activo del cliente autenticado, reutilizando el modelo de embeddings precargado en la API. La rama y la carpeta salen siempre de `REPOS_POR_CLIENTE` (no se aceptan en el body). Ver el detalle de modos y concurrencia en [sync-github.md](sync-github.md).
+
+#### Request
+
+```powershell
+curl.exe -si -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"repo":"owner/nombre"}' http://localhost:8000/api/repos/sync
+```
+
+- `repo` *(obligatorio, string)*: se recorta con `strip()` y se busca sin distinguir mayúsculas. Vacío, tipo inválido o campos extra → `422 VALIDATION_ERROR`.
+
+#### Response (`200 OK`)
+
+```json
+{
+  "repo": "owner/nombre",
+  "branch": "main",
+  "folder": "docs",
+  "commitSha": "0aface06d646cd89cc2bf9a75ce95859322218bc",
+  "mode": "compare",
+  "nuevos": 1,
+  "actualizados": 2,
+  "sinCambios": 0,
+  "borrados": 1,
+  "erroresCount": 1,
+  "errores": [
+    {
+      "path": "docs/vacio.md",
+      "motivo": "El archivo .md no contiene texto para indexar."
+    }
+  ]
+}
+```
+
+Si hubo errores puntuales en archivos individuales, igualmente responde `200 OK` con el detalle en `errores`.
+
+#### Errores posibles
+
+| Status | Código | Cuándo pasa |
+| --- | --- | --- |
+| `401` | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | Falta el Bearer token, es inválido o está vencido. |
+| `400` | `UNKNOWN_CLIENT` | El `clienteId` del token no existe o está inactivo. |
+| `404` | `REPO_NOT_FOUND` | El repo no está configurado o está inactivo para el cliente (sin revelar si existe para otro). |
+| `409` | `SYNC_IN_PROGRESS` | Ya hay otra sincronización en curso para ese cliente y repositorio. |
+| `502` | `GITHUB_UNAVAILABLE` | Error de comunicación con GitHub (401/403/404/429/5xx, timeout o red); nunca expone `GITHUB_TOKEN`. |
+| `422` | `VALIDATION_ERROR` | `repo` faltante, vacío, tipo inválido o campos extra. |
+| `500` | `INTERNAL_ERROR` | Error inesperado del servidor; el detalle va solo al log. |
+
+Log emitido por `app.api.repos` (sin token ni JWT):
+
+```text
+Sync manual clienteId=omint repo=owner/nombre status=200 modo=compare duracion_ms=842.10
+```
+
+## Códigos de error
+
+Todos los errores de la API (incluidos `422` y `500`) usan un único formato JSON definido en `app/errors.py`:
+
+```json
+{
+  "error": "CODIGO",
+  "mensaje": "Texto para humanos."
+}
+```
+
+Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el traceback completo queda en el log del servidor.
+
+| Código | Status | Cuándo pasa |
+| --- | ---: | --- |
+| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents` o `PUT /api/documents/{id}`. |
+| `EMPTY_FILE` | 400 | El archivo enviado está vacío (o el `.md` solo contiene espacios/saltos de línea). |
+| `UNSUPPORTED_FILE_TYPE` | 400 | El archivo no tiene extensión `.pdf` ni `.md`. |
+| `INVALID_PDF` | 400 | El `.pdf` no empieza con `%PDF-` o está corrupto. |
+| `INVALID_MD` | 400 | El `.md` no es UTF-8 válido o contiene bytes nulos. |
+| `PDF_WITHOUT_TEXT` | 400 | El PDF es válido pero no tiene texto extraíble (por ejemplo, escaneado sin OCR). |
+| `UNKNOWN_CLIENT` | 400 | El `clienteId` del token no existe en `clientes` o está inactivo. |
+| `UNKNOWN_REPO` | 400 | `POST /api/query`: alguno de los repos de `repos` no está configurado o está inactivo para el cliente. |
+| `QUERY_TOO_LONG` | 400 | `POST /api/query`: `question` (tras `strip()`) supera `MAX_QUERY_CHARS`. |
+| `TOKEN_MISSING` | 401 | Falta `Authorization: Bearer <token>` o está vacío (incluye `WWW-Authenticate: Bearer`). |
+| `TOKEN_INVALID` | 401 | Token mal formado, algoritmo distinto de `HS256` (incluido `alg: none`), firma inválida, falta `exp` o `clienteId` inválido. |
+| `TOKEN_EXPIRED` | 401 | Token con firma válida pero vencido según `exp`. |
+| `UNAUTHORIZED` | 401 | Error genérico de autenticación (`HTTPException` 401). |
+| `FORBIDDEN` | 403 | Reservado para permisos sobre recursos. |
+| `NOT_FOUND` | 404 | La ruta no existe (o `GET /ui` con `UI_HABILITADA=false`). |
+| `DOCUMENT_NOT_FOUND` | 404 | `PUT` o `DELETE /api/documents/{id}`: el documento no existe o es de otro cliente. |
+| `REPO_NOT_FOUND` | 404 | `POST /api/repos/sync`: el repo no está configurado o está inactivo para el cliente. |
+| `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |
+| `DUPLICATE_DOCUMENT` | 409 | `PUT /api/documents/{id}`: el contenido ya está indexado en otro upload del mismo cliente. |
+| `SYNC_IN_PROGRESS` | 409 | `POST /api/repos/sync`: ya hay una sincronización en curso para ese cliente y repo. |
+| `FILE_TOO_LARGE` | 413 | El archivo supera `MAX_UPLOAD_MB`. |
+| `VALIDATION_ERROR` | 422 | Error de validación de FastAPI/Pydantic; el mensaje indica qué campo falló. |
+| `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
+| `GITHUB_UNAVAILABLE` | 502 | `POST /api/repos/sync`: fallo al consultar la API de GitHub. |
+
+## Clientes
+
+No hay endpoints HTTP para administrar clientes. Al iniciar la API se crea la tabla `clientes` y se carga el cliente inicial `omint` activo de forma idempotente (`app/database.py`).
+
+Para dar de alta un cliente nuevo en local:
+
+```powershell
+docker compose exec db psql -U postgres -d rag_db -c "INSERT INTO clientes (id, nombre) VALUES ('nuevo-cliente', 'Nuevo Cliente');"
+```
+
+Para desactivar un cliente sin borrar sus documentos:
+
+```powershell
+docker compose exec db psql -U postgres -d rag_db -c "UPDATE clientes SET activo = false WHERE id = 'nuevo-cliente';"
+```
+
+Ver el esquema de la tabla en [base-de-datos.md](base-de-datos.md).
