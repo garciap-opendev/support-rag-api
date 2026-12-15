@@ -25,8 +25,17 @@ El servicio `app/services/evidencia.py` (`get_evaluador_evidencia()`) evalúa si
 
 | Backend (`EVIDENCIA_BACKEND`) | Regla | Motivos posibles |
 | --- | --- | --- |
-| `umbral` *(por defecto)* | Toma `max(r.score)` sin asumir orden. Si `mejor_score >= UMBRAL_EVIDENCIA` (`0.865`), es suficiente; si es menor, falta evidencia. | `score_suficiente`, `score_bajo_umbral`, `sin_resultados` |
-| `desactivado` | No aplica umbral (`umbral=None`). Considera suficiente cualquier resultado no vacío; si no hay fragmentos, sigue devolviendo `suficiente=False`. | `evaluacion_desactivada`, `sin_resultados` |
+| `umbral` *(por defecto)* | Toma `max(r.score)` sin asumir orden. Si `mejor_score >= UMBRAL_EVIDENCIA` (`0.865`), es suficiente y luego pasan los filtros deterministas activos; si es menor, falta evidencia. | `score_suficiente`, `score_bajo_umbral`, `pregunta_sin_sentido`, `sin_coincidencia_lexica`, `sin_resultados` |
+| `desactivado` | No aplica umbral (`umbral=None`) ni filtros deterministas. Considera suficiente cualquier resultado no vacío; si no hay fragmentos, sigue devolviendo `suficiente=False`. | `evaluacion_desactivada`, `sin_resultados` |
+
+### Filtros deterministas sobre evidencia suficiente
+
+Con `EVIDENCIA_BACKEND=umbral`, el evaluador puede envolverse con dos filtros locales (`app/services/filtro_pregunta.py`) que **solo pueden bajar** una decisión de `sufficientEvidence: true` a `false` (nunca convierten un `false` en `true`):
+
+1. **Filtro de sentido (`FILTRO_SIN_SENTIDO=true`):** normaliza con `NFKC`, clasifica los tokens en palabras, códigos (`ZETA-42`, `M2`), siglas cortas sin vocales (`PDF`, `CSV`, `JWT`), neutros (números y letras sueltas) y basura. Si no hay texto reconocible o más del 50 % de los tokens evaluables son basura, marca `sufficientEvidence=false` con motivo `pregunta_sin_sentido`.
+2. **Chequeo léxico (`FILTRO_LEXICO=true`):** extrae de la pregunta raíces de 5 caracteres (palabras de ≥ 4 letras fuera de stopwords), números de ≥ 2 dígitos (quitando separadores de miles como `2.000` → `2000`) y siglas (mayúsculas de 2–5 letras o 2–4 letras sin vocales). La pregunta tiene que compartir al menos un término con los fragmentos candidatos a evidencia (`score >= EVIDENCIA_SCORE_MINIMO`; si `EVIDENCIA_SCORE_MINIMO` es `0`, revisa todos los resultados). Si no hay coincidencia, marca `sufficientEvidence=false` con motivo `sin_coincidencia_lexica`.
+
+En ambos casos se conservan `results`, `bestScore` y `threshold`, `evidence` queda vacía y el log registra el motivo sin exponer la pregunta ni los fragmentos.
 
 - **Origen de `0.865`:** calibrado sobre las 116 preguntas del set de Omint con `intfloat/multilingual-e5-small` y chunking `500/100` (ver [evaluacion/spike-laya.md](evaluacion/spike-laya.md) y [evaluacion/comparativa-evidencia.md](evaluacion/comparativa-evidencia.md)). Si cambia el modelo de embeddings o el chunking, conviene recalibrarlo con `python -m eval.baseline_umbral`.
 - **Proveedor `fake`:** con `EMBEDDING_PROVIDER=fake` los vectores son pseudoaleatorios y los scores no reflejan similitud semántica, por lo que el umbral `0.865` no aplica.

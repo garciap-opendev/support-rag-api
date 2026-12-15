@@ -247,7 +247,8 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
 - `threshold` (`float | null`): `UMBRAL_EVIDENCIA` (`0.865` por defecto), o `null` si `EVIDENCIA_BACKEND=desactivado`.
 - `reason` y `message`:
   - `"score_suficiente"` / `"evaluacion_desactivada"` → `"Se encontró evidencia suficiente en la documentación."`
-  - `"score_bajo_umbral"` → `"No se encontró evidencia suficiente en la documentación para responder la pregunta."`
+  - `"score_bajo_umbral"` / `"sin_coincidencia_lexica"` → `"No se encontró evidencia suficiente en la documentación para responder la pregunta."`
+  - `"pregunta_sin_sentido"` → `"La pregunta no tiene texto reconocible para buscar en la documentación."`
   - `"sin_resultados"` → `"No hay documentos indexados para responder la pregunta."`
 - `results` (`resultsCount`): todos los candidatos recuperados ordenados de mayor a menor `score` (también cuando falta evidencia).
 - `evidence` (`evidenceCount`): subconjunto filtrado de `results` listo para un futuro paso de generación de respuestas (ver reglas de filtrado en [busqueda-y-evidencia.md](busqueda-y-evidencia.md#selección-de-evidencia)). Si `sufficientEvidence` es `false`, `evidence` siempre es `[]` y `evidenceCount` es `0`.
