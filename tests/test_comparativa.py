@@ -5,7 +5,6 @@ No requiere Laya, PostgreSQL ni archivos de manuales.
 
 from __future__ import annotations
 
-from collections import Counter
 import csv
 import json
 from pathlib import Path
@@ -17,7 +16,7 @@ from app.services.busqueda import ResultadoBusqueda
 from eval import casos_oro as co
 from eval import comparativa as comp
 from eval import comparativa_fragmentos as cf
-from eval.metricas import generar_umbrales
+from eval.metricas import calcular_metricas, generar_umbrales
 
 
 def _caso_frag(
@@ -38,7 +37,7 @@ def _caso_frag(
     )
 
 
-# --- Detección de pares F015–F020 y split estratificado 60/40 --------------------------------
+# --- Detección de pares F015–F020 y folds agrupados 5-fold -----------------------------------
 
 
 def test_detectar_pares_ruido_en_145_casos_reales() -> None:
@@ -55,146 +54,87 @@ def test_detectar_pares_ruido_en_145_casos_reales() -> None:
     }
 
 
-def test_split_estratificado_reproducible_proporcion_y_pares_juntos() -> None:
+def test_asignar_folds_agrupados_reproducible_balanceado_y_pares_juntos() -> None:
     casos = co.cargar_todos_los_casos()
     pares = comp.detectar_pares_ruido(casos)
 
-    split1 = comp.generar_split_estratificado(casos, pares, proporcion_train=0.6, semilla=42)
-    split2 = comp.generar_split_estratificado(casos, pares, proporcion_train=0.6, semilla=42)
+    folds1 = comp.asignar_folds_agrupados(casos, pares, k_folds=5, semilla=42)
+    folds2 = comp.asignar_folds_agrupados(casos, pares, k_folds=5, semilla=42)
 
-    assert split1 == split2
-    assert set(split1.keys()) == {c.id for c in casos}
-    assert set(split1.values()) == {"train", "test"}
+    assert folds1 == folds2
+    assert len(folds1) == 5
 
-    # Los pares F015–F020 van siempre del mismo lado que su pregunta origen de M2-07.
+    # Todos los 145 índices quedan cubiertos exactamente una vez y balanceados (29 por fold).
+    todos = [idx for fold in folds1 for idx in fold]
+    assert len(todos) == len(casos) == 145
+    assert set(todos) == set(range(145))
+    assert all(len(fold) == 29 for fold in folds1)
+
+    # Cada par F015–F020 queda siempre en el mismo fold que su pregunta origen de M2-07.
+    fold_por_id = {
+        casos[idx].id: num_fold
+        for num_fold, fold in enumerate(folds1)
+        for idx in fold
+    }
     for id_ruido, id_origen in pares.items():
-        assert split1[id_ruido] == split1[id_origen], f"{id_ruido} y {id_origen} quedaron separados"
-
-    # Todas las categorías quedan representadas en train y test cerca de 60/40.
-    for cat in co.CATEGORIAS:
-        cat_casos = [c for c in casos if c.categoria == cat]
-        n_train = sum(1 for c in cat_casos if split1[c.id] == "train")
-        n_test = len(cat_casos) - n_train
-        assert n_train >= 1
-        assert n_test >= 1
-        assert n_train == int(len(cat_casos) * 0.6 + 0.5)
-
-    # `repo_md` conserva casos con evidencia y sin evidencia en ambos conjuntos.
-    repo_md = [c for c in casos if c.categoria == "repo_md"]
-    for conjunto in ("train", "test"):
-        sub = [c for c in repo_md if split1[c.id] == conjunto]
-        assert any(c.espera_evidencia for c in sub)
-        assert any(not c.espera_evidencia for c in sub)
-
-    conteo_global = Counter(split1.values())
-    assert conteo_global["train"] + conteo_global["test"] == 145
-    assert conteo_global["train"] == 89
-    assert conteo_global["test"] == 56
+        assert (
+            fold_por_id[id_ruido] == fold_por_id[id_origen]
+        ), f"{id_ruido} y {id_origen} quedaron en folds distintos"
 
 
 @pytest.mark.parametrize("semilla", [0, 1, 7, 42, 99, 2026])
-def test_pares_f015_f020_nunca_se_separan_en_distintas_semillas(semilla: int) -> None:
+def test_pares_f015_f020_nunca_se_separan_en_folds_cv(semilla: int) -> None:
     casos = co.cargar_todos_los_casos()
     pares = comp.detectar_pares_ruido(casos)
 
-    split = comp.generar_split_estratificado(casos, pares, proporcion_train=0.6, semilla=semilla)
+    folds = comp.asignar_folds_agrupados(casos, pares, k_folds=5, semilla=semilla)
+    fold_por_id = {
+        casos[idx].id: num_fold
+        for num_fold, fold in enumerate(folds)
+        for idx in fold
+    }
     for id_ruido, id_origen in pares.items():
-        assert split[id_ruido] == split[id_origen]
+        assert fold_por_id[id_ruido] == fold_por_id[id_origen]
 
 
-def test_split_valida_parametros_y_pares() -> None:
-    casos = [_caso_frag("P001", "respondible", True), _caso_frag("F015", "mezclada_con_ruido", True)]
+def test_validacion_cruzada_valida_parametros_y_pares() -> None:
+    casos = [
+        _caso_frag("P001", "respondible", True),
+        _caso_frag("F015", "mezclada_con_ruido", True),
+        _caso_frag("P079", "pedido_accion", False),
+    ]
+    umbrales = generar_umbrales(0.1, 0.9, 0.1)
 
-    with pytest.raises(ValueError, match="proporcion_train"):
-        comp.generar_split_estratificado(casos, {}, proporcion_train=1.0)
+    with pytest.raises(ValueError, match="k_folds"):
+        comp.validacion_cruzada_agrupada(
+            casos, [0.1, 0.2, 0.8], umbrales, modo="probabilidad", pares_ruido={}, k_folds=1
+        )
+
+    with pytest.raises(ValueError, match="mismo largo"):
+        comp.validacion_cruzada_agrupada(
+            casos, [0.1, 0.2], umbrales, modo="probabilidad", pares_ruido={}, k_folds=2
+        )
+
+    with pytest.raises(ValueError, match="vacía"):
+        comp.validacion_cruzada_agrupada(
+            casos, [0.1, 0.2, 0.8], [], modo="probabilidad", pares_ruido={}, k_folds=2
+        )
 
     with pytest.raises(ValueError, match="id inexistente"):
-        comp.generar_split_estratificado(casos, {"F015": "P999"})
+        comp.validacion_cruzada_agrupada(
+            casos,
+            [0.1, 0.2, 0.8],
+            umbrales,
+            modo="probabilidad",
+            pares_ruido={"F015": "P999"},
+            k_folds=2,
+        )
 
 
-# --- Ajuste de Laya solo con train, umbral fijo 0.865 y métricas en test ---------------------
+# --- Validación cruzada out-of-fold y umbral fijo 0.865 --------------------------------------
 
 
-def test_ajuste_laya_usa_solo_train_y_no_mira_test() -> None:
-    # En train, el mejor umbral sobre P(ticket) es 0.30 (separa 0.10/0.25 de 0.30/0.80).
-    reales_train = [1, 1, 2, 2]
-    probs_train = [0.10, 0.25, 0.30, 0.80]
-    umbrales_prob = generar_umbrales(0.05, 0.95, 0.05)
-
-    # Test A y Test B tienen probabilidades opuestas (Test B favorecería otro umbral si se filtrara).
-    reales_test = [1, 1, 2, 2]
-    probs_test_a = [0.05, 0.20, 0.35, 0.90]
-    probs_test_b = [0.90, 0.40, 0.20, 0.10]
-
-    res_a = comp.ajustar_y_evaluar_metodo(
-        "laya",
-        reales_train,
-        probs_train,
-        reales_test,
-        probs_test_a,
-        umbrales_prob,
-        modo="probabilidad",
-    )
-    res_b = comp.ajustar_y_evaluar_metodo(
-        "laya",
-        reales_train,
-        probs_train,
-        reales_test,
-        probs_test_b,
-        umbrales_prob,
-        modo="probabilidad",
-    )
-
-    assert res_a.umbral == pytest.approx(0.30)
-    assert res_a.umbral == pytest.approx(res_b.umbral)
-    assert res_a.metricas_test.exactitud_balanceada == pytest.approx(1.0)
-    assert res_b.metricas_test.exactitud_balanceada == pytest.approx(0.0)
-
-
-def test_metricas_laya_y_umbral_fijo_0865() -> None:
-    reales_train = [1, 1, 1, 2, 2, 2]
-    probs_train = [0.05, 0.10, 0.15, 0.35, 0.60, 0.85]
-    reales_test = [1, 1, 2, 2]
-    probs_test = [0.12, 0.40, 0.30, 0.90]
-    umbrales_prob = generar_umbrales(0.05, 0.95, 0.05)
-
-    res_laya = comp.ajustar_y_evaluar_metodo(
-        "laya",
-        reales_train,
-        probs_train,
-        reales_test,
-        probs_test,
-        umbrales_prob,
-        modo="probabilidad",
-    )
-    # Con probs_train, umbrales 0.20..0.35 logran exactitud balanceada 1.0 (max toma el primero: 0.20).
-    assert res_laya.umbral == pytest.approx(0.20)
-    # Con u=0.20 sobre probs_test [0.12, 0.40, 0.30, 0.90] -> pred [1, 2, 2, 2]
-    # Reales [1, 1, 2, 2] -> TP=2, TN=1, FP=1, FN=0
-    assert res_laya.predichos_test == (1, 2, 2, 2)
-    assert res_laya.metricas_test.recall_n2 == pytest.approx(1.0)
-    assert res_laya.metricas_test.precision_n2 == pytest.approx(2 / 3)
-    assert res_laya.metricas_test.exactitud_balanceada == pytest.approx(0.75)
-
-    # Umbral fijo 0.865 con un caso sin resultados (best_score=None -> score_seguro=-1.0 -> falta evidencia)
-    scores_fijo = [
-        comp.score_seguro(0.87),
-        comp.score_seguro(0.8649),
-        comp.score_seguro(None),
-        comp.score_seguro(0.88),
-    ]
-    res_fijo = comp.evaluar_umbral_fijo("umbral_0865", [1, 1, 2, 2], scores_fijo, 0.865, modo="score")
-    assert res_fijo.predichos_test == (1, 2, 2, 1)
-    assert res_fijo.metricas_test.matriz.tp == 1
-    assert res_fijo.metricas_test.matriz.tn == 1
-    assert res_fijo.metricas_test.matriz.fp == 1
-    assert res_fijo.metricas_test.matriz.fn == 1
-
-
-# --- Validación cruzada 5-fold agrupada ------------------------------------------------------
-
-
-def test_validacion_cruzada_agrupada_mantiene_pares_y_es_reproducible() -> None:
+def test_validacion_cruzada_agrupada_es_reproducible_y_devuelve_decisiones_oof() -> None:
     casos = co.cargar_todos_los_casos()
     pares = comp.detectar_pares_ruido(casos)
     # Probabilidades separables: evidencia=0.10, falta=0.80
@@ -211,16 +151,82 @@ def test_validacion_cruzada_agrupada_mantiene_pares_y_es_reproducible() -> None:
     assert cv1 == cv2
     assert cv1.k_folds == 5
     assert len(cv1.umbrales_por_fold) == 5
+    assert len(cv1.predichos_oof) == 145
     assert cv1.metricas_oof.exactitud_balanceada == pytest.approx(1.0)
     assert cv1.metricas_oof.recall_n2 == pytest.approx(1.0)
     assert cv1.metricas_oof.precision_n2 == pytest.approx(1.0)
+
+    reales = [comp.nivel_desde_evidencia(c.espera_evidencia) for c in casos]
+    assert cv1.metricas_oof == calcular_metricas(reales, cv1.predichos_oof)
+
+
+def test_cv_oof_ajusta_umbral_sin_ver_el_fold_validado() -> None:
+    casos = [
+        _caso_frag("P001", "respondible", True),
+        _caso_frag("P002", "respondible", True),
+        _caso_frag("P079", "pedido_accion", False),
+        _caso_frag("P080", "pedido_accion", False),
+    ]
+    umbrales = generar_umbrales(0.05, 0.95, 0.05)
+    folds = comp.asignar_folds_agrupados(casos, {}, k_folds=2, semilla=42)
+    fold0 = set(folds[0])
+
+    # En fold 1 (entrenamiento para evaluar fold 0), el óptimo separa 0.10 (evidencia) de 0.30 (falta):
+    # primer umbral con exactitud balanceada 1.0 es 0.15.
+    probs_a = [0.0] * 4
+    probs_b = [0.0] * 4
+    for idx, caso in enumerate(casos):
+        if idx in fold0:
+            # Valores del fold 0: A se clasifica perfecto con u=0.15; B se invierte adrede.
+            probs_a[idx] = 0.05 if caso.espera_evidencia else 0.40
+            probs_b[idx] = 0.90 if caso.espera_evidencia else 0.05
+        else:
+            probs_a[idx] = 0.10 if caso.espera_evidencia else 0.30
+            probs_b[idx] = 0.10 if caso.espera_evidencia else 0.30
+
+    cv_a = comp.validacion_cruzada_agrupada(
+        casos, probs_a, umbrales, modo="probabilidad", pares_ruido={}, k_folds=2, semilla=42
+    )
+    cv_b = comp.validacion_cruzada_agrupada(
+        casos, probs_b, umbrales, modo="probabilidad", pares_ruido={}, k_folds=2, semilla=42
+    )
+
+    # Cambiar las probabilidades del fold 0 no cambia el umbral elegido para evaluar fold 0.
+    assert cv_a.umbrales_por_fold[0] == pytest.approx(0.15)
+    assert cv_b.umbrales_por_fold[0] == pytest.approx(0.15)
+
+    for idx in folds[0]:
+        esperado_a = comp.nivel_desde_evidencia(casos[idx].espera_evidencia)
+        esperado_b = 2 if casos[idx].espera_evidencia else 1
+        assert cv_a.predichos_oof[idx] == esperado_a
+        assert cv_b.predichos_oof[idx] == esperado_b
+
+
+def test_metricas_umbral_fijo_0865() -> None:
+    # Incluye un caso sin fragmentos (best_score=None -> score_seguro=-1.0 -> falta evidencia).
+    scores_fijo = [
+        comp.score_seguro(0.87),
+        comp.score_seguro(0.8649),
+        comp.score_seguro(None),
+        comp.score_seguro(0.88),
+    ]
+    res_fijo = comp.evaluar_umbral_fijo("umbral_0865", [1, 1, 2, 2], scores_fijo, 0.865, modo="score")
+    assert res_fijo.umbral == pytest.approx(0.865)
+    assert res_fijo.predichos == (1, 2, 2, 1)
+    assert res_fijo.metricas.matriz.tp == 1
+    assert res_fijo.metricas.matriz.tn == 1
+    assert res_fijo.metricas.matriz.fp == 1
+    assert res_fijo.metricas.matriz.fn == 1
+    assert res_fijo.metricas.recall_n2 == pytest.approx(0.5)
+    assert res_fijo.metricas.precision_n2 == pytest.approx(0.5)
+    assert res_fijo.metricas.exactitud_balanceada == pytest.approx(0.5)
 
 
 # --- Tabla por categoría, tasa fuente_en_topk y guardado de CSV/JSONL ------------------------
 
 
 def test_tabla_por_categoria_y_tasa_fuente_topk() -> None:
-    casos_test = [
+    casos = [
         _caso_frag("P001", "respondible", True, 0.90, fuente_en_topk=True),
         _caso_frag("P002", "respondible", True, 0.84, fuente_en_topk=False),
         _caso_frag("P085", "pedido_accion", False, 0.87, fuente_en_topk=None),
@@ -234,11 +240,11 @@ def test_tabla_por_categoria_y_tasa_fuente_topk() -> None:
         "laya": [1, 1, 2, 1, 1, 2],         # resp 2/2, pedido 1/1, sin_sentido 0/1, repo_md 2/2
     }
 
-    filas = comp.calcular_tabla_por_categoria(casos_test, preds)
+    filas = comp.calcular_tabla_por_categoria(casos, preds)
     assert [f.categoria for f in filas] == ["respondible", "pedido_accion", "sin_sentido", "repo_md"]
 
     por_cat = {f.categoria: f for f in filas}
-    assert por_cat["respondible"].casos_test == 2
+    assert por_cat["respondible"].casos == 2
     assert por_cat["respondible"].aciertos == {"umbral_0865": 1, "laya": 2}
     assert por_cat["respondible"].porcentajes["umbral_0865"] == pytest.approx(50.0)
     assert por_cat["respondible"].porcentajes["laya"] == pytest.approx(100.0)
@@ -246,34 +252,23 @@ def test_tabla_por_categoria_y_tasa_fuente_topk() -> None:
     assert por_cat["sin_sentido"].aciertos == {"umbral_0865": 0, "laya": 0}
     assert por_cat["repo_md"].aciertos == {"umbral_0865": 2, "laya": 2}
 
-    con_fuente, total_resp, pct = comp.calcular_tasa_fuente_topk(casos_test)
+    con_fuente, total_resp, pct = comp.calcular_tasa_fuente_topk(casos)
     assert (con_fuente, total_resp) == (2, 3)
     assert pct == pytest.approx(200.0 / 3.0)
 
 
-def test_guardar_split_y_comparativa_csv_sin_texto_manuales(tmp_path: Path) -> None:
+def test_guardar_comparativa_csv_sin_texto_manuales(tmp_path: Path) -> None:
     casos = [
         _caso_frag("P001", "respondible", True, 0.90, True),
         _caso_frag("F028", "sin_sentido", False, 0.87, None),
     ]
-    split = {"P001": "train", "F028": "test"}
-    ruta_split = tmp_path / "comparativa_split.csv"
-    comp.guardar_split_csv(ruta_split, casos, split)
-
-    with ruta_split.open(encoding="utf-8", newline="") as fh:
-        filas_split = list(csv.DictReader(fh))
-    assert filas_split == [
-        {"id": "P001", "conjunto": "train"},
-        {"id": "F028", "conjunto": "test"},
-    ]
-
     ruta_comp = tmp_path / "comparativa.csv"
     comp.guardar_comparativa_csv(
         ruta_comp,
-        [casos[1]],
+        casos,
         {
-            "umbral_0865": [1],
-            "laya": [1],
+            "umbral_0865": [1, 1],
+            "laya": [2, 1],
         },
     )
     with ruta_comp.open(encoding="utf-8", newline="") as fh:
@@ -288,13 +283,27 @@ def test_guardar_split_y_comparativa_csv_sin_texto_manuales(tmp_path: Path) -> N
     ]
     assert filas_comp == [
         {
+            "id": "P001",
+            "categoria": "respondible",
+            "espera_evidencia": "true",
+            "umbral_0865": "true",
+            "laya": "false",
+        },
+        {
             "id": "F028",
             "categoria": "sin_sentido",
             "espera_evidencia": "false",
             "umbral_0865": "true",
             "laya": "true",
-        }
+        },
     ]
+
+    with pytest.raises(ValueError, match="predicciones"):
+        comp.guardar_comparativa_csv(
+            ruta_comp,
+            casos,
+            {"umbral_0865": [1], "laya": [1, 2]},
+        )
 
 
 def test_serializacion_y_lectura_fragmentos_casos_jsonl(tmp_path: Path) -> None:

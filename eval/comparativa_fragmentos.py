@@ -4,7 +4,7 @@ Corre dentro del contenedor `api` contra la base PostgreSQL local:
     docker compose up -d db
     docker compose run --rm --no-deps `
       -e DATABASE_URL=postgresql+psycopg://postgres:postgres@db:5432/rag_db `
-      -v "C:\\Users\\poliszuk_f\\Desktop\\Manuales Omint:/manuales:ro" `
+      -v "C:\\ruta\\manuales-omint:/manuales:ro" `
       api python -m eval.comparativa_fragmentos --manuales /manuales
 
 Reutiliza de `eval/casos_oro.py` la carga de los 145 casos, el cliente temporal,

@@ -5,10 +5,9 @@ ni búsquedas nuevas (lee `eval/resultados/fragmentos_casos.jsonl`):
     $env:USE_TF="0"; $env:HF_HUB_DISABLE_XET="1"; $env:HF_HUB_OFFLINE="1"
     C:\\dev\\venv-laya\\Scripts\\python -m eval.comparativa
 
-Las funciones puras (carga de fragmentos, detección de pares F015–F020, split
-estratificado 60/40, ajuste de umbral en train, métricas en test, validación
-cruzada 5-fold y tabla por categoría) no importan `laya` y se prueban en
-`tests/test_comparativa.py`.
+Las funciones puras (carga de fragmentos, detección de pares F015–F020, evaluación
+de umbral fijo, validación cruzada 5-fold agrupada out-of-fold y tabla por categoría)
+no importan `laya` y se prueban en `tests/test_comparativa.py`.
 """
 
 from __future__ import annotations
@@ -30,13 +29,12 @@ import random
 import statistics
 import sys
 import time
-from typing import Any, Literal
+from typing import Any
 
 from eval.casos_oro import CARPETA_RESULTADOS, CATEGORIAS, CasoOro, cargar_todos_los_casos
 from eval.metricas import (
     MetricasClasificacion,
     ModoUmbral,
-    ResultadoValidacionCruzada,
     barrer_umbrales,
     calcular_metricas,
     clasificar_por_probabilidad,
@@ -53,12 +51,10 @@ from eval.spike_laya import (
 )
 
 ARCHIVO_FRAGMENTOS_CASOS = CARPETA_RESULTADOS / "fragmentos_casos.jsonl"
-ARCHIVO_SPLIT_CSV = CARPETA_RESULTADOS / "comparativa_split.csv"
 ARCHIVO_COMPARATIVA_CSV = CARPETA_RESULTADOS / "comparativa.csv"
 
 UMBRAL_FIJO = 0.865
 SEMILLA_DEFECTO = 42
-PROPORCION_TRAIN_DEFECTO = 0.6
 FOLDS_CV_DEFECTO = 5
 
 METODOS = (
@@ -66,7 +62,6 @@ METODOS = (
     "laya",
 )
 
-COLUMNAS_SPLIT_CSV = ("id", "conjunto")
 COLUMNAS_COMPARATIVA_CSV = (
     "id",
     "categoria",
@@ -90,20 +85,32 @@ class CasoFragmentos:
 
 @dataclass(frozen=True)
 class ResultadoMetodo:
-    """Evaluación de un método sobre test (con umbral ajustado solo en train si aplica)."""
+    """Evaluación de un método con umbral fijo sobre el conjunto completo de casos."""
 
     codigo: str
     umbral: float
-    predichos_test: tuple[int, ...]
-    metricas_test: MetricasClasificacion
+    predichos: tuple[int, ...]
+    metricas: MetricasClasificacion
+
+
+@dataclass(frozen=True)
+class ResultadoCVAgrupada:
+    """Evaluación out-of-fold estratificada con pares agrupados sobre todos los casos."""
+
+    k_folds: int
+    semilla: int
+    umbrales_por_fold: tuple[float, ...]
+    folds: tuple[tuple[int, ...], ...]
+    predichos_oof: tuple[int, ...]
+    metricas_oof: MetricasClasificacion
 
 
 @dataclass(frozen=True)
 class FilaCategoria:
-    """Aciertos y porcentaje de acierto en test de cada método para una categoría."""
+    """Aciertos y porcentaje de acierto por categoría para cada método."""
 
     categoria: str
-    casos_test: int
+    casos: int
     aciertos: Mapping[str, int]
     porcentajes: Mapping[str, float]
 
@@ -196,95 +203,7 @@ def detectar_pares_ruido(casos: Sequence[CasoOro]) -> dict[str, str]:
     return pares
 
 
-# --- Split estratificado 60/40 con pares agrupados -------------------------------------------
-
-
-def _redondeo_mitad_arriba(valor: float) -> int:
-    return int(valor + 0.5)
-
-
-def generar_split_estratificado(
-    casos: Sequence[CasoFragmentos | CasoOro],
-    pares_ruido: Mapping[str, str],
-    *,
-    proporcion_train: float = PROPORCION_TRAIN_DEFECTO,
-    semilla: int = SEMILLA_DEFECTO,
-) -> dict[str, Literal["train", "test"]]:
-    """Genera un split train/test estratificado por categoría manteniendo juntos los pares ruido/origen."""
-    if not (0.0 < proporcion_train < 1.0):
-        raise ValueError("proporcion_train debe estar entre 0 y 1.")
-
-    por_id = {c.id: c for c in casos}
-    if len(por_id) != len(casos):
-        raise ValueError("Hay ids repetidos en la lista de casos.")
-
-    for id_ruido, id_origen in pares_ruido.items():
-        if id_ruido not in por_id or id_origen not in por_id:
-            raise ValueError(
-                f"El par ({id_ruido!r}, {id_origen!r}) refiere a un id inexistente en los casos."
-            )
-
-    rng = random.Random(semilla)
-    split: dict[str, Literal["train", "test"]] = {}
-
-    # 1. Asignar los pares (mezclada_con_ruido, pregunta origen de M2-07) juntos.
-    pares_ordenados = sorted(pares_ruido.items())
-    if pares_ordenados:
-        rng.shuffle(pares_ordenados)
-        n_pares_train = _redondeo_mitad_arriba(len(pares_ordenados) * proporcion_train)
-        if len(pares_ordenados) >= 2:
-            n_pares_train = max(1, min(len(pares_ordenados) - 1, n_pares_train))
-        for idx, (id_ruido, id_origen) in enumerate(pares_ordenados):
-            conjunto: Literal["train", "test"] = "train" if idx < n_pares_train else "test"
-            split[id_ruido] = conjunto
-            split[id_origen] = conjunto
-
-    # 2. Completar cada categoría en orden canónico respetando la proporción 60/40.
-    categorias_presentes = {c.categoria for c in casos}
-    orden_categorias = [c for c in CATEGORIAS if c in categorias_presentes] + sorted(
-        categorias_presentes - set(CATEGORIAS)
-    )
-
-    for cat in orden_categorias:
-        todos_cat = [c for c in casos if c.categoria == cat]
-        restantes = [c for c in todos_cat if c.id not in split]
-        if not restantes:
-            continue
-
-        ya_train = sum(1 for c in todos_cat if split.get(c.id) == "train")
-        objetivo_train = _redondeo_mitad_arriba(len(todos_cat) * proporcion_train)
-        if len(todos_cat) >= 2:
-            objetivo_train = max(1, min(len(todos_cat) - 1, objetivo_train))
-        faltan_train = max(0, min(len(restantes), objetivo_train - ya_train))
-
-        con_ev = [c for c in restantes if c.espera_evidencia]
-        sin_ev = [c for c in restantes if not c.espera_evidencia]
-
-        if con_ev and sin_ev:
-            # Categoría mixta (como `repo_md`): conserva ambas clases en train y test.
-            rng.shuffle(con_ev)
-            rng.shuffle(sin_ev)
-            n_sin_train = _redondeo_mitad_arriba(len(sin_ev) * proporcion_train)
-            if len(sin_ev) >= 2:
-                n_sin_train = max(1, min(len(sin_ev) - 1, n_sin_train))
-            min_sin = max(0, faltan_train - len(con_ev))
-            max_sin = min(len(sin_ev), faltan_train)
-            n_sin_train = max(min_sin, min(max_sin, n_sin_train))
-            n_con_train = faltan_train - n_sin_train
-
-            for idx, caso in enumerate(con_ev):
-                split[caso.id] = "train" if idx < n_con_train else "test"
-            for idx, caso in enumerate(sin_ev):
-                split[caso.id] = "train" if idx < n_sin_train else "test"
-        else:
-            rng.shuffle(restantes)
-            for idx, caso in enumerate(restantes):
-                split[caso.id] = "train" if idx < faltan_train else "test"
-
-    return split
-
-
-# --- Ajuste de umbral solo en train, evaluación en test y CV 5-fold agrupada -----------------
+# --- Evaluación de umbral fijo y validación cruzada 5-fold agrupada --------------------------
 
 
 def _clasificar_por_modo(
@@ -301,68 +220,45 @@ def _clasificar_por_modo(
 
 def evaluar_umbral_fijo(
     codigo: str,
-    reales_test: Sequence[int],
-    valores_test: Sequence[float],
+    reales: Sequence[int],
+    valores: Sequence[float],
     umbral: float,
     *,
     modo: ModoUmbral,
 ) -> ResultadoMetodo:
-    """Evalúa un umbral fijo directamente sobre test (sin ajuste)."""
-    pred_test = _clasificar_por_modo(valores_test, umbral, modo)
-    metricas = calcular_metricas(reales_test, pred_test)
+    """Evalúa un umbral fijo directamente sobre todos los casos (sin ajuste)."""
+    pred = _clasificar_por_modo(valores, umbral, modo)
+    metricas = calcular_metricas(reales, pred)
     return ResultadoMetodo(
         codigo=codigo,
         umbral=umbral,
-        predichos_test=tuple(pred_test),
-        metricas_test=metricas,
+        predichos=tuple(pred),
+        metricas=metricas,
     )
 
 
-def ajustar_y_evaluar_metodo(
-    codigo: str,
-    reales_train: Sequence[int],
-    valores_train: Sequence[float],
-    reales_test: Sequence[int],
-    valores_test: Sequence[float],
-    umbrales: Sequence[float],
-    *,
-    modo: ModoUmbral,
-) -> ResultadoMetodo:
-    """Ajusta el umbral únicamente sobre train (maximizando exactitud balanceada) y evalúa en test."""
-    barrido_train = barrer_umbrales(reales_train, valores_train, umbrales, modo=modo)
-    umbral_elegido = barrido_train.mejor.umbral
-    pred_test = _clasificar_por_modo(valores_test, umbral_elegido, modo)
-    metricas_test = calcular_metricas(reales_test, pred_test)
-    return ResultadoMetodo(
-        codigo=codigo,
-        umbral=umbral_elegido,
-        predichos_test=tuple(pred_test),
-        metricas_test=metricas_test,
-    )
-
-
-def validacion_cruzada_agrupada(
+def asignar_folds_agrupados(
     casos: Sequence[CasoFragmentos | CasoOro],
-    valores: Sequence[float],
-    umbrales: Sequence[float],
-    *,
-    modo: ModoUmbral,
     pares_ruido: Mapping[str, str],
+    *,
     k_folds: int = FOLDS_CV_DEFECTO,
     semilla: int = SEMILLA_DEFECTO,
-) -> ResultadoValidacionCruzada:
-    """CV k-fold estratificada por categoría/clase manteniendo juntos los pares ruido/origen."""
+) -> tuple[tuple[int, ...], ...]:
+    """Reparte índices en k folds estratificados manteniendo juntos los pares ruido/origen."""
     if isinstance(k_folds, bool) or not isinstance(k_folds, int) or k_folds < 2:
         raise ValueError("k_folds debe ser un entero >= 2.")
-    if len(casos) != len(valores):
-        raise ValueError(
-            f"casos ({len(casos)}) y valores ({len(valores)}) deben tener el mismo largo."
-        )
-    if not umbrales:
-        raise ValueError("La lista de umbrales no puede estar vacía.")
+    if len(casos) < k_folds:
+        raise ValueError(f"Se necesitan al menos {k_folds} casos para {k_folds} folds.")
 
     indice_por_id = {c.id: idx for idx, c in enumerate(casos)}
-    reales = [nivel_desde_evidencia(c.espera_evidencia) for c in casos]
+    if len(indice_por_id) != len(casos):
+        raise ValueError("Hay ids repetidos en la lista de casos.")
+
+    for id_ruido, id_origen in pares_ruido.items():
+        if id_ruido not in indice_por_id or id_origen not in indice_por_id:
+            raise ValueError(
+                f"El par ({id_ruido!r}, {id_origen!r}) refiere a un id inexistente en los casos."
+            )
 
     rng = random.Random(semilla)
     folds: list[list[int]] = [[] for _ in range(k_folds)]
@@ -399,13 +295,44 @@ def validacion_cruzada_agrupada(
                 folds[destino].append(idx)
                 asignados.add(idx)
 
+    return tuple(tuple(sorted(fold)) for fold in folds)
+
+
+def validacion_cruzada_agrupada(
+    casos: Sequence[CasoFragmentos | CasoOro],
+    valores: Sequence[float],
+    umbrales: Sequence[float],
+    *,
+    modo: ModoUmbral,
+    pares_ruido: Mapping[str, str],
+    k_folds: int = FOLDS_CV_DEFECTO,
+    semilla: int = SEMILLA_DEFECTO,
+) -> ResultadoCVAgrupada:
+    """CV k-fold estratificada por categoría/clase manteniendo juntos los pares ruido/origen."""
+    if isinstance(k_folds, bool) or not isinstance(k_folds, int) or k_folds < 2:
+        raise ValueError("k_folds debe ser un entero >= 2.")
+    if len(casos) != len(valores):
+        raise ValueError(
+            f"casos ({len(casos)}) y valores ({len(valores)}) deben tener el mismo largo."
+        )
+    if not umbrales:
+        raise ValueError("La lista de umbrales no puede estar vacía.")
+
+    folds = asignar_folds_agrupados(
+        casos,
+        pares_ruido,
+        k_folds=k_folds,
+        semilla=semilla,
+    )
+    reales = [nivel_desde_evidencia(c.espera_evidencia) for c in casos]
+
     predichos_oof = [0] * len(casos)
     umbrales_fold: list[float] = []
 
     for fold_val in range(k_folds):
-        val_set = set(folds[fold_val])
+        val_idx = folds[fold_val]
+        val_set = set(val_idx)
         train_idx = [i for i in range(len(casos)) if i not in val_set]
-        val_idx = sorted(val_set)
 
         barrido = barrer_umbrales(
             [reales[i] for i in train_idx],
@@ -421,37 +348,39 @@ def validacion_cruzada_agrupada(
             predichos_oof[idx] = pred
 
     metricas_oof = calcular_metricas(reales, predichos_oof)
-    return ResultadoValidacionCruzada(
+    return ResultadoCVAgrupada(
         k_folds=k_folds,
         semilla=semilla,
         umbrales_por_fold=tuple(umbrales_fold),
+        folds=folds,
+        predichos_oof=tuple(predichos_oof),
         metricas_oof=metricas_oof,
     )
 
 
-# --- Tabla por categoría y guardado de CSVs --------------------------------------------------
+# --- Tabla por categoría y guardado de CSV ---------------------------------------------------
 
 
 def calcular_tabla_por_categoria(
-    casos_test: Sequence[CasoFragmentos | CasoOro],
+    casos: Sequence[CasoFragmentos | CasoOro],
     predicciones_por_metodo: Mapping[str, Sequence[int]],
 ) -> list[FilaCategoria]:
-    """Calcula aciertos y % de acierto en test por categoría para cada método."""
+    """Calcula aciertos y % de acierto por categoría para cada método."""
     for metodo, preds in predicciones_por_metodo.items():
-        if len(preds) != len(casos_test):
+        if len(preds) != len(casos):
             raise ValueError(
-                f"El método {metodo!r} tiene {len(preds)} predicciones para {len(casos_test)} casos."
+                f"El método {metodo!r} tiene {len(preds)} predicciones para {len(casos)} casos."
             )
 
-    reales = [nivel_desde_evidencia(c.espera_evidencia) for c in casos_test]
-    categorias_presentes = {c.categoria for c in casos_test}
+    reales = [nivel_desde_evidencia(c.espera_evidencia) for c in casos]
+    categorias_presentes = {c.categoria for c in casos}
     orden = [c for c in CATEGORIAS if c in categorias_presentes] + sorted(
         categorias_presentes - set(CATEGORIAS)
     )
 
     filas: list[FilaCategoria] = []
     for cat in orden:
-        idxs = [i for i, c in enumerate(casos_test) if c.categoria == cat]
+        idxs = [i for i, c in enumerate(casos) if c.categoria == cat]
         aciertos: dict[str, int] = {}
         porcentajes: dict[str, float] = {}
         for metodo, preds in predicciones_por_metodo.items():
@@ -461,7 +390,7 @@ def calcular_tabla_por_categoria(
         filas.append(
             FilaCategoria(
                 categoria=cat,
-                casos_test=len(idxs),
+                casos=len(idxs),
                 aciertos=aciertos,
                 porcentajes=porcentajes,
             )
@@ -478,31 +407,24 @@ def calcular_tasa_fuente_topk(casos: Sequence[CasoFragmentos]) -> tuple[int, int
     return (con_fuente, len(con_respuesta), con_fuente / len(con_respuesta) * 100.0)
 
 
-def guardar_split_csv(
-    ruta: Path,
-    casos: Sequence[CasoFragmentos | CasoOro],
-    split: Mapping[str, str],
-) -> None:
-    """Guarda `eval/resultados/comparativa_split.csv` con columnas `id,conjunto`."""
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    with ruta.open("w", encoding="utf-8", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=COLUMNAS_SPLIT_CSV, lineterminator="\n")
-        writer.writeheader()
-        for caso in casos:
-            writer.writerow({"id": caso.id, "conjunto": split[caso.id]})
-
-
 def guardar_comparativa_csv(
     ruta: Path,
-    casos_test: Sequence[CasoFragmentos | CasoOro],
+    casos: Sequence[CasoFragmentos | CasoOro],
     predicciones_por_metodo: Mapping[str, Sequence[int]],
 ) -> None:
-    """Guarda una fila por caso de test sin texto de los manuales (`true`=evidencia, `false`=falta)."""
+    """Guarda una fila por caso sin texto de los manuales (`true`=evidencia, `false`=falta)."""
+    for metodo in METODOS:
+        preds = predicciones_por_metodo[metodo]
+        if len(preds) != len(casos):
+            raise ValueError(
+                f"El método {metodo!r} tiene {len(preds)} predicciones para {len(casos)} casos."
+            )
+
     ruta.parent.mkdir(parents=True, exist_ok=True)
     with ruta.open("w", encoding="utf-8", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=COLUMNAS_COMPARATIVA_CSV, lineterminator="\n")
         writer.writeheader()
-        for idx, caso in enumerate(casos_test):
+        for idx, caso in enumerate(casos):
             fila: dict[str, str] = {
                 "id": caso.id,
                 "categoria": caso.categoria,
@@ -628,7 +550,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Compara umbral vectorial (0.865) vs. Laya sobre los 145 casos funcionales.",
     )
     parser.add_argument("--fragmentos", type=Path, default=ARCHIVO_FRAGMENTOS_CASOS)
-    parser.add_argument("--salida-split", type=Path, default=ARCHIVO_SPLIT_CSV)
     parser.add_argument("--salida-csv", type=Path, default=ARCHIVO_COMPARATIVA_CSV)
     parser.add_argument(
         "--salida-resumen-json",
@@ -654,39 +575,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     casos = cargar_fragmentos_casos(args.fragmentos)
     casos_oro = cargar_todos_los_casos()
     pares_ruido = detectar_pares_ruido(casos_oro)
-    print(f"Casos cargados: {len(casos)} | Pares ruido->M2-07 verificados: {pares_ruido}")
 
-    split = generar_split_estratificado(
-        casos,
-        pares_ruido,
-        proporcion_train=PROPORCION_TRAIN_DEFECTO,
-        semilla=args.semilla,
-    )
-    guardar_split_csv(args.salida_split, casos, split)
-
-    idx_train = [i for i, c in enumerate(casos) if split[c.id] == "train"]
-    idx_test = [i for i, c in enumerate(casos) if split[c.id] == "test"]
-    casos_test = [casos[i] for i in idx_test]
-
-    reales_todos = [nivel_desde_evidencia(c.espera_evidencia) for c in casos]
-    reales_train = [reales_todos[i] for i in idx_train]
-    reales_test = [reales_todos[i] for i in idx_test]
-
-    scores_todos = [score_seguro(c.best_score) for c in casos]
-    scores_test = [scores_todos[i] for i in idx_test]
-
+    reales = [nivel_desde_evidencia(c.espera_evidencia) for c in casos]
+    scores = [score_seguro(c.best_score) for c in casos]
+    n_ev = sum(1 for r in reales if r == 1)
+    n_falta = sum(1 for r in reales if r == 2)
     print(
-        f"Split (semilla={args.semilla}): train={len(idx_train)} "
-        f"(evidencia={sum(1 for r in reales_train if r == 1)}, falta={sum(1 for r in reales_train if r == 2)}) | "
-        f"test={len(idx_test)} "
-        f"(evidencia={sum(1 for r in reales_test if r == 1)}, falta={sum(1 for r in reales_test if r == 2)})"
+        f"Casos cargados: {len(casos)} (evidencia={n_ev}, falta={n_falta}) | "
+        f"Pares ruido->M2-07 verificados: {pares_ruido}"
     )
 
     # Método por umbral fijo (antes de cargar Laya para aislar RAM base).
     res_umbral_fijo = evaluar_umbral_fijo(
-        "umbral_0865", reales_test, scores_test, args.umbral_fijo, modo="score"
+        "umbral_0865", reales, scores, args.umbral_fijo, modo="score"
     )
-    lat_umbral_fijo_ms = _medir_latencia_umbral_ms(scores_test, args.umbral_fijo)
+    lat_umbral_fijo_ms = _medir_latencia_umbral_ms(scores, args.umbral_fijo)
 
     # Carga e inferencia de Laya (pregunta + top 3 fragmentos en español).
     import laya
@@ -712,10 +615,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     print("Corriendo Laya (pregunta + top 3 fragmentos)...")
-    probs_laya_todos, lats_laya_todos, truncados_laya = _inferir_laya(agent, casos)
+    probs_laya, lats_laya, truncados_laya = _inferir_laya(agent, casos)
     rss_laya, pico_laya = memoria_proceso_mb()
+    lat_laya_med = statistics.median(lats_laya)
     print(
-        f"Laya listo: mediana={statistics.median(lats_laya_todos):.1f} ms | "
+        f"Laya listo: mediana={lat_laya_med:.1f} ms | "
         f"truncados={truncados_laya}/{len(casos)} | "
         f"RAM={rss_laya:.1f} MB (delta={rss_laya - rss_base:+.1f} MB, pico={pico_laya:.1f} MB)"
     )
@@ -723,23 +627,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     umbrales_prob = generar_umbrales(
         args.umbral_prob_inicio, args.umbral_prob_fin, args.umbral_prob_paso
     )
-    res_laya = ajustar_y_evaluar_metodo(
-        "laya",
-        reales_train,
-        [probs_laya_todos[i] for i in idx_train],
-        reales_test,
-        [probs_laya_todos[i] for i in idx_test],
-        umbrales_prob,
-        modo="probabilidad",
-    )
-
-    # Validación cruzada 5-fold (referencia sobre los 145 casos, respetando pares).
-    cv_umbral_fijo_metricas = calcular_metricas(
-        reales_todos, clasificar_por_score(scores_todos, args.umbral_fijo)
-    )
     cv_laya = validacion_cruzada_agrupada(
         casos,
-        probs_laya_todos,
+        probs_laya,
         umbrales_prob,
         modo="probabilidad",
         pares_ruido=pares_ruido,
@@ -747,69 +637,62 @@ def main(argv: Sequence[str] | None = None) -> int:
         semilla=args.semilla,
     )
 
-    resultados_metodos = {
-        "umbral_0865": res_umbral_fijo,
-        "laya": res_laya,
+    predicciones = {
+        "umbral_0865": res_umbral_fijo.predichos,
+        "laya": cv_laya.predichos_oof,
     }
-    predicciones_test = {k: v.predichos_test for k, v in resultados_metodos.items()}
-    guardar_comparativa_csv(args.salida_csv, casos_test, predicciones_test)
+    guardar_comparativa_csv(args.salida_csv, casos, predicciones)
 
-    tabla_cat = calcular_tabla_por_categoria(casos_test, predicciones_test)
+    tabla_cat = calcular_tabla_por_categoria(casos, predicciones)
     fuente_todos = calcular_tasa_fuente_topk(casos)
-    fuente_test = calcular_tasa_fuente_topk(casos_test)
-    lat_laya_test_med = statistics.median([lats_laya_todos[i] for i in idx_test])
 
     print()
-    print("=== RESULTADOS EN TEST ===")
-    for codigo, res in resultados_metodos.items():
-        m = res.metricas_test
-        print(
-            f"  {codigo:<14} (u={res.umbral:.3f}) | ExBal={_formato_pct(m.exactitud_balanceada):>6} | "
-            f"RecFalta={_formato_pct(m.recall_n2):>6} | PrecFalta={_formato_pct(m.precision_n2):>6} | "
-            f"Exac={_formato_pct(m.exactitud):>6} | "
-            f"TP={m.matriz.tp} TN={m.matriz.tn} FP={m.matriz.fp} FN={m.matriz.fn}"
-        )
-
-    print()
+    print(f"=== RESULTADOS SOBRE LOS {len(casos)} CASOS (CV {args.folds}-fold OOF para Laya, semilla={args.semilla}) ===")
+    m_u = res_umbral_fijo.metricas
     print(
-        f"Fuente correcta en top-5 (145 casos): {fuente_todos[0]}/{fuente_todos[1]} ({fuente_todos[2]:.1f}%)"
+        f"  {'umbral_0865':<14} (fijo u={res_umbral_fijo.umbral:.3f}) | "
+        f"ExBal={_formato_pct(m_u.exactitud_balanceada):>6} | "
+        f"RecFalta={_formato_pct(m_u.recall_n2):>6} | PrecFalta={_formato_pct(m_u.precision_n2):>6} | "
+        f"Exac={_formato_pct(m_u.exactitud):>6} | "
+        f"TP={m_u.matriz.tp} TN={m_u.matriz.tn} FP={m_u.matriz.fp} FN={m_u.matriz.fn}"
     )
+    m_l = cv_laya.metricas_oof
     print(
-        f"Fuente correcta en top-5 (test):      {fuente_test[0]}/{fuente_test[1]} ({fuente_test[2]:.1f}%)"
+        f"  {'laya':<14} (OOF u={[round(u, 3) for u in cv_laya.umbrales_por_fold]}) | "
+        f"ExBal={_formato_pct(m_l.exactitud_balanceada):>6} | "
+        f"RecFalta={_formato_pct(m_l.recall_n2):>6} | PrecFalta={_formato_pct(m_l.precision_n2):>6} | "
+        f"Exac={_formato_pct(m_l.exactitud):>6} | "
+        f"TP={m_l.matriz.tp} TN={m_l.matriz.tn} FP={m_l.matriz.fp} FN={m_l.matriz.fn}"
     )
 
     print()
-    print("=== POR CATEGORÍA EN TEST (aciertos/casos) ===")
+    print(
+        f"Fuente correcta en top-5 ({fuente_todos[1]} casos con respuesta): "
+        f"{fuente_todos[0]}/{fuente_todos[1]} ({fuente_todos[2]:.1f}%)"
+    )
+
+    print()
+    print(f"=== POR CATEGORÍA SOBRE LOS {len(casos)} CASOS (aciertos/casos) ===")
     print("Categoría               | U 0.865 |  Laya")
     print("------------------------|---------|------")
     for fila in tabla_cat:
-        u_txt = f"{fila.aciertos['umbral_0865']}/{fila.casos_test}"
-        l_txt = f"{fila.aciertos['laya']}/{fila.casos_test}"
+        u_txt = f"{fila.aciertos['umbral_0865']}/{fila.casos}"
+        l_txt = f"{fila.aciertos['laya']}/{fila.casos}"
         print(f"{fila.categoria:<23} | {u_txt:>7} | {l_txt:>5}")
 
     print()
-    print(f"=== REFERENCIA: CV {args.folds}-FOLD OOF SOBRE LOS {len(casos)} CASOS (semilla={args.semilla}) ===")
-    print(
-        f"  umbral_0865 fijo    | ExBal={_formato_pct(cv_umbral_fijo_metricas.exactitud_balanceada)} | "
-        f"RecFalta={_formato_pct(cv_umbral_fijo_metricas.recall_n2)} | "
-        f"PrecFalta={_formato_pct(cv_umbral_fijo_metricas.precision_n2)}"
-    )
-    mc = cv_laya.metricas_oof
-    print(
-        f"  laya                | ExBal={_formato_pct(mc.exactitud_balanceada)} | "
-        f"RecFalta={_formato_pct(mc.recall_n2)} | PrecFalta={_formato_pct(mc.precision_n2)} | "
-        f"umbrales={[round(u, 3) for u in cv_laya.umbrales_por_fold]}"
-    )
-
-    print()
-    print(f"Split guardado en: {args.salida_split}")
-    print(f"Resultados test guardados en: {args.salida_csv}")
+    print(f"Resultados guardados en: {args.salida_csv}")
 
     if args.salida_resumen_json is not None:
-        detalle_test = []
-        for pos, idx in enumerate(idx_test):
-            caso = casos[idx]
-            detalle_test.append(
+        fold_por_idx: dict[int, int] = {}
+        for num_fold, idxs in enumerate(cv_laya.folds):
+            for idx in idxs:
+                fold_por_idx[idx] = num_fold
+
+        detalle_casos = []
+        for idx, caso in enumerate(casos):
+            num_fold = fold_por_idx[idx]
+            detalle_casos.append(
                 {
                     "id": caso.id,
                     "pregunta": caso.pregunta,
@@ -817,62 +700,45 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "espera_evidencia": caso.espera_evidencia,
                     "best_score": caso.best_score,
                     "fuente_en_topk": caso.fuente_en_topk,
-                    "prob_ticket_laya": round(probs_laya_todos[idx], 6),
+                    "fold": num_fold,
+                    "umbral_laya_fold": round(cv_laya.umbrales_por_fold[num_fold], 3),
+                    "prob_ticket_laya": round(probs_laya[idx], 6),
                     "decisiones": {
-                        m: evidencia_desde_nivel(predicciones_test[m][pos]) for m in METODOS
+                        m: evidencia_desde_nivel(predicciones[m][idx]) for m in METODOS
                     },
                 }
             )
         resumen = {
             "semilla": args.semilla,
+            "k_folds": args.folds,
             "total_casos": len(casos),
-            "train": {
-                "total": len(idx_train),
-                "espera_evidencia": sum(1 for r in reales_train if r == 1),
-                "falta_evidencia": sum(1 for r in reales_train if r == 2),
-            },
-            "test": {
-                "total": len(idx_test),
-                "espera_evidencia": sum(1 for r in reales_test if r == 1),
-                "falta_evidencia": sum(1 for r in reales_test if r == 2),
-            },
+            "espera_evidencia": n_ev,
+            "falta_evidencia": n_falta,
             "pares_ruido": pares_ruido,
-            "fuente_en_topk_todos": {
+            "fuente_en_topk": {
                 "aciertos": fuente_todos[0],
                 "total": fuente_todos[1],
                 "porcentaje": round(fuente_todos[2], 2),
             },
-            "fuente_en_topk_test": {
-                "aciertos": fuente_test[0],
-                "total": fuente_test[1],
-                "porcentaje": round(fuente_test[2], 2),
-            },
-            "metodos_test": {
-                codigo: {
-                    "umbral": res.umbral,
-                    "metricas": _resumen_metricas_dict(res.metricas_test),
-                }
-                for codigo, res in resultados_metodos.items()
-            },
-            "por_categoria_test": [
-                {
-                    "categoria": f.categoria,
-                    "casos_test": f.casos_test,
-                    "aciertos": dict(f.aciertos),
-                    "porcentajes": {k: round(v, 2) for k, v in f.porcentajes.items()},
-                }
-                for f in tabla_cat
-            ],
-            "cv_5fold_todos": {
+            "metodos": {
                 "umbral_0865": {
                     "umbral": args.umbral_fijo,
-                    "metricas": _resumen_metricas_dict(cv_umbral_fijo_metricas),
+                    "metricas": _resumen_metricas_dict(res_umbral_fijo.metricas),
                 },
                 "laya": {
                     "umbrales_por_fold": [round(u, 3) for u in cv_laya.umbrales_por_fold],
                     "metricas": _resumen_metricas_dict(cv_laya.metricas_oof),
                 },
             },
+            "por_categoria": [
+                {
+                    "categoria": f.categoria,
+                    "casos": f.casos,
+                    "aciertos": dict(f.aciertos),
+                    "porcentajes": {k: round(v, 2) for k, v in f.porcentajes.items()},
+                }
+                for f in tabla_cat
+            ],
             "recursos": {
                 "tiempo_carga_laya_s": round(load_s, 2),
                 "tamano_modelo_mb": round(modelo_mb, 2),
@@ -884,11 +750,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "ram_pico_mb": round(pico_laya, 1),
                 "ram_pico_extra_mb": round(pico_laya - rss_base, 1),
                 "latencia_mediana_umbral_fijo_ms": round(lat_umbral_fijo_ms, 4),
-                "latencia_mediana_laya_todos_ms": round(statistics.median(lats_laya_todos), 2),
-                "latencia_mediana_laya_test_ms": round(lat_laya_test_med, 2),
+                "latencia_mediana_laya_ms": round(lat_laya_med, 2),
                 "truncados_laya": truncados_laya,
             },
-            "detalle_test": detalle_test,
+            "detalle_casos": detalle_casos,
         }
         args.salida_resumen_json.parent.mkdir(parents=True, exist_ok=True)
         args.salida_resumen_json.write_text(
