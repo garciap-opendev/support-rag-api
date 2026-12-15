@@ -167,6 +167,8 @@ class EvaluadorConFiltros(EvaluadorEvidencia):
 
     Solo puede bajar una decisión de suficiente a insuficiente; nunca convierte un
     insuficiente en suficiente ni loguea la pregunta o el contenido de los fragmentos.
+    Para el chequeo léxico, la pregunta tiene que compartir al menos un término con los
+    fragmentos candidatos a evidencia (`score >= score_minimo_lexico`, o todos si es `0`).
     """
 
     def __init__(
@@ -175,10 +177,12 @@ class EvaluadorConFiltros(EvaluadorEvidencia):
         *,
         filtro_sin_sentido: bool = True,
         filtro_lexico: bool = True,
+        score_minimo_lexico: float = 0.0,
     ) -> None:
         self.base = base
         self.filtro_sin_sentido = filtro_sin_sentido
         self.filtro_lexico = filtro_lexico
+        self.score_minimo_lexico = float(score_minimo_lexico)
 
     @property
     def umbral(self) -> float | None:
@@ -203,12 +207,16 @@ class EvaluadorConFiltros(EvaluadorEvidencia):
             )
 
         if self.filtro_lexico:
-            fragmentos_sobre_umbral = [
-                r.fragmento
-                for r in resultados
-                if decision.umbral is None or r.score >= decision.umbral
-            ]
-            if not hay_coincidencia_lexica(pregunta, fragmentos_sobre_umbral):
+            fragmentos_candidatos = (
+                [r.fragmento for r in resultados]
+                if self.score_minimo_lexico <= 0.0
+                else [
+                    r.fragmento
+                    for r in resultados
+                    if r.score >= self.score_minimo_lexico
+                ]
+            )
+            if not hay_coincidencia_lexica(pregunta, fragmentos_candidatos):
                 return replace(
                     decision,
                     suficiente=False,
@@ -231,6 +239,7 @@ def get_evaluador_evidencia() -> EvaluadorEvidencia:
                 base,
                 filtro_sin_sentido=settings.filtro_sin_sentido,
                 filtro_lexico=settings.filtro_lexico,
+                score_minimo_lexico=settings.evidencia_score_minimo,
             )
         return base
     if backend == "desactivado":

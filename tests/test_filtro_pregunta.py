@@ -257,20 +257,47 @@ def test_wrapper_suficiente_mas_sin_coincidencia_lexica() -> None:
     )
 
 
-def test_wrapper_chequeo_lexico_solo_mira_fragmentos_sobre_umbral() -> None:
-    """Si la palabra coincidente está solo en un fragmento bajo umbral, rechaza por léxico."""
-    evaluador = EvaluadorConFiltros(EvaluadorPorUmbral(umbral=0.865))
+def test_wrapper_chequeo_lexico_respeta_score_minimo_candidatos() -> None:
+    """Con score_minimo_lexico=0.84, un fragmento entre 0.84 y 0.865 cuenta; uno < 0.84 no."""
+    evaluador = EvaluadorConFiltros(
+        EvaluadorPorUmbral(umbral=0.865),
+        score_minimo_lexico=0.84,
+    )
+
+    resultados_entre_minimo_y_umbral = [
+        _resultado(0.88, "Manual de usuario · versión 3.0 · 17/11/2026 10 / 17"),
+        _resultado(0.85, "Para cargar un débito abrí Alertas."),
+    ]
+    decision_ok = evaluador.evaluar("¿Cómo cargo un débito?", resultados_entre_minimo_y_umbral)
+    assert decision_ok.suficiente is True
+    assert decision_ok.motivo == MotivoEvidencia.SCORE_SUFICIENTE
+
+    resultados_bajo_minimo = [
+        _resultado(0.88, "Manual de usuario · versión 3.0 · 17/11/2026 10 / 17"),
+        _resultado(0.83, "Para cargar un débito abrí Alertas."),
+    ]
+    decision_rechazada = evaluador.evaluar("¿Cómo cargo un débito?", resultados_bajo_minimo)
+    assert decision_rechazada.suficiente is False
+    assert decision_rechazada.motivo == MotivoEvidencia.SIN_COINCIDENCIA_LEXICA
+    assert decision_rechazada.mejor_score == 0.88
+    assert decision_rechazada.umbral == 0.865
+
+
+def test_wrapper_chequeo_lexico_con_score_minimo_cero_mira_todos_los_resultados() -> None:
+    """Con score_minimo_lexico=0, el chequeo léxico revisa todos los fragmentos recuperados."""
+    evaluador = EvaluadorConFiltros(
+        EvaluadorPorUmbral(umbral=0.865),
+        score_minimo_lexico=0.0,
+    )
     resultados = [
         _resultado(0.88, "Manual de usuario · versión 3.0 · 17/11/2026 10 / 17"),
-        _resultado(0.84, "Para cargar un débito abrí Alertas."),
+        _resultado(0.50, "Para cargar un débito abrí Alertas."),
     ]
 
     decision = evaluador.evaluar("¿Cómo cargo un débito?", resultados)
 
-    assert decision.suficiente is False
-    assert decision.motivo == MotivoEvidencia.SIN_COINCIDENCIA_LEXICA
-    assert decision.mejor_score == 0.88
-    assert decision.umbral == 0.865
+    assert decision.suficiente is True
+    assert decision.motivo == MotivoEvidencia.SCORE_SUFICIENTE
 
 
 def test_wrapper_con_flags_apagados_no_cambia_decision() -> None:
@@ -314,6 +341,7 @@ def test_get_evaluador_evidencia_envuelve_solo_en_backend_umbral_con_flags_activ
     """Backend umbral envuelve cuando hay algún flag activo; desactivado nunca envuelve."""
     monkeypatch.setattr(settings, "evidencia_backend", "umbral")
     monkeypatch.setattr(settings, "umbral_evidencia", 0.865)
+    monkeypatch.setattr(settings, "evidencia_score_minimo", 0.84)
     monkeypatch.setattr(settings, "filtro_sin_sentido", True)
     monkeypatch.setattr(settings, "filtro_lexico", True)
 
@@ -321,6 +349,7 @@ def test_get_evaluador_evidencia_envuelve_solo_en_backend_umbral_con_flags_activ
     assert isinstance(evaluador_umbral, EvaluadorConFiltros)
     assert isinstance(evaluador_umbral.base, EvaluadorPorUmbral)
     assert evaluador_umbral.umbral == 0.865
+    assert evaluador_umbral.score_minimo_lexico == 0.84
 
     monkeypatch.setattr(settings, "evidencia_backend", "desactivado")
     evaluador_desactivado = get_evaluador_evidencia()
