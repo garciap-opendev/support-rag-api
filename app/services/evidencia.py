@@ -21,12 +21,16 @@ a otros backends (por ejemplo Laya en el futuro) sin acoplarlos al flujo actual.
 
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 import math
 
 from app.config import ALLOWED_EVIDENCIA_BACKENDS, settings
 from app.services.busqueda import ResultadoBusqueda
+from app.services.filtro_pregunta import (
+    es_pregunta_sin_sentido,
+    hay_coincidencia_lexica,
+)
 
 
 class MotivoEvidencia(StrEnum):
@@ -36,6 +40,8 @@ class MotivoEvidencia(StrEnum):
     SCORE_BAJO_UMBRAL = "score_bajo_umbral"
     SIN_RESULTADOS = "sin_resultados"
     EVALUACION_DESACTIVADA = "evaluacion_desactivada"
+    PREGUNTA_SIN_SENTIDO = "pregunta_sin_sentido"
+    SIN_COINCIDENCIA_LEXICA = "sin_coincidencia_lexica"
 
 
 @dataclass(frozen=True)
@@ -156,6 +162,62 @@ class EvaluadorDesactivado(EvaluadorEvidencia):
         )
 
 
+class EvaluadorConFiltros(EvaluadorEvidencia):
+    """Envuelve un evaluador base aplicando filtros deterministas sobre decisiones suficientes.
+
+    Solo puede bajar una decisión de suficiente a insuficiente; nunca convierte un
+    insuficiente en suficiente ni loguea la pregunta o el contenido de los fragmentos.
+    """
+
+    def __init__(
+        self,
+        base: EvaluadorEvidencia,
+        *,
+        filtro_sin_sentido: bool = True,
+        filtro_lexico: bool = True,
+    ) -> None:
+        self.base = base
+        self.filtro_sin_sentido = filtro_sin_sentido
+        self.filtro_lexico = filtro_lexico
+
+    @property
+    def umbral(self) -> float | None:
+        """Expone el umbral del evaluador base para reportes y métricas."""
+        return getattr(self.base, "umbral", None)
+
+    def evaluar(
+        self,
+        pregunta: str,
+        resultados: Sequence[ResultadoBusqueda],
+    ) -> DecisionEvidencia:
+        """Evalúa con el evaluador base y aplica los filtros activos si resultó suficiente."""
+        decision = self.base.evaluar(pregunta, resultados)
+        if not decision.suficiente:
+            return decision
+
+        if self.filtro_sin_sentido and es_pregunta_sin_sentido(pregunta):
+            return replace(
+                decision,
+                suficiente=False,
+                motivo=MotivoEvidencia.PREGUNTA_SIN_SENTIDO,
+            )
+
+        if self.filtro_lexico:
+            fragmentos_sobre_umbral = [
+                r.fragmento
+                for r in resultados
+                if decision.umbral is None or r.score >= decision.umbral
+            ]
+            if not hay_coincidencia_lexica(pregunta, fragmentos_sobre_umbral):
+                return replace(
+                    decision,
+                    suficiente=False,
+                    motivo=MotivoEvidencia.SIN_COINCIDENCIA_LEXICA,
+                )
+
+        return decision
+
+
 def get_evaluador_evidencia() -> EvaluadorEvidencia:
     """Devuelve el evaluador de evidencia según la configuración activa (`settings`).
 
@@ -163,7 +225,14 @@ def get_evaluador_evidencia() -> EvaluadorEvidencia:
     """
     backend = settings.evidencia_backend.strip().lower()
     if backend == "umbral":
-        return EvaluadorPorUmbral(umbral=settings.umbral_evidencia)
+        base = EvaluadorPorUmbral(umbral=settings.umbral_evidencia)
+        if settings.filtro_sin_sentido or settings.filtro_lexico:
+            return EvaluadorConFiltros(
+                base,
+                filtro_sin_sentido=settings.filtro_sin_sentido,
+                filtro_lexico=settings.filtro_lexico,
+            )
+        return base
     if backend == "desactivado":
         return EvaluadorDesactivado()
 

@@ -41,6 +41,13 @@ def _limpiar_tablas_integracion(engine: Engine) -> None:
         cargar_clientes_iniciales(conn)
 
 
+@pytest.fixture(autouse=True)
+def _desactivar_filtros_pregunta_por_defecto(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Apaga los filtros de pregunta en tests existentes; los tests nuevos los encienden explícitamente."""
+    monkeypatch.setattr(settings, "filtro_sin_sentido", False)
+    monkeypatch.setattr(settings, "filtro_lexico", False)
+
+
 @pytest.fixture
 def auth_headers() -> Callable[..., dict[str, str]]:
     """Genera un header `Authorization: Bearer <token>` válido para tests HTTP."""

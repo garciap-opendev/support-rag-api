@@ -1,10 +1,23 @@
 """Tests unitarios del filtro de preguntas sin sentido y chequeo léxico."""
 
+from dataclasses import asdict
 import json
+import logging
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
+from app.config import Settings, settings
+from app.services.busqueda import ResultadoBusqueda
+from app.services.evidencia import (
+    DecisionEvidencia,
+    EvaluadorConFiltros,
+    EvaluadorDesactivado,
+    EvaluadorPorUmbral,
+    MotivoEvidencia,
+    get_evaluador_evidencia,
+)
 from app.services.filtro_pregunta import (
     MAX_CONSONANTES_SEGUIDAS,
     PROPORCION_MAXIMA_BASURA,
@@ -158,3 +171,181 @@ def test_coincidencia_lexica_siglas_en_mayusculas_y_sin_vocales() -> None:
     assert hay_coincidencia_lexica("¿puedo subir pdf?", ["Adjuntá un PDF"]) is True
     assert hay_coincidencia_lexica("¿cómo exporto a csv?", ["Descargá el archivo CSV."]) is True
     assert hay_coincidencia_lexica("¿qué es JWT?", ["La API valida el token jwt."]) is True
+
+
+# --- Wrapper EvaluadorConFiltros ---------------------------------------------------------
+
+
+_DATABASE_URL_TEST = "postgresql+psycopg://test:test@localhost:5432/test"
+_SECRETO_TEST = "test-only-jwt-secret-key-with-at-least-32-bytes"
+
+
+def _resultado(score: float, fragmento: str) -> ResultadoBusqueda:
+    return ResultadoBusqueda(
+        fragmento=fragmento,
+        score=score,
+        document_id=uuid4(),
+        filename="manual.pdf",
+        source="upload",
+        repo=None,
+        path=None,
+        pagina=1,
+        chunk_index=0,
+    )
+
+
+def test_wrapper_decision_insuficiente_queda_igual() -> None:
+    """Nunca modifica una decisión que ya era insuficiente (bajo umbral o sin resultados)."""
+    evaluador = EvaluadorConFiltros(EvaluadorPorUmbral(umbral=0.865))
+
+    bajo = evaluador.evaluar(
+        "asca dwefgh6h .pñ.p",
+        [_resultado(0.81, "Manual de usuario · versión 3.0")],
+    )
+    assert bajo == DecisionEvidencia(
+        suficiente=False,
+        mejor_score=0.81,
+        umbral=0.865,
+        backend="umbral",
+        motivo=MotivoEvidencia.SCORE_BAJO_UMBRAL,
+    )
+
+    vacio = evaluador.evaluar("asdfghjkl", [])
+    assert vacio == DecisionEvidencia(
+        suficiente=False,
+        mejor_score=None,
+        umbral=0.865,
+        backend="umbral",
+        motivo=MotivoEvidencia.SIN_RESULTADOS,
+    )
+
+
+def test_wrapper_suficiente_mas_sin_sentido_conserva_metadatos() -> None:
+    """Suficiente + pregunta basura -> pregunta_sin_sentido conservando score, umbral y backend."""
+    evaluador = EvaluadorConFiltros(EvaluadorPorUmbral(umbral=0.865))
+    pregunta = "asca dwefgh6h .pñ.p 123'12l'0xlasxp´ñ{ .{.{ñ,{ñ,ñ"
+
+    decision = evaluador.evaluar(
+        pregunta,
+        [_resultado(0.8687, "Manual de usuario · versión 3.0 · 17/11/2026 10 / 17")],
+    )
+
+    assert decision == DecisionEvidencia(
+        suficiente=False,
+        mejor_score=0.8687,
+        umbral=0.865,
+        backend="umbral",
+        motivo=MotivoEvidencia.PREGUNTA_SIN_SENTIDO,
+    )
+
+
+def test_wrapper_suficiente_mas_sin_coincidencia_lexica() -> None:
+    """Pregunta válida sin términos en común con los fragmentos -> sin_coincidencia_lexica."""
+    evaluador = EvaluadorConFiltros(EvaluadorPorUmbral(umbral=0.865))
+
+    decision = evaluador.evaluar(
+        "mesa bicicleta lámpara empanada",
+        [_resultado(0.89, "Manual de usuario · versión 3.0 · 17/11/2026 10 / 17")],
+    )
+
+    assert decision == DecisionEvidencia(
+        suficiente=False,
+        mejor_score=0.89,
+        umbral=0.865,
+        backend="umbral",
+        motivo=MotivoEvidencia.SIN_COINCIDENCIA_LEXICA,
+    )
+
+
+def test_wrapper_chequeo_lexico_solo_mira_fragmentos_sobre_umbral() -> None:
+    """Si la palabra coincidente está solo en un fragmento bajo umbral, rechaza por léxico."""
+    evaluador = EvaluadorConFiltros(EvaluadorPorUmbral(umbral=0.865))
+    resultados = [
+        _resultado(0.88, "Manual de usuario · versión 3.0 · 17/11/2026 10 / 17"),
+        _resultado(0.84, "Para cargar un débito abrí Alertas."),
+    ]
+
+    decision = evaluador.evaluar("¿Cómo cargo un débito?", resultados)
+
+    assert decision.suficiente is False
+    assert decision.motivo == MotivoEvidencia.SIN_COINCIDENCIA_LEXICA
+    assert decision.mejor_score == 0.88
+    assert decision.umbral == 0.865
+
+
+def test_wrapper_con_flags_apagados_no_cambia_decision() -> None:
+    """Con ambos flags apagados, el wrapper devuelve la decisión base sin alterarla."""
+    evaluador = EvaluadorConFiltros(
+        EvaluadorPorUmbral(umbral=0.865),
+        filtro_sin_sentido=False,
+        filtro_lexico=False,
+    )
+
+    decision = evaluador.evaluar(
+        "asdfghjkl",
+        [_resultado(0.90, "Fragmento cualquiera.")],
+    )
+
+    assert decision.suficiente is True
+    assert decision.motivo == MotivoEvidencia.SCORE_SUFICIENTE
+
+
+def test_wrapper_no_loguea_ni_expone_pregunta_ni_contenido(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """EvaluadorConFiltros nunca loguea ni expone la pregunta ni los fragmentos."""
+    evaluador = EvaluadorConFiltros(EvaluadorPorUmbral(umbral=0.865))
+    pregunta_privada = "secreto-afiliado-998877"
+    contenido_privado = "contenido-confidencial-manual-112233"
+
+    with caplog.at_level(logging.DEBUG):
+        decision = evaluador.evaluar(pregunta_privada, [_resultado(0.90, contenido_privado)])
+
+    for texto in (pregunta_privada, contenido_privado):
+        assert texto not in str(decision)
+        assert texto not in repr(decision)
+        assert texto not in str(asdict(decision))
+        assert texto not in caplog.text
+
+
+def test_get_evaluador_evidencia_envuelve_solo_en_backend_umbral_con_flags_activos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Backend umbral envuelve cuando hay algún flag activo; desactivado nunca envuelve."""
+    monkeypatch.setattr(settings, "evidencia_backend", "umbral")
+    monkeypatch.setattr(settings, "umbral_evidencia", 0.865)
+    monkeypatch.setattr(settings, "filtro_sin_sentido", True)
+    monkeypatch.setattr(settings, "filtro_lexico", True)
+
+    evaluador_umbral = get_evaluador_evidencia()
+    assert isinstance(evaluador_umbral, EvaluadorConFiltros)
+    assert isinstance(evaluador_umbral.base, EvaluadorPorUmbral)
+    assert evaluador_umbral.umbral == 0.865
+
+    monkeypatch.setattr(settings, "evidencia_backend", "desactivado")
+    evaluador_desactivado = get_evaluador_evidencia()
+    assert isinstance(evaluador_desactivado, EvaluadorDesactivado)
+
+
+# --- Configuración (FILTRO_SIN_SENTIDO / FILTRO_LEXICO) ----------------------------------
+
+
+def test_config_filtros_defaults_y_lectura_false_desde_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FILTRO_SIN_SENTIDO y FILTRO_LEXICO valen True por defecto y leen false del entorno."""
+    monkeypatch.setenv("DATABASE_URL", _DATABASE_URL_TEST)
+    monkeypatch.setenv("JWT_SECRET", _SECRETO_TEST)
+    monkeypatch.delenv("FILTRO_SIN_SENTIDO", raising=False)
+    monkeypatch.delenv("FILTRO_LEXICO", raising=False)
+
+    cfg_default = Settings(_env_file=None)
+    assert cfg_default.filtro_sin_sentido is True
+    assert cfg_default.filtro_lexico is True
+
+    monkeypatch.setenv("FILTRO_SIN_SENTIDO", "false")
+    monkeypatch.setenv("FILTRO_LEXICO", "false")
+
+    cfg_apagados = Settings(_env_file=None)
+    assert cfg_apagados.filtro_sin_sentido is False
+    assert cfg_apagados.filtro_lexico is False

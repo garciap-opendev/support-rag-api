@@ -12,13 +12,16 @@ import pytest
 from app.api.consulta import (
     MENSAJE_EVIDENCIA_INSUFICIENTE,
     MENSAJE_EVIDENCIA_SUFICIENTE,
+    MENSAJE_PREGUNTA_SIN_SENTIDO,
     MENSAJE_SIN_DOCUMENTOS,
+    _MENSAJES_POR_MOTIVO,
 )
 from app.config import Settings, settings
 from app.errors import MENSAJE_ERROR_INTERNO
 from app.main import app
 from app.services.busqueda import ResultadoBusqueda
 from app.services.embeddings import EmbeddingError
+from app.services.evidencia import MotivoEvidencia
 
 
 @pytest.fixture(autouse=True)
@@ -909,3 +912,113 @@ def test_consulta_backend_desactivado_aplica_seleccion_de_evidencia(
     assert cuerpo["resultsCount"] == 3
     assert cuerpo["evidenceCount"] == 1
     assert [item["content"] for item in cuerpo["evidence"]] == ["Fragmento repetido."]
+
+
+# --- Filtros de preguntas sin sentido y chequeo léxico en POST /api/query ----------------
+
+
+def test_consulta_mensajes_por_motivo_cubre_todos_los_motivos() -> None:
+    """Todos los valores de MotivoEvidencia tienen mensaje definido en _MENSAJES_POR_MOTIVO."""
+    for motivo in MotivoEvidencia:
+        mensaje = _MENSAJES_POR_MOTIVO[motivo]
+        assert isinstance(mensaje, str) and mensaje.strip()
+
+
+def test_consulta_pregunta_sin_sentido_rechaza_y_loguea_motivo_sin_texto(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Pregunta basura con fragmento 0.87 -> 200 sin evidencia, motivo pregunta_sin_sentido y log seguro."""
+    monkeypatch.setattr(settings, "filtro_sin_sentido", True)
+    monkeypatch.setattr(settings, "filtro_lexico", True)
+    pregunta_basura = "asca dwefgh6h .pñ.p 123'12l'0xlasxp´ñ{ .{.{ñ,{ñ,ñ"
+    fragmento_pie = "Manual de usuario · versión 3.0 · 17/11/2026 10 / 17"
+    _mock_buscar(monkeypatch, return_value=[_resultado(0.87, fragmento=fragmento_pie)])
+
+    with caplog.at_level(logging.DEBUG):
+        respuesta = client.post(
+            "/api/query",
+            headers=auth_headers("omint"),
+            json={"question": pregunta_basura, "k": 5},
+        )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["sufficientEvidence"] is False
+    assert cuerpo["reason"] == "pregunta_sin_sentido"
+    assert cuerpo["message"] == MENSAJE_PREGUNTA_SIN_SENTIDO
+    assert cuerpo["evidence"] == []
+    assert cuerpo["evidenceCount"] == 0
+    assert cuerpo["resultsCount"] == 1
+    assert cuerpo["results"][0]["content"] == fragmento_pie
+    assert cuerpo["bestScore"] == 0.87
+    assert cuerpo["threshold"] == 0.865
+
+    registros = [r for r in caplog.records if r.name == "app.api.consulta"]
+    assert len(registros) == 1
+    linea = registros[0].getMessage()
+    assert "evidencia_suficiente=false motivo=pregunta_sin_sentido" in linea
+    todos_los_logs = "\n".join(r.getMessage() for r in caplog.records)
+    assert pregunta_basura not in todos_los_logs
+
+
+def test_consulta_pregunta_valida_sin_coincidencia_lexica_rechaza(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pregunta válida sin palabras en común con fragmento 0.87 -> sin_coincidencia_lexica."""
+    monkeypatch.setattr(settings, "filtro_sin_sentido", True)
+    monkeypatch.setattr(settings, "filtro_lexico", True)
+    _mock_buscar(
+        monkeypatch,
+        return_value=[_resultado(0.87, fragmento="Manual de usuario · versión 3.0 · 17/11/2026")],
+    )
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "mesa bicicleta lámpara empanada", "k": 5},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["sufficientEvidence"] is False
+    assert cuerpo["reason"] == "sin_coincidencia_lexica"
+    assert cuerpo["message"] == MENSAJE_EVIDENCIA_INSUFICIENTE
+    assert cuerpo["evidence"] == []
+    assert cuerpo["evidenceCount"] == 0
+    assert cuerpo["resultsCount"] == 1
+    assert cuerpo["bestScore"] == 0.87
+    assert cuerpo["threshold"] == 0.865
+
+
+def test_consulta_pregunta_valida_con_coincidencia_lexica_da_score_suficiente(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Con filtros encendidos, una pregunta válida con coincidencia léxica mantiene score_suficiente."""
+    monkeypatch.setattr(settings, "filtro_sin_sentido", True)
+    monkeypatch.setattr(settings, "filtro_lexico", True)
+    _mock_buscar(
+        monkeypatch,
+        return_value=[
+            _resultado(0.87, fragmento="En el bloque Débitos elegí el motivo y confirmá.")
+        ],
+    )
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "¿Cómo cargo un débito?", "k": 5},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["sufficientEvidence"] is True
+    assert cuerpo["reason"] == "score_suficiente"
+    assert cuerpo["message"] == MENSAJE_EVIDENCIA_SUFICIENTE
+    assert cuerpo["evidenceCount"] == 1
