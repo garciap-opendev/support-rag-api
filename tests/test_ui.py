@@ -7,6 +7,7 @@ import pytest
 
 from app.config import JWT_SECRET_MIN_LENGTH, Settings, settings
 from app.main import app
+from app.services.evidencia import MotivoEvidencia
 
 _DATABASE_URL_TEST = "postgresql+psycopg://test:test@localhost:5432/test"
 _SECRETO_VALIDO = "a" * JWT_SECRET_MIN_LENGTH
@@ -72,6 +73,47 @@ def test_ui_guardia_sin_recursos_externos_ni_insercion_html_insegura(
 
     for almacenamiento in ("localStorage", "sessionStorage", "document.cookie"):
         assert almacenamiento not in html
+
+
+def test_ui_contiene_seccion_evidencia_y_mensajes_vacia(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """El HTML incluye la sección de evidencia por id y los dos mensajes de evidencia vacía."""
+    monkeypatch.setattr(settings, "ui_habilitada", True)
+
+    respuesta = _cliente_sin_lifespan().get("/ui")
+
+    assert respuesta.status_code == 200
+    html = respuesta.text
+
+    assert 'id="evidence-section"' in html
+    assert "Evidencia seleccionada (lo que recibe el LLM):" in html
+    assert "No se envía evidencia al LLM porque la evidencia no alcanza." in html
+    assert "Ningún fragmento superó los filtros de evidencia." in html
+    assert "En evidencia" in html
+    assert "MVP3" not in html
+
+
+def test_ui_tiene_texto_legible_para_cada_motivo_evidencia(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cada valor de MotivoEvidencia tiene su texto legible mapeado en el HTML de /ui."""
+    monkeypatch.setattr(settings, "ui_habilitada", True)
+
+    respuesta = _cliente_sin_lifespan().get("/ui")
+
+    assert respuesta.status_code == 200
+    html = respuesta.text
+
+    for motivo in MotivoEvidencia:
+        patron = rf"""["']?{re.escape(motivo.value)}["']?\s*:\s*["']([^"']+)["']"""
+        coincidencia = re.search(patron, html)
+        assert coincidencia is not None, (
+            f"Falta texto legible para MotivoEvidencia.{motivo.name} ({motivo.value})"
+        )
+        texto_legible = coincidencia.group(1).strip()
+        assert texto_legible
+        assert texto_legible != motivo.value
 
 
 def test_settings_ui_habilitada_default_es_false(
