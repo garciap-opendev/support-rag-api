@@ -1,8 +1,18 @@
-# Spike de Laya (System 1) — Clasificador Nivel 1 / Nivel 2 (M2-11)
+# Spike de Laya (System 1) — Clasificador Nivel 1 / Nivel 2
 
-> Resultados actualizados con los 145 casos funcionales en [docs/comparativa-evidencia.md](comparativa-evidencia.md).
+> Resultados actualizados con los 145 casos funcionales en [docs/evaluacion/comparativa-evidencia.md](comparativa-evidencia.md).
 
-Investigación experimental para decidir si en **MVP2** conviene incorporar **Laya** como clasificador Nivel 1 (consulta que se responde con los manuales de OMINT) vs. Nivel 2 (apertura de ticket) o mantener el **baseline por umbral** sobre el mejor `score` de la búsqueda vectorial (`app/services/busqueda.py`). Los resultados alimentan **M2-09** (clasificador) y **M2-12** (eventual fine-tuning de Laya).
+Investigación experimental para evaluar si conviene incorporar **Laya** como clasificador Nivel 1 (consulta respondible con los manuales de OMINT) vs. Nivel 2 (apertura de ticket) o mantener el **baseline por umbral** sobre el mejor `score` de la búsqueda vectorial (`app/services/busqueda.py`).
+
+## Índice
+
+- [1. Qué es Laya y qué se probó](#1-qué-es-laya-y-qué-se-probó)
+- [2. Tabla comparativa](#2-tabla-comparativa)
+- [3. Ejemplos contrastados](#3-ejemplos-contrastados)
+- [4. Licencias (fuentes verificadas)](#4-licencias-fuentes-verificadas)
+- [5. Recursos necesarios para fine-tuning](#5-recursos-necesarios-para-fine-tuning)
+- [6. Impacto en la imagen Docker si Laya entrara a producción](#6-impacto-en-la-imagen-docker-si-laya-entrara-a-producción)
+- [7. Recomendación](#7-recomendación)
 
 ---
 
@@ -16,14 +26,14 @@ Investigación experimental para decidir si en **MVP2** conviene incorporar **La
 | --- | --- |
 | Fecha de ejecución | `2026-12-07` |
 | Equipo host | Windows 11 (`10.0.26200`, 64 bits) · **Intel Core i7-1255U** (10 núcleos / 12 hilos) · `15.73 GiB` RAM (`16 890 978 304 B`) |
-| Entorno aislado (fuera del repo) | `C:\dev\venv-laya` · Python `3.12.10` |
+| Entorno aislado (fuera del repo) | `C:\ruta\venv-laya` · Python `3.12.10` |
 | Paquetes instalados (`pip install laya`) | `laya 0.5.12`, `vegaml 0.20.8`, `torch 2.15.0`, `transformers 5.27.0`, `huggingface_hub 2.6.0`, `safetensors 0.8.0`, `numpy 2.5.5`, `cryptography 51.0.1` |
 | `vegaml-learn` / Studio | **No instalado ni usado.** Las preguntas no salieron de la PC (solo se descargó el checkpoint desde Hugging Face). |
 | Checkpoint probado | `convaiinnovations/laya`, subcarpeta `multilingual` (`vegaml=False`, encoder clásico `Agent` basado en `mmBERT-base`, 322M parámetros, contexto por defecto 1 024 tokens) |
 | Peso real descargado (caché HF) | **`646.78 MB`** (`678 201 636 B`: `model.safetensors` `614.01 MB`, `tokenizer.json` `32.77 MB`, configs `2.9 KB`) |
 | Variables necesarias en Windows | `USE_TF=0` y `HF_HUB_DISABLE_XET=1` (sin desactivar `hf_xet` la descarga inicial quedaba colgada en `0 B`) |
 | Set de evaluación | `eval/preguntas_omint.jsonl` (**116** preguntas: **76** Nivel 1, **40** Nivel 2, **12** casos trampa) |
-| Baseline vectorial (Docker `api` → `db 5432 rag_db`) | `EMBEDDING_PROVIDER=sentence-transformers`, `intfloat/multilingual-e5-small` (384 dims), `k=5`, manuales cargados para `omint`: `Manual_OMINT_Auditor.pdf` (45 chunks) y `Manual_OMINT_Supervisor.pdf` (90 chunks) |
+| Baseline vectorial (Docker `api` → `db 5432 rag_db`) | `EMBEDDING_PROVIDER=sentence-transformers`, `intfloat/multilingual-e5-small` (384 dims), `k=5` fijo (a diferencia de `POST /api/query`, que usa `k=20` por defecto), manuales cargados para `omint`: `Manual_OMINT_Auditor.pdf` (45 chunks) y `Manual_OMINT_Supervisor.pdf` (90 chunks) |
 
 ### Variantes y redacciones evaluadas
 
@@ -147,12 +157,12 @@ Comparando el baseline (`score < 0.865`) contra Laya B-ES (`P(ticket) >= 0.20`, 
 
 ---
 
-## 5. Recursos necesarios para fine-tuning (M2-12)
+## 5. Recursos necesarios para fine-tuning
 
 > Los valores de tamaño de dataset, tiempos de entrenamiento y costos marcados abajo como *(estimación)* son proyecciones técnicas basadas en la documentación oficial de Laya y el hardware disponible, ya que en este spike no se ejecutó fine-tuning.
 
 - **Datos:** las **116 preguntas** actuales (76 Nivel 1 / 40 Nivel 2, apenas 7–11 por motivo) **no alcanzan** para entrenar, calibrar y evaluar un modelo de 322M parámetros sin sobreajuste. En el benchmark propio del autor, el salto de `0.362 → 0.766` se logró entrenando sobre miles de decisiones (`typed-decisions`: 2 000 decisiones).
-  - *(Estimación)* Para M2-12 habría que **reservar estas 116 preguntas como conjunto de test fijo** y construir un conjunto aparte de entrenamiento + validación de al menos **400–800 preguntas etiquetadas** (consultas reales anonimizadas + ejemplos sintéticos revisados, cubriendo especialmente los 5 motivos de Nivel 2, jerga real de auditores/supervisores y trampas), además de ajustar temperaturas de calibración sobre un split de validación separado.
+  - *(Estimación)* Para un eventual fine-tuning habría que **reservar estas 116 preguntas como conjunto de test fijo** y construir un conjunto aparte de entrenamiento + validación de al menos **400–800 preguntas etiquetadas** (consultas reales anonimizadas + ejemplos sintéticos revisados, cubriendo especialmente los 5 motivos de Nivel 2, jerga real de auditores/supervisores y trampas), además de ajustar temperaturas de calibración sobre un split de validación separado.
 - **Dónde entrenar y tiempo:**
   - **Kaggle gratis (2× GPU T4, 16 GB VRAM c/u):** el repo oficial incluye el notebook [`laya_finetune_typed_decisions_2xT4_kaggle.ipynb`](https://github.com/NandhaKishorM/laya/blob/main/notebooks/laya_finetune_typed_decisions_2xT4_kaggle.ipynb) (entrena con RLCD + ajusta temperaturas + evalúa). Como referencia oficial del autor, un fine-tuning de 300 filas en GPU con 9 GB VRAM tarda ~89 s; *(estimación)* para 500–800 filas en 2× T4, el loop completo (entrenamiento 3–4 épocas + calibración + evaluación) llevaría **~10–25 minutos**.
   - **CPU local (i7-1255U, sin GPU):** no recomendable para fine-tuning completo de 322M parámetros; *(estimación)* **varias horas por corrida** con alto riesgo de superar la RAM disponible (`15.73 GiB`) durante retropropagación.
@@ -181,4 +191,4 @@ La imagen actual `support-rag-api-api` pesa **`2.92 GB`** (`python:3.12-slim` + 
 
 ## 7. Recomendación
 
-Para **MVP2** recomiendo **quedarse con el baseline por umbral en M2-09** (tomando `~0.865` como referencia inicial y afinándolo con el feedback real de Omint) y **no incorporar Laya ni ejecutar M2-12 todavía**. Sin entrenar, Laya no supera al baseline en su modo estándar (`61.2 %` en A y `64.1 %` en B frente a `69.2 %` in-sample / `66.5 %` OOF del baseline) y solo logra una ventaja acotada de `+3.9 pp` OOF (`70.4 %` vs. `66.5 %`) en la Variante B tras ajustar un umbral agresivo (`P(ticket) >= 0.20`), pero a un costo operativo desproporcionado para un backend en CPU: `+4.5 s` de latencia por consulta, `+1.6 GB` de RAM fija (pico `+2.2 GB`) y `+650 MB` en la imagen Docker. Conviene avanzar el MVP2 con el umbral vectorial —costo marginal ~0 ms y cero dependencias nuevas—, registrar consultas reales de Omint y recién reabrir **M2-12** (fine-tuning en Kaggle 2× T4 y evaluación con ONNX o GPU) cuando contemos con al menos 400–800 casos reales etiquetados y evidencia de que los errores del umbral en `error_sistema` y `pedido_accion` justifican el costo de operar un segundo modelo en producción.
+Se recomienda **mantener el baseline por umbral** (tomando `0.865` como referencia inicial y ajustándolo con feedback real de Omint) y **no incorporar Laya ni ejecutar un fine-tuning todavía**. Sin entrenar, Laya no supera al baseline en su modo estándar (`61.2 %` en A y `64.1 %` en B frente a `69.2 %` in-sample / `66.5 %` OOF del baseline) y solo logra una ventaja acotada de `+3.9 pp` OOF (`70.4 %` vs. `66.5 %`) en la Variante B tras ajustar un umbral agresivo (`P(ticket) >= 0.20`), pero a un costo operativo desproporcionado para un backend en CPU: `+4.5 s` de latencia por consulta, `+1.6 GB` de RAM fija (pico `+2.2 GB`) y `+650 MB` en la imagen Docker. Conviene operar con el umbral vectorial —costo marginal ~0 ms y cero dependencias nuevas—, registrar consultas reales de Omint y recién evaluar un fine-tuning (en Kaggle 2× T4 y evaluación con ONNX o GPU) cuando contemos con al menos 400–800 casos reales etiquetados y evidencia de que los errores del umbral en `error_sistema` y `pedido_accion` justifican el costo de operar un segundo modelo en producción.

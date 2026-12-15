@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "support-rag-api",
-    "description": "Casos de aceptación del MVP1 de support-rag-api.\n\n- Variables: `baseUrl` (por defecto `http://localhost:8000`), `clienteId` (`omint`), `jwtSecret` (solo en el *Current Value* del environment local o vía `--env-var` en newman; nunca versionado) y `token` (generado automáticamente por el script Pre-request de la colección si `jwtSecret` está definido, o pegado a mano para pruebas puntuales).\n- Autenticación a nivel colección: Bearer Token (`{{token}}`). Los pedidos de `/health`, 404 y 405 usan `No Auth`.\n- Los archivos de prueba están en `postman/archivos/` y se referencian con rutas relativas a la raíz del repo: en Postman, configurar *Settings > General > Working directory* con la carpeta del repo; con newman, correrlo desde la raíz del repo.\n- `grande.pdf` (13 MB) no se versiona: ver los pedidos de 413 y de 13 MB sin token.",
+    "description": "Casos de aceptación de support-rag-api.\n\n- Variables: `baseUrl` (por defecto `http://localhost:8000`), `clienteId` (`omint`), `jwtSecret` (solo en el *Current Value* del environment local o vía `--env-var` en newman; nunca versionado) y `token` (generado automáticamente por el script Pre-request de la colección si `jwtSecret` está definido, o pegado a mano para pruebas puntuales).\n- Autenticación a nivel colección: Bearer Token (`{{token}}`). Los pedidos de `/health`, 404 y 405 usan `No Auth`.\n- Los archivos de prueba están en `postman/archivos/` y se referencian con rutas relativas a la raíz del repo: en Postman, configurar *Settings > General > Working directory* con la carpeta del repo; con newman, correrlo desde la raíz del repo.\n- `grande.pdf` (13 MB) no se versiona: ver los pedidos de 413 y de 13 MB sin token.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -233,7 +233,7 @@
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/chico.md` para el cliente autenticado. Se aceptan `.pdf` y `.md` (MVP1).\n\nLa primera vez da **201**; si ese .md ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
+            "description": "Sube `postman/archivos/chico.md` para el cliente autenticado. Se aceptan `.pdf` y `.md`.\n\nLa primera vez da **201**; si ese .md ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
             "method": "POST",
             "header": [],
             "body": {
@@ -286,7 +286,7 @@
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/rag-docs-01-introduccion.md` para el cliente autenticado: es una copia de `docs/omint/auditor/01-introduccion.md` del repo support-rag-docs (Manual del Auditor de OMINT en Markdown, issue #2).\n\nEl archivo tiene un `#` y varias secciones `##`, así que se fragmenta en más de un chunk. La primera vez da **201**; si ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
+            "description": "Sube `postman/archivos/rag-docs-01-introduccion.md` para el cliente autenticado: es una copia de `docs/omint/auditor/01-introduccion.md` del repo support-rag-docs (Manual del Auditor de OMINT en Markdown).\n\nEl archivo tiene un `#` y varias secciones `##`, así que se fragmenta en más de un chunk. La primera vez da **201**; si ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
             "method": "POST",
             "header": [],
             "body": {
@@ -581,7 +581,7 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "Sube `postman/archivos/grande.pdf` (13 MB) sin header `Authorization`. Debe responder **401 TOKEN_MISSING** y no 413 `FILE_TOO_LARGE`. Generar `grande.pdf` antes de correr la colección (ver README).",
+            "description": "Sube `postman/archivos/grande.pdf` (13 MB) sin header `Authorization`. Debe responder **401 TOKEN_MISSING** y no 413 `FILE_TOO_LARGE`. Generar `grande.pdf` antes de correr la colección (ver docs/pruebas.md).",
             "method": "POST",
             "header": [],
             "body": {
@@ -1099,7 +1099,7 @@
     },
     {
       "name": "Listar y borrar",
-      "description": "`GET /api/documents` y `DELETE /api/documents/{id}` (#22), autenticados con Bearer Token. Usa el `documentIdPdf` que guarda \"PDF válido\": correr la colección en orden. Los casos \"otro cliente\" y \"lista vacía\" están cubiertos en pytest (solo hay un cliente cargado).",
+      "description": "`GET /api/documents` y `DELETE /api/documents/{id}`, autenticados con Bearer Token. Usa el `documentIdPdf` que guarda \"PDF válido\": correr la colección en orden. Los casos \"otro cliente\" y \"lista vacía\" están cubiertos en pytest (solo hay un cliente cargado).",
       "item": [
         {
           "name": "Listar documentos (200)",
@@ -1403,7 +1403,7 @@
     },
     {
       "name": "Consulta",
-      "description": "Casos de consulta vectorial con evaluación de evidencia y filtro opcional por repositorios (`POST /api/query`, M2-06 / M2-10 / M2-19), autenticados con Bearer Token (`{{token}}`).",
+      "description": "Casos de consulta vectorial con evaluación de evidencia y filtro opcional por repositorios (`POST /api/query`), autenticados con Bearer Token (`{{token}}`).",
       "item": [
         {
           "name": "Consulta OK (200)",
@@ -1928,7 +1928,7 @@
             }
           ],
           "request": {
-            "description": "Consulta `POST /api/query` filtrando por el repositorio `{{repoSync}}` (excluye uploads y otros repositorios).\n\n**Requisito previo:** igual que en M2-18 (`Sync repo del cliente`), depende de tener el repositorio configurado en `REPOS_POR_CLIENTE` para `{{clienteId}}`, sincronizado, y cargado en la variable `repoSync` del environment. Si el repo está configurado pero todavía no se sincronizó, la API devuelve `200` con `results: []` (`reason: \"sin_resultados\"`) y el test de `results` pasa igual (`every` sobre un array vacío).",
+            "description": "Consulta `POST /api/query` filtrando por el repositorio `{{repoSync}}` (excluye uploads y otros repositorios).\n\n**Requisito previo:** igual que en `Sync repo del cliente`, depende de tener el repositorio configurado en `REPOS_POR_CLIENTE` para `{{clienteId}}`, sincronizado, y cargado en la variable `repoSync` del environment. Si el repo está configurado pero todavía no se sincronizó, la API devuelve `200` con `results: []` (`reason: \"sin_resultados\"`) y el test de `results` pasa igual (`every` sobre un array vacío).",
             "method": "POST",
             "header": [
               {
@@ -2073,7 +2073,7 @@
     },
     {
       "name": "Repos",
-      "description": "Listado (`GET /api/repos`, M2-15) y sincronización manual (`POST /api/repos/sync`, M2-18) de repositorios de GitHub configurados por cliente, autenticados con Bearer Token (`{{token}}`).",
+      "description": "Listado (`GET /api/repos`) y sincronización manual (`POST /api/repos/sync`) de repositorios de GitHub configurados por cliente, autenticados con Bearer Token (`{{token}}`).",
       "item": [
         {
           "name": "Listar repos del cliente (200)",
