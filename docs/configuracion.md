@@ -38,6 +38,7 @@ docker compose up -d --force-recreate api
 | `EMBEDDING_DIMENSION` | `384` | Entero `> 0` | Dimensión de los vectores en `chunks.embedding` (debe coincidir con `EMBEDDING_MODEL`). |
 | `CHUNK_SIZE` | `500` | Entero `> 0` | Tamaño máximo de cada fragmento en caracteres. |
 | `CHUNK_OVERLAP` | `100` | `0 <= CHUNK_OVERLAP < CHUNK_SIZE` | Caracteres de solapamiento entre fragmentos consecutivos. |
+| `PDF_LIMPIAR_REPETIDOS` | `true` | `true` \| `false` | Elimina encabezados, pies y números de página repetidos (en ≥ 70 % de las páginas) al ingerir PDFs de 3 o más páginas. Con `false` conserva el texto plano sin limpiar. |
 | `PRECARGAR_MODELO` | `true` | `true` \| `false` | Precarga el modelo y corre un encode de prueba al iniciar la API; poner en `false` para arrancar más rápido desarrollando con `--reload`. |
 
 ### Límites de ingesta y consulta
