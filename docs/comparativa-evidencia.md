@@ -2,7 +2,7 @@
 
 ## 1. La pregunta
 
-Ante cada consulta en `POST /api/query`, el sistema decide si los fragmentos recuperados alcanzan para responder (**evidencia suficiente**) o si debe frenar y derivar (**falta evidencia**). Equivocarse de más habilita respuestas sin respaldo o deriva a soporte preguntas que el manual sí responde.
+Ante cada consulta en `POST /api/query`, el sistema decide si los fragmentos recuperados alcanzan para responder (**evidencia suficiente**) o si debe frenar y derivar (**falta evidencia**). Hay dos formas de equivocarse: decir que hay evidencia cuando no la hay (se respondería sin respaldo) o decir que falta cuando el manual sí responde (se derivaría a soporte sin necesidad).
 
 El umbral mira solo el score de parecido del mejor fragmento. Laya lee la pregunta y los 3 fragmentos más parecidos y decide si responden la pregunta. En los dos casos la búsqueda es la misma; solo cambia quién decide.
 
@@ -10,13 +10,17 @@ Acá los comparamos sobre los **145 casos funcionales** ([`docs/casos-de-oro.md`
 
 ## 2. Resultado
 
-Métricas sobre los **145 casos** (`86` con evidencia, `59` sin evidencia), tomando **"falta evidencia"** como clase positiva.
+Resultados sobre los **145 casos**: `86` preguntas que el manual responde y `59` que no.
 
-| Método | Acierta (exactitud balanceada) | Detecta 'falta evidencia' (recall) | Cuando dice 'falta evidencia', acierta (precisión) | Tiempo extra por consulta | RAM extra | Tamaño del modelo | Licencia |
+| Método | Acierto general | Responde con evidencia | Detecta preguntas sin respuesta | Tiempo extra por consulta | RAM extra | Tamaño del modelo | Licencia |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| **Umbral 0.865 (actual)** | 71,3 % | 72,9 % | 62,3 % | ~0 ms | 0 MB | 0 MB | Propia (sin modelo extra) |
-| **Laya** | 62,6 % | 76,3 % | 50,6 % | 3,2 s | +1,6 GB | 647 MB | Apache 2.0 (sin `vegaml-learn`) |
+| **Umbral 0.865 (actual)** | 71,3 % | 60 de 86 | 43 de 59 | ~0 ms | 0 MB | 0 MB | Propia |
+| **Laya** | 62,6 % | 42 de 86 | 45 de 59 | 3,2 s | +1,6 GB | 647 MB | Apache 2.0 |
 | **Laya afinado (pendiente M2-12)** | — | — | — | — | — | — | — |
+
+- **Acierto general:** promedio entre el % de aciertos en preguntas con respuesta y en preguntas sin respuesta (exactitud balanceada), para que ningún grupo pese más por tener más casos.
+- **Responde con evidencia:** de las 86 que el manual sí responde, en cuántas dijo "hay evidencia".
+- **Detecta preguntas sin respuesta:** de las 59 que el manual no responde, en cuántas dijo "falta evidencia".
 
 Fuente correcta en el top-5: **75,6 %** de los 86 casos con respuesta (65/86), igual para todos los métodos (ninguno cambia la búsqueda).
 
@@ -35,6 +39,8 @@ Aciertos sobre total de casos por categoría (`aciertos/casos`, 145 casos).
 | `mezclada_con_ruido` | 4/6 | 2/6 |
 | `repo_md` | 6/6 | 5/6 |
 
+Acá solo se mide si la decisión es correcta (evidencia sí/no). Por eso los números difieren de los casos de oro, donde un PASS además exige la fuente correcta en el top-5.
+
 ## 4. Ejemplos
 
 Casos reales de los 145 evaluados (`evidencia` = responde con manual, `falta` = deriva; ✅ acierta, ❌ falla).
@@ -49,14 +55,14 @@ Casos reales de los 145 evaluados (`evidencia` = responde con manual, `falta` = 
 
 ## 5. Recomendación
 
-- **Para MVP2, mantener el umbral fijo en `0.865`:** sobre los 145 casos supera a Laya en exactitud balanceada (`71,3 %` vs. `62,6 %`) y precisión al detectar "falta evidencia" (`62,3 %` vs. `50,6 %`), con costo extra nulo (`~0 ms`, `0 MB` RAM y sin nuevas dependencias).
+- **Para MVP2, mantener el umbral fijo en `0.865`:** sobre los 145 casos acierta más que Laya (`71,3 %` vs. `62,6 %`) y responde con evidencia más preguntas que el manual sí cubre (`60` vs. `42` de `86`), sin costo extra (`~0 ms`, `0 MB` de RAM, sin dependencias nuevas).
 - **No incorporar Laya sin entrenar:** aunque detecta mejor `requiere_humano` (`19/22` vs. `14/22`) y `pedido_accion` (`8/11` vs. `7/11`), rechaza más de la mitad de las consultas respondibles (`36/76` aciertos frente a `52/76` del umbral) a cambio de `3,2 s` por consulta, `+1,6 GB` de RAM (pico `+2,2 GB`) y `647 MB` de modelo.
-- **Postergar M2-12 (fine-tuning de Laya):** conviene retomarlo recién cuando haya cientos de consultas reales etiquetadas de Omint y evidencia de que los fallos del umbral en `pedido_accion` (`7/11`), `requiere_humano` (`14/22`) y `sin_sentido` (`8/11`) justifican operar un segundo modelo en producción.
+- **Postergar M2-12 (fine-tuning de Laya):** conviene retomarlo recién cuando haya cientos de consultas reales etiquetadas de Omint y evidencia de que los fallos del umbral en `pedido_accion` (`7/11`) y `requiere_humano` (`14/22`) justifican operar un segundo modelo en producción.
 
 ## 6. Cómo se midió
 
 - **Evaluación sobre los 145 casos (`eval/resultados/comparativa.csv`):** el umbral `0.865` es fijo y se aplica directo sobre cada caso. Como Laya necesita ajustar un umbral de probabilidad (`P(ticket)`, maximizando exactitud balanceada), se usó validación cruzada 5-fold (semilla `42`, pares `F015–F020` agrupados con su pregunta origen `P011`, `P014`, `P035`, `P045`, `P063`, `P015`): cada caso se evalúa con un umbral ajustado sin verlo (`0.10–0.20` según fold).
-- **Máquina y entorno:** Windows 11 Pro (`10.0.26200`), Intel Core i7-1255U (10 núcleos / 12 hilos), `15,73 GiB` RAM, CPU. Búsqueda en Docker (`intfloat/multilingual-e5-small`, `k=5`, chunking `500/100`). Laya en `C:\dev\venv-laya` (Python `3.12.16` [spike: `3.12.10`], `laya 0.5.12`, `vegaml 0.20.8`, `torch 2.15.0`, `transformers 5.27.1` [spike: `5.27.0`], `huggingface_hub 2.7.0` [spike: `2.6.0`], `safetensors 0.8.0`, `numpy 2.5.5`, `cryptography 51.0.1`, sin `vegaml-learn`; checkpoint `convaiinnovations/laya/multilingual` `646,78 MB`, `0/145` truncados, carga `13,7 s` offline; RAM extra `+1 630 MB`, pico `+2 200 MB`).
+- **Máquina y entorno:** Windows 11, Intel Core i7-1255U, 16 GB RAM, solo CPU. Búsqueda en Docker (`intfloat/multilingual-e5-small`, `k=5`, chunking `500/100`). Laya `0.5.12` en `C:\dev\venv-laya` (Python `3.12.16`, `torch 2.15.0`, `transformers 5.27.1`, sin `vegaml-learn`), checkpoint `multilingual` de `647 MB`.
 - **Comandos:**
 
 ```powershell
