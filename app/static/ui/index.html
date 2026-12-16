@@ -264,8 +264,31 @@
     .alert-meta {
       margin: 0;
       font-size: 0.92rem;
+      line-height: 1.5;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
       word-break: break-word;
+    }
+
+    .evidence-section {
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-left: 6px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 18px 20px;
+      margin-bottom: 24px;
+    }
+
+    .evidence-section-active {
+      background-color: #eff6ff;
+      border-color: #93c5fd;
+      border-left-color: var(--primary);
+    }
+
+    .section-title {
+      margin: 0 0 12px;
+      font-size: 1.08rem;
+      font-weight: 700;
+      color: var(--text);
     }
 
     .alert-hint {
@@ -316,6 +339,10 @@
       padding: 16px;
     }
 
+    .result-item-in-evidence {
+      border-left: 4px solid var(--ok-border);
+    }
+
     .result-header {
       display: flex;
       flex-wrap: wrap;
@@ -345,6 +372,24 @@
       font-variant-numeric: tabular-nums;
     }
 
+    .result-badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge-evidence {
+      font-size: 0.82rem;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background-color: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok-text);
+      white-space: nowrap;
+    }
+
     .result-score {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
       font-size: 0.9rem;
@@ -370,7 +415,8 @@
         padding: 16px 12px 32px;
       }
 
-      .card {
+      .card,
+      .evidence-section {
         padding: 16px;
       }
 
@@ -461,6 +507,7 @@
     </section>
 
     <section id="feedback" class="hidden" aria-live="polite"></section>
+    <section id="evidence-section" class="evidence-section hidden" aria-live="polite"></section>
     <section id="results-section" class="hidden" aria-live="polite"></section>
   </main>
 
@@ -470,6 +517,20 @@
 
       const MAX_FRAGMENTO = 400;
       const MAX_QUESTION_CHARS = 1000;
+
+      const MSG_EVIDENCIA_NO_ALCANZA =
+        "No se envía evidencia al LLM porque la evidencia no alcanza.";
+      const MSG_EVIDENCIA_FILTRADA =
+        "Ningún fragmento superó los filtros de evidencia.";
+
+      const MOTIVOS_LEGIBLES = {
+        score_suficiente: "El mejor score alcanzó el umbral",
+        score_bajo_umbral: "El mejor score quedó por debajo del umbral",
+        sin_resultados: "No se recuperaron fragmentos",
+        evaluacion_desactivada: "Evaluación de evidencia desactivada",
+        pregunta_sin_sentido: "La pregunta no tiene texto reconocible",
+        sin_coincidencia_lexica: "La pregunta no comparte términos con los fragmentos candidatos"
+      };
 
       const PISTAS_ERROR = {
         TOKEN_EXPIRED: "El token venció: generá uno nuevo.",
@@ -486,6 +547,7 @@
       const kInput = document.getElementById("k");
       const submitBtn = document.getElementById("submit-btn");
       const feedbackEl = document.getElementById("feedback");
+      const evidenceSection = document.getElementById("evidence-section");
       const resultsSection = document.getElementById("results-section");
 
       let consultando = false;
@@ -523,12 +585,16 @@
       function limpiarSalida() {
         feedbackEl.replaceChildren();
         feedbackEl.classList.add("hidden");
+        evidenceSection.replaceChildren();
+        evidenceSection.className = "evidence-section hidden";
         resultsSection.replaceChildren();
         resultsSection.classList.add("hidden");
       }
 
       function mostrarError(titulo, mensaje, pista, duracionMs) {
         feedbackEl.replaceChildren();
+        evidenceSection.replaceChildren();
+        evidenceSection.className = "evidence-section hidden";
         resultsSection.replaceChildren();
         resultsSection.classList.add("hidden");
 
@@ -591,9 +657,33 @@
         return tienePagina ? nombre + " · página " + item.page : nombre;
       }
 
-      function crearElementoResultado(item, posicion) {
+      function formatearMotivo(reason) {
+        if (!reason) {
+          return "-";
+        }
+        if (Object.prototype.hasOwnProperty.call(MOTIVOS_LEGIBLES, reason)) {
+          return MOTIVOS_LEGIBLES[reason] + " (" + reason + ")";
+        }
+        return String(reason);
+      }
+
+      function claveFragmento(item) {
+        if (
+          !item ||
+          item.documentId === null ||
+          item.documentId === undefined ||
+          item.chunkIndex === null ||
+          item.chunkIndex === undefined
+        ) {
+          return null;
+        }
+        return String(item.documentId) + ":" + String(item.chunkIndex);
+      }
+
+      function crearElementoResultado(item, posicion, opciones) {
+        const enEvidencia = Boolean(opciones && opciones.enEvidencia);
         const li = document.createElement("li");
-        li.className = "result-item";
+        li.className = enEvidencia ? "result-item result-item-in-evidence" : "result-item";
 
         const header = document.createElement("div");
         header.className = "result-header";
@@ -610,13 +700,24 @@
         origenTexto.textContent = formatearOrigen(item);
         origenWrap.appendChild(origenTexto);
 
+        const badgesWrap = document.createElement("div");
+        badgesWrap.className = "result-badges";
+
+        if (enEvidencia) {
+          const badgeEvidencia = document.createElement("span");
+          badgeEvidencia.className = "badge-evidence";
+          badgeEvidencia.textContent = "En evidencia";
+          badgesWrap.appendChild(badgeEvidencia);
+        }
+
         const scoreBadge = document.createElement("span");
         scoreBadge.className = "result-score";
         const scoreTexto = typeof item.score === "number" ? item.score.toFixed(4) : "-";
         scoreBadge.textContent = "Score: " + scoreTexto;
+        badgesWrap.appendChild(scoreBadge);
 
         header.appendChild(origenWrap);
-        header.appendChild(scoreBadge);
+        header.appendChild(badgesWrap);
         li.appendChild(header);
 
         const textoCompleto = typeof item.content === "string" ? item.content : "";
@@ -653,7 +754,7 @@
 
       function mostrarResultados(data, duracionMs) {
         feedbackEl.replaceChildren();
-        feedbackEl.classList.add("hidden");
+        evidenceSection.replaceChildren();
         resultsSection.replaceChildren();
 
         const esSuficiente = data.sufficientEvidence === true;
@@ -678,7 +779,7 @@
           data.threshold === null || data.threshold === undefined
             ? "sin umbral (evaluación desactivada)"
             : String(data.threshold);
-        const reasonTexto = data.reason || "-";
+        const reasonTexto = formatearMotivo(data.reason);
 
         const pMeta = document.createElement("p");
         pMeta.className = "alert-meta";
@@ -688,7 +789,53 @@
           " · Motivo: " + reasonTexto;
         aviso.appendChild(pMeta);
 
-        resultsSection.appendChild(aviso);
+        feedbackEl.appendChild(aviso);
+        feedbackEl.classList.remove("hidden");
+
+        const evidencia = Array.isArray(data.evidence) ? data.evidence : [];
+        const cantidadEvidencia =
+          typeof data.evidenceCount === "number" ? data.evidenceCount : evidencia.length;
+        let totalCaracteres = 0;
+        const clavesEvidencia = new Set();
+        for (let i = 0; i < evidencia.length; i += 1) {
+          if (typeof evidencia[i].content === "string") {
+            totalCaracteres += evidencia[i].content.length;
+          }
+          const clave = claveFragmento(evidencia[i]);
+          if (clave !== null) {
+            clavesEvidencia.add(clave);
+          }
+        }
+
+        const tituloEvidencia = document.createElement("h2");
+        tituloEvidencia.className = "section-title";
+        const etiquetaFragmentos = cantidadEvidencia === 1 ? "fragmento" : "fragmentos";
+        const etiquetaCaracteres = totalCaracteres === 1 ? "carácter" : "caracteres";
+        tituloEvidencia.textContent =
+          "Evidencia seleccionada (lo que recibe el LLM): " +
+          cantidadEvidencia + " " + etiquetaFragmentos +
+          " · " + totalCaracteres + " " + etiquetaCaracteres;
+        evidenceSection.appendChild(tituloEvidencia);
+
+        if (evidencia.length === 0) {
+          evidenceSection.className = "evidence-section";
+          const vacioEvidencia = document.createElement("div");
+          vacioEvidencia.className = "empty-state";
+          vacioEvidencia.textContent = esSuficiente
+            ? MSG_EVIDENCIA_FILTRADA
+            : MSG_EVIDENCIA_NO_ALCANZA;
+          evidenceSection.appendChild(vacioEvidencia);
+        } else {
+          evidenceSection.className = "evidence-section evidence-section-active";
+          const listaEvidencia = document.createElement("ol");
+          listaEvidencia.className = "results-list";
+
+          for (let i = 0; i < evidencia.length; i += 1) {
+            listaEvidencia.appendChild(crearElementoResultado(evidencia[i], i + 1));
+          }
+
+          evidenceSection.appendChild(listaEvidencia);
+        }
 
         const barra = document.createElement("div");
         barra.className = "timing-bar";
@@ -720,7 +867,11 @@
           lista.className = "results-list";
 
           for (let i = 0; i < resultados.length; i += 1) {
-            lista.appendChild(crearElementoResultado(resultados[i], i + 1));
+            const clave = claveFragmento(resultados[i]);
+            const enEvidencia = clave !== null && clavesEvidencia.has(clave);
+            lista.appendChild(
+              crearElementoResultado(resultados[i], i + 1, { enEvidencia: enEvidencia })
+            );
           }
 
           resultsSection.appendChild(lista);
