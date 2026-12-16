@@ -594,6 +594,7 @@ def guardar_markdown(
     k: int,
     umbral: float | None,
     filtros: str | None = None,
+    limpieza_pdf: str | None = None,
 ) -> None:
     """Guarda metadatos de la corrida y tabla resumen por categoría en Markdown."""
     filas, total = resumir_por_categoria(resultados)
@@ -608,6 +609,8 @@ def guardar_markdown(
     ]
     if filtros is not None:
         lineas.append(f"- **Filtros:** {filtros}")
+    if limpieza_pdf is not None:
+        lineas.append(f"- **Limpieza PDF:** {limpieza_pdf}")
     lineas.extend(
         [
             "",
@@ -760,6 +763,7 @@ def ejecutar_evaluacion(
         sin_sentido_estado = "on" if settings.filtro_sin_sentido else "off"
         lexico_estado = "on" if settings.filtro_lexico else "off"
         filtros_txt = f"sin_sentido={sin_sentido_estado}, lexico={lexico_estado}"
+    limpieza_pdf_txt = "on" if settings.pdf_limpiar_repetidos else "off"
     guardar_csv(ruta_csv, resultados)
     guardar_markdown(
         ruta_md,
@@ -769,6 +773,7 @@ def ejecutar_evaluacion(
         k=k,
         umbral=umbral,
         filtros=filtros_txt,
+        limpieza_pdf=limpieza_pdf_txt,
     )
     print(
         formatear_resumen_consola(
