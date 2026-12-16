@@ -86,6 +86,8 @@ class Settings(BaseSettings):
     embedding_dimension: int = 384
     chunk_size: int = 500
     chunk_overlap: int = 100
+    # Elimina encabezados, pies y números de página repetidos al ingerir PDFs.
+    pdf_limpiar_repetidos: bool = True
     max_upload_mb: int = Field(12, gt=0)
     max_query_chars: int = Field(1000, gt=0)
     evidencia_backend: str = "umbral"

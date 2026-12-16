@@ -158,6 +158,32 @@ curl.exe -si -X DELETE -H "Authorization: Bearer $TOKEN" "http://localhost:8000/
 - **422 `VALIDATION_ERROR`:** `id` no es un UUID válido.
 - Luego de borrarlo, volver a subir el mismo archivo responde `201 Created`.
 
+### Re-procesar un PDF ya cargado
+
+Como el `file_hash` (SHA-256) se calcula sobre los bytes del archivo original, volver a enviar el mismo PDF por `POST /api/documents` (`alreadyIndexed: true`) o por `PUT /api/documents/{id}` (`updated: false`) no lo vuelve a procesar. Para re-extraer, re-fragmentar y re-calcular embeddings (por ejemplo, después de habilitar la limpieza de pies repetidos en PDF), hay que **borrarlo y volver a subirlo**:
+
+- Al borrar y volver a subir el PDF **cambia su `documentId`** (y durante el breve lapso entre ambos pedidos no aparece en búsquedas).
+- **No hace falta** para documentos sincronizados desde repositorios de GitHub (`.md`): la limpieza de encabezados y pies repetidos aplica solo a PDFs.
+
+**Paso a paso en PowerShell:**
+
+```powershell
+# 1. Listar documentos del cliente y ubicar el id del PDF
+curl.exe -s -H "Authorization: Bearer <token>" "<baseUrl>/api/documents"
+
+# 2. Borrar el documento y sus fragmentos (responde 204 No Content)
+curl.exe -si -X DELETE -H "Authorization: Bearer <token>" "<baseUrl>/api/documents/<id>"
+
+# 3. Volver a subir el mismo PDF (responde 201 Created con un nuevo documentId)
+curl.exe -si -H "Authorization: Bearer <token>" -F "file=@C:\ruta\manuales\documento.pdf" "<baseUrl>/api/documents"
+```
+
+**Paso a paso en Postman:**
+
+1. Ejecutá `GET <baseUrl>/api/documents` con `Authorization: Bearer <token>` y copiá el `id` del PDF.
+2. Ejecutá `DELETE <baseUrl>/api/documents/<id>` y verificá `204 No Content`.
+3. Ejecutá `POST <baseUrl>/api/documents` adjuntando el PDF en `form-data` (`file`) y verificá `201 Created` con el nuevo `documentId`.
+
 ### Logs de ingesta
 
 Cada solicitud a `POST /api/documents` o `PUT /api/documents/{id}` (éxito o error) emite una línea estructurada en `app.api.documents`, sin tokens ni contenido del archivo:
