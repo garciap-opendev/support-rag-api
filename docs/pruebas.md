@@ -244,6 +244,8 @@ curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicat
 curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@sync.json" http://localhost:8000/api/repos/sync
 ```
 
+*(Si `SYNC_AL_ARRANCAR=true` ya estaba activo al levantar `mvp2`, el primer sync ocurrió al arrancar y el primer pedido manual devolverá `sin_cambios`; para probar también `completo` vía endpoint manual, borrá antes los documentos de ese repo con `docker compose -p mvp2 exec -T db psql -U postgres -d rag_db -c "DELETE FROM documents WHERE source = 'github' AND repo = 'owner/nombre';"` y ejecutá los dos pedidos.)*
+
 3. **Sync programado** (para no esperar 5 minutos, activar `SYNC_INTERVALO_MINUTOS=5` y `SYNC_AL_ARRANCAR=true` en `.env`, recrear `api` y verificar la primera ronda en el log al arrancar):
 
 ```powershell
@@ -270,8 +272,8 @@ curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicat
 [IO.File]::WriteAllText("$PWD\q.json", '{"question": "<pregunta_P110>"}')
 curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@q.json" http://localhost:8000/api/query
 
-# 4. Con filtro repos (usar un repo sincronizado en el paso 4) → solo resultados de ese repo
-[IO.File]::WriteAllText("$PWD\q.json", '{"question": "<pregunta_repo>", "repos": ["owner/nombre"]}')
+# 4. Con filtro repos (usar un repo sincronizado en el paso 4 y una pregunta cubierta por él, ej. P002) → solo resultados de ese repo
+[IO.File]::WriteAllText("$PWD\q.json", '{"question": "<pregunta_P002>", "repos": ["owner/nombre"]}')
 curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@q.json" http://localhost:8000/api/query
 
 # 5. Pregunta basura (ej. ID F027) → sufficientEvidence: false (pregunta_sin_sentido o score_bajo_umbral), evidence: []
@@ -324,8 +326,9 @@ curl.exe -si -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applica
 Con `UI_HABILITADA=true` en `.env` (si estaba en `false`, cambialo y recreá con `docker compose -p mvp2 up -d --force-recreate api`):
 
 1. Abrí `http://localhost:8000/ui` en el navegador.
-2. Pegá `$TOKEN`, ingresá una pregunta respondible y ejecutá la consulta.
-3. Verificá el aviso de **Evidencia suficiente**, la sección de evidencia seleccionada (`evidence`) y el listado de fuentes revisadas (`results`).
+2. Pegá `$TOKEN`, ingresá una pregunta respondible (ej. `P001`) y ejecutá la consulta.
+3. Verificá el aviso de **Evidencia suficiente** con el motivo legible, la sección **Evidencia seleccionada (lo que recibe el LLM)** (con cantidad de fragmentos y total de caracteres) y el listado de fuentes revisadas (`results`), donde los fragmentos incluidos llevan la etiqueta **En evidencia**.
+4. Repetí con una pregunta sin evidencia (ej. `F027` o `P110`) y verificá el aviso **Falta evidencia** junto al mensaje **No se envía evidencia al LLM porque la evidencia no alcanza.** en la sección de evidencia.
 
 ### 8. `newman` completo y casos de oro funcionales
 
@@ -357,6 +360,7 @@ Borrá los archivos temporales JSON, bajá y eliminá únicamente el proyecto `m
 Remove-Item -ErrorAction SilentlyContinue sync.json, q.json, q-larga.json, q-repo.json, q-422.json
 docker compose -p mvp2 down -v
 docker compose start
+# Esperá ~10 s si PRECARGAR_MODELO=true antes de consultar /health
 curl.exe -s http://localhost:8000/health
 ```
 
@@ -398,7 +402,7 @@ Las preguntas se referencian por **ID** de `eval/preguntas_omint.jsonl` y `eval/
 ### 6. `evidence` visible en `/ui`
 
 - **Qué mostrar:** abrir `http://localhost:8000/ui` con `UI_HABILITADA=true`, pegar el token, consultar **`P001`** y luego **`F027`** (o **`P110`**).
-- **Qué se espera ver:** en el caso respondible, banner verde de **Evidencia suficiente**, sección de evidencia seleccionada (`evidence`) con las fuentes filtradas listas para el paso de generación y listado de fuentes revisadas (`results`); en el caso sin evidencia, banner de **Falta evidencia** sin fragmentos en `evidence` pero manteniendo las fuentes revisadas.
+- **Qué se espera ver:** en **`P001`**, banner verde de **Evidencia suficiente** con el motivo legible, la sección **Evidencia seleccionada (lo que recibe el LLM)** mostrando cantidad de fragmentos y total de caracteres, y el listado de fuentes revisadas (`results`) marcando con **En evidencia** las que entraron a `evidence`; en **`F027`** / **`P110`**, banner de **Falta evidencia**, el mensaje **No se envía evidencia al LLM porque la evidencia no alcanza.** en la sección de evidencia y las fuentes revisadas debajo sin etiqueta.
 
 ### Limitaciones conocidas
 
