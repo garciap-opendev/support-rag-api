@@ -74,7 +74,15 @@ Como `Base.metadata.create_all` no modifica tablas, restricciones ni dimensiones
 SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_documents_client_hash';
 ```
 
-Si la definición termina en `WHERE (source = 'upload'::text)`, la base está al día. Si no aparece el `WHERE`, hace falta recrearla.
+Si la definición termina en `WHERE (source = 'upload'::text)`, la base está al día. Si no aparece el `WHERE`, podés recrear la base o ajustar el índice a mano sin borrar los datos existentes:
+
+```sql
+ALTER TABLE documents DROP CONSTRAINT IF EXISTS uq_documents_client_hash;
+DROP INDEX IF EXISTS uq_documents_client_hash;
+CREATE UNIQUE INDEX uq_documents_client_hash
+    ON documents (client_id, file_hash)
+    WHERE source = 'upload';
+```
 
 ### Cómo recrear la base
 
