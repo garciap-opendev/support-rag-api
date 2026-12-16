@@ -49,7 +49,7 @@ Página HTML simple para probar `POST /api/query` desde el navegador sin Postman
 - **Deshabilitada por defecto:** con `UI_HABILITADA=false`, responde `404 NOT_FOUND`. Con `UI_HABILITADA=true`, responde `200 OK` con `Content-Type: text/html; charset=utf-8` sin requerir token para cargar el HTML. No habilitarla en producción.
 - **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`.
 - **Uso:** pegá un token generado como en [Generar un token de prueba](../README.md#generar-un-token-de-prueba), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta.
-- **Qué muestra:** un aviso de **Evidencia suficiente** o **Falta evidencia**, el mejor score contra el umbral, el motivo, el tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (PDF) o sección (`.md` y repos de GitHub).
+- **Qué muestra:** un aviso de **Evidencia suficiente** o **Falta evidencia**, el mejor score contra el umbral, el motivo legible, la sección de evidencia seleccionada (`evidence`, lo que recibe el LLM, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), el tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (PDF) o sección (`.md` y repos de GitHub), marcando con **En evidencia** las que entraron a `evidence`.
 
 ## Documentos
 
