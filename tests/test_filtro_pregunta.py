@@ -4,7 +4,7 @@ from dataclasses import asdict
 import json
 import logging
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -180,7 +180,12 @@ _DATABASE_URL_TEST = "postgresql+psycopg://test:test@localhost:5432/test"
 _SECRETO_TEST = "test-only-jwt-secret-key-with-at-least-32-bytes"
 
 
-def _resultado(score: float, fragmento: str) -> ResultadoBusqueda:
+def _resultado(
+    score: float,
+    fragmento: str,
+    *,
+    chunk_id: UUID | None = None,
+) -> ResultadoBusqueda:
     return ResultadoBusqueda(
         fragmento=fragmento,
         score=score,
@@ -191,6 +196,7 @@ def _resultado(score: float, fragmento: str) -> ResultadoBusqueda:
         path=None,
         pagina=1,
         chunk_index=0,
+        chunk_id=chunk_id or uuid4(),
     )
 
 

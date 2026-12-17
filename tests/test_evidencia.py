@@ -2,7 +2,7 @@
 
 from dataclasses import FrozenInstanceError, asdict
 import logging
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 import pytest
@@ -22,7 +22,7 @@ _DATABASE_URL_TEST = "postgresql+psycopg://test:test@localhost:5432/test"
 _SECRETO_TEST = "test-only-jwt-secret-key-with-at-least-32-bytes"
 
 
-def _resultado(score: float) -> ResultadoBusqueda:
+def _resultado(score: float, *, chunk_id: UUID | None = None) -> ResultadoBusqueda:
     """Construye un ResultadoBusqueda mínimo con el score indicado."""
     return ResultadoBusqueda(
         fragmento="Fragmento de prueba",
@@ -34,6 +34,7 @@ def _resultado(score: float) -> ResultadoBusqueda:
         path=None,
         pagina=1,
         chunk_index=0,
+        chunk_id=chunk_id or uuid4(),
     )
 
 

@@ -3,7 +3,7 @@
 import logging
 import re
 from unittest.mock import MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -40,6 +40,7 @@ def _resultado(
     fragmento: str = "Fragmento de manual.",
     filename: str = "manual.pdf",
     chunk_index: int = 0,
+    chunk_id: UUID | None = None,
 ) -> ResultadoBusqueda:
     """Construye un ResultadoBusqueda mínimo con el score indicado."""
     return ResultadoBusqueda(
@@ -52,6 +53,7 @@ def _resultado(
         path=None,
         pagina=1,
         chunk_index=chunk_index,
+        chunk_id=chunk_id or uuid4(),
     )
 
 
@@ -80,6 +82,8 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
     """200 mapea camelCase, redondea score a 4 decimales, preserva orden y pasa strip/k/cliente."""
     doc_pdf_id = uuid4()
     doc_gh_id = uuid4()
+    chunk_pdf_id = uuid4()
+    chunk_gh_id = uuid4()
     resultados_servicio = [
         ResultadoBusqueda(
             fragmento="Para registrar un débito ingrese a la pestaña Débitos.",
@@ -91,6 +95,7 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
             path=None,
             pagina=12,
             chunk_index=31,
+            chunk_id=chunk_pdf_id,
         ),
         ResultadoBusqueda(
             fragmento="Verifique el motivo del débito antes de confirmar.",
@@ -102,6 +107,7 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
             path="docs/omint/auditor/05-alertas-y-debitos.md",
             pagina=None,
             chunk_index=4,
+            chunk_id=chunk_gh_id,
         ),
     ]
     mock_buscar = _mock_buscar(monkeypatch, return_value=resultados_servicio)
@@ -127,6 +133,19 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
         "results",
         "evidenceCount",
         "evidence",
+        "evidenceIds",
+    ]
+    assert list(cuerpo["results"][0].keys()) == [
+        "content",
+        "score",
+        "documentId",
+        "filename",
+        "source",
+        "repo",
+        "path",
+        "page",
+        "chunkIndex",
+        "chunkId",
     ]
     primer_resultado = {
         "content": "Para registrar un débito ingrese a la pestaña Débitos.",
@@ -138,6 +157,7 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
         "path": None,
         "page": 12,
         "chunkIndex": 31,
+        "chunkId": str(chunk_pdf_id),
     }
     assert cuerpo == {
         "question": "¿Cómo registro un débito?",
@@ -161,10 +181,12 @@ def test_consulta_200_con_resultados_mapea_camel_case_y_redondea_score(
                 "path": "docs/omint/auditor/05-alertas-y-debitos.md",
                 "page": None,
                 "chunkIndex": 4,
+                "chunkId": str(chunk_gh_id),
             },
         ],
         "evidenceCount": 1,
         "evidence": [primer_resultado],
+        "evidenceIds": [str(chunk_pdf_id)],
     }
     mock_buscar.assert_called_once_with(
         db_falsa, "omint", "¿Cómo registro un débito?", 3, repos=None
@@ -222,6 +244,7 @@ def test_consulta_200_sin_resultados(
         "results": [],
         "evidenceCount": 0,
         "evidence": [],
+        "evidenceIds": [],
     }
 
 
@@ -663,6 +686,7 @@ def test_consulta_log_200_sin_texto_de_pregunta(
 ) -> None:
     """Emite una línea INFO en `app.api.consulta` con métricas y sin el texto de la pregunta."""
     pregunta_secreta = "pregunta-confidencial-de-afiliado-98765"
+    chunk_log_id = uuid4()
     _mock_buscar(
         monkeypatch,
         return_value=[
@@ -676,6 +700,7 @@ def test_consulta_log_200_sin_texto_de_pregunta(
                 path=None,
                 pagina=1,
                 chunk_index=0,
+                chunk_id=chunk_log_id,
             )
         ],
     )
@@ -703,6 +728,7 @@ def test_consulta_log_200_sin_texto_de_pregunta(
 
     todos_los_logs = "\n".join(r.getMessage() for r in caplog.records)
     assert pregunta_secreta not in todos_los_logs
+    assert str(chunk_log_id) not in todos_los_logs
 
 
 def test_consulta_log_200_sin_resultados_usa_guion_en_mejor_score(
@@ -839,6 +865,7 @@ def test_consulta_evidencia_suficiente_filtra_duplicados_score_y_tope_sin_cambia
     assert pregunta_secreta not in todos_los_logs
     for item in fragmentos_mock:
         assert item.fragmento.strip() not in todos_los_logs
+        assert str(item.chunk_id) not in todos_los_logs
 
 
 def test_consulta_evidencia_insuficiente_devuelve_evidence_vacia_y_descartes_en_cero(
@@ -1022,3 +1049,180 @@ def test_consulta_pregunta_valida_con_coincidencia_lexica_da_score_suficiente(
     assert cuerpo["reason"] == "score_suficiente"
     assert cuerpo["message"] == MENSAJE_EVIDENCIA_SUFICIENTE
     assert cuerpo["evidenceCount"] == 1
+
+
+# --- Identificadores de fragmentos (chunkId y evidenceIds) -------------------------------
+
+
+def test_consulta_chunk_id_y_evidence_ids_coinciden_con_fragmentos_y_orden(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cada ítem de results y evidence expone chunkId y evidenceIds refleja el orden de evidence."""
+    id_primero = uuid4()
+    id_segundo = uuid4()
+    id_bajo_score = uuid4()
+    _mock_buscar(
+        monkeypatch,
+        return_value=[
+            _resultado(
+                0.9312,
+                fragmento="Primer fragmento sobre débitos.",
+                chunk_index=0,
+                chunk_id=id_primero,
+            ),
+            _resultado(
+                0.8840,
+                fragmento="Segundo fragmento complementario sobre débitos.",
+                chunk_index=1,
+                chunk_id=id_segundo,
+            ),
+            _resultado(
+                0.7610,
+                fragmento="Tercer fragmento con score menor al mínimo de evidencia.",
+                chunk_index=2,
+                chunk_id=id_bajo_score,
+            ),
+        ],
+    )
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "¿Cómo cargo débitos?", "k": 5},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert [item["chunkId"] for item in cuerpo["results"]] == [
+        str(id_primero),
+        str(id_segundo),
+        str(id_bajo_score),
+    ]
+    assert [item["chunkId"] for item in cuerpo["evidence"]] == [
+        str(id_primero),
+        str(id_segundo),
+    ]
+    assert cuerpo["evidenceIds"] == [item["chunkId"] for item in cuerpo["evidence"]]
+    assert len(cuerpo["evidenceIds"]) == cuerpo["evidenceCount"] == 2
+
+
+@pytest.mark.parametrize(
+    ("motivo_esperado", "pregunta", "tiene_fragmento"),
+    [
+        ("score_bajo_umbral", "¿Quién ganó el mundial de fútbol?", True),
+        (
+            "pregunta_sin_sentido",
+            "asca dwefgh6h .pñ.p 123'12l'0xlasxp´ñ{ .{.{ñ,{ñ,ñ",
+            True,
+        ),
+        ("sin_coincidencia_lexica", "mesa bicicleta lámpara empanada", True),
+        ("sin_resultados", "¿Cómo registro un débito?", False),
+    ],
+    ids=[
+        "score_bajo_umbral",
+        "pregunta_sin_sentido",
+        "sin_coincidencia_lexica",
+        "sin_resultados",
+    ],
+)
+def test_consulta_evidencia_insuficiente_devuelve_evidence_ids_vacio(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    motivo_esperado: str,
+    pregunta: str,
+    tiene_fragmento: bool,
+) -> None:
+    """Cuando la evidencia no alcanza por cualquier motivo, evidenceIds siempre queda vacío."""
+    monkeypatch.setattr(settings, "filtro_sin_sentido", True)
+    monkeypatch.setattr(settings, "filtro_lexico", True)
+    id_candidato = uuid4()
+    if not tiene_fragmento:
+        fragmentos = []
+    elif motivo_esperado == "score_bajo_umbral":
+        fragmentos = [
+            _resultado(
+                0.81,
+                fragmento="Fragmento bajo umbral.",
+                chunk_id=id_candidato,
+            )
+        ]
+    else:
+        fragmentos = [
+            _resultado(
+                0.88,
+                fragmento="Manual de usuario · versión 3.0 · 17/11/2026",
+                chunk_id=id_candidato,
+            )
+        ]
+    _mock_buscar(monkeypatch, return_value=fragmentos)
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": pregunta, "k": 5},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["sufficientEvidence"] is False
+    assert cuerpo["reason"] == motivo_esperado
+    assert cuerpo["evidence"] == []
+    assert cuerpo["evidenceCount"] == 0
+    assert cuerpo["evidenceIds"] == []
+    if tiene_fragmento:
+        assert [item["chunkId"] for item in cuerpo["results"]] == [str(id_candidato)]
+
+
+def test_consulta_fragmentos_duplicados_excluye_chunk_id_descartado_de_evidence_ids(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Si un fragmento duplicado se descarta de evidence, su chunkId no entra en evidenceIds."""
+    id_principal = uuid4()
+    id_duplicado = uuid4()
+    id_otro = uuid4()
+    _mock_buscar(
+        monkeypatch,
+        return_value=[
+            _resultado(
+                0.94,
+                fragmento="En el bloque Débitos elegí el motivo y confirmá.",
+                chunk_index=0,
+                chunk_id=id_principal,
+            ),
+            _resultado(
+                0.90,
+                fragmento="  en el bloque   DÉBITOS\nelegí el motivo y confirmá. ",
+                chunk_index=1,
+                chunk_id=id_duplicado,
+            ),
+            _resultado(
+                0.87,
+                fragmento="Podés adjuntar respaldos de hasta 10 MB en el débito.",
+                chunk_index=2,
+                chunk_id=id_otro,
+            ),
+        ],
+    )
+
+    respuesta = client.post(
+        "/api/query",
+        headers=auth_headers("omint"),
+        json={"question": "¿Cómo cargo un débito?", "k": 5},
+    )
+
+    assert respuesta.status_code == 200
+    cuerpo = respuesta.json()
+    assert cuerpo["sufficientEvidence"] is True
+    assert [item["chunkId"] for item in cuerpo["results"]] == [
+        str(id_principal),
+        str(id_duplicado),
+        str(id_otro),
+    ]
+    assert cuerpo["evidenceCount"] == 2
+    assert cuerpo["evidenceIds"] == [str(id_principal), str(id_otro)]
+    assert str(id_duplicado) not in cuerpo["evidenceIds"]

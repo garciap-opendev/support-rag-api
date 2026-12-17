@@ -82,6 +82,9 @@ def test_post_query_devuelve_chunk_subido_con_score_uno_y_metadatos(
     assert primero["path"] is None
     assert primero["page"] == chunk_objetivo.page_number
     assert primero["chunkIndex"] == chunk_objetivo.chunk_index
+    assert primero["chunkId"] == str(chunk_objetivo.id)
+    assert cuerpo["evidenceIds"] == [item["chunkId"] for item in cuerpo["evidence"]]
+    assert str(chunk_objetivo.id) in cuerpo["evidenceIds"]
 
 
 @pytest.mark.integracion
@@ -158,6 +161,7 @@ def test_post_query_aislamiento_entre_clientes(
         "results": [],
         "evidenceCount": 0,
         "evidence": [],
+        "evidenceIds": [],
     }
 
 
@@ -223,3 +227,4 @@ def test_post_query_deduplica_evidencia_entre_upload_y_repo_mismo_cliente(
     assert cuerpo["evidenceCount"] == 1
     assert len(cuerpo["evidence"]) == 1
     assert cuerpo["evidence"][0]["content"] == texto_chunk
+    assert cuerpo["evidenceIds"] == [cuerpo["evidence"][0]["chunkId"]]

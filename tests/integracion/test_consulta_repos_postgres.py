@@ -257,4 +257,5 @@ def test_post_query_con_repo_configurado_sin_documentos_responde_200_vacio(
         "results": [],
         "evidenceCount": 0,
         "evidence": [],
+        "evidenceIds": [],
     }

@@ -57,6 +57,7 @@ Además de los candidatos revisados (`results` / `resultsCount`), `POST /api/que
 
 - **`results`:** siempre trae los hasta `k` fragmentos recuperados ordenados por `score` descendente, incluso cuando `sufficientEvidence` es `false` (son las fuentes revisadas).
 - **`evidence`:** si `sufficientEvidence` es `false`, queda vacía (`[]`, `evidenceCount: 0`). Si `sufficientEvidence` es `true`, aplica el pipeline de filtrado sobre los candidatos.
+- **`evidenceIds`:** lista de `chunkId` que sigue el mismo orden y los mismos filtros que `evidence` (`[]` cuando `sufficientEvidence` es `false`).
 
 ### Orden del filtro
 

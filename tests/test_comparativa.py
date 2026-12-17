@@ -324,6 +324,7 @@ def test_serializacion_y_lectura_fragmentos_casos_jsonl(tmp_path: Path) -> None:
             path="docs/etiquetas-y-bultos.md",
             pagina=1,
             chunk_index=0,
+            chunk_id=uuid4(),
         )
     ]
 

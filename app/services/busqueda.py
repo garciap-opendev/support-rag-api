@@ -28,6 +28,7 @@ class ResultadoBusqueda:
     path: str | None
     pagina: int | None
     chunk_index: int
+    chunk_id: UUID
 
 
 def buscar_fragmentos(
@@ -62,6 +63,7 @@ def buscar_fragmentos(
             Document.path,
             Chunk.page_number,
             Chunk.chunk_index,
+            Chunk.id,
         )
         .join(Document, Chunk.document_id == Document.id)
         .where(Document.client_id == cliente_id)
@@ -87,6 +89,7 @@ def buscar_fragmentos(
             path=fila[6],
             pagina=fila[7],
             chunk_index=fila[8],
+            chunk_id=fila[9],
         )
         for fila in filas
     ]
