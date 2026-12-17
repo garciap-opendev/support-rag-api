@@ -2,8 +2,17 @@ import json
 import logging
 import re
 from typing import Annotated
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_core import InitErrorDetails, PydanticCustomError
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
@@ -13,14 +22,45 @@ JWT_SECRET_MIN_LENGTH = 32
 ALLOWED_JWT_ALGORITHMS = frozenset({"HS256"})
 ALLOWED_EVIDENCIA_BACKENDS = frozenset({"umbral", "desactivado"})
 EVIDENCIA_MAX_CARACTERES_MIN = 500
+PROVEEDORES_GIT_SOPORTADOS = frozenset({"github", "gitlab"})
 REPO_SLUG_REGEX = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+GITLAB_SEGMENTO_REGEX = re.compile(r"^[A-Za-z0-9_.-]+$")
 # Rango del sync programado (0 = apagado). Sin GITHUB_TOKEN, GitHub permite 60 pedidos por hora.
 SYNC_INTERVALO_MIN = 5
 SYNC_INTERVALO_MAX = 1440
 
 
+def es_slug_gitlab_valido(value: str) -> bool:
+    """Valida rutas de GitLab de 2 o más segmentos (`grupo/.../proyecto`), sin vacíos, `.` ni `..`."""
+    if not value:
+        return False
+    segmentos = value.split("/")
+    if len(segmentos) < 2:
+        return False
+    for segmento in segmentos:
+        if not segmento or segmento in {".", ".."}:
+            return False
+        if not GITLAB_SEGMENTO_REGEX.fullmatch(segmento):
+            return False
+    return True
+
+
+def validar_url_api_git(value: str) -> str:
+    """Valida que una URL base de API personalizada comience con `https://` y tenga host."""
+    cleaned = value.strip().rstrip("/")
+    if (
+        not cleaned.startswith("https://")
+        or any(ch.isspace() for ch in cleaned)
+        or not urlsplit(cleaned).netloc
+    ):
+        raise ValueError(
+            f"URL de API inválida '{value}': debe empezar con 'https://'."
+        )
+    return cleaned
+
+
 class RepoConfig(BaseModel):
-    """Configuración de un repositorio de GitHub asociado a un cliente."""
+    """Configuración de un repositorio de GitHub o GitLab asociado a un cliente."""
 
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
@@ -28,16 +68,26 @@ class RepoConfig(BaseModel):
     rama: str = "main"
     carpeta: str | None = None
     activo: bool = True
+    proveedor: str = "github"
+    url: str | None = None
 
-    @field_validator("repo")
+    @field_validator("proveedor")
     @classmethod
-    def validate_repo(cls, value: str) -> str:
-        cleaned = value.strip()
-        if not REPO_SLUG_REGEX.fullmatch(cleaned):
+    def validate_proveedor(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned not in PROVEEDORES_GIT_SOPORTADOS:
+            soportados = ", ".join(sorted(PROVEEDORES_GIT_SOPORTADOS))
             raise ValueError(
-                f"Formato de repo inválido '{value}': debe ser 'owner/nombre'."
+                f"Proveedor '{value}' no soportado: valores permitidos: {soportados}."
             )
         return cleaned
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validar_url_api_git(value)
 
     @field_validator("rama")
     @classmethod
@@ -54,6 +104,24 @@ class RepoConfig(BaseModel):
             return None
         cleaned = value.strip().strip("/").strip()
         return cleaned or None
+
+    @model_validator(mode="after")
+    def validate_repo_segun_proveedor(self) -> "RepoConfig":
+        raw = self.repo
+        cleaned = raw.strip()
+        if self.proveedor == "gitlab":
+            if not es_slug_gitlab_valido(cleaned):
+                raise ValueError(
+                    f"Formato de repo inválido '{raw}' para gitlab: debe ser "
+                    "'grupo/proyecto' o 'grupo/subgrupo/.../proyecto'."
+                )
+        else:
+            if not REPO_SLUG_REGEX.fullmatch(cleaned):
+                raise ValueError(
+                    f"Formato de repo inválido '{raw}': debe ser 'owner/nombre'."
+                )
+        self.repo = cleaned
+        return self
 
 
 def _jwt_secret_validation_error(message: str) -> ValidationError:
@@ -103,7 +171,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     # Una línea de log por request con consultas, tráfico en MB y MB/s a la base (app/metricas_db.py).
     metricas_db: bool = True
-    # Mapa clienteId -> lista de repositorios de GitHub configurados (JSON en REPOS_POR_CLIENTE).
+    # Mapa clienteId -> lista de repositorios de GitHub o GitLab configurados (JSON en REPOS_POR_CLIENTE).
     repos_por_cliente: Annotated[dict[str, list[RepoConfig]], NoDecode] = Field(
         default_factory=dict
     )
@@ -146,23 +214,32 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"REPOS_POR_CLIENTE: el cliente '{cliente_id}' no puede tener espacios al inicio o al final."
                 )
-            vistos: set[str] = set()
+            vistos: dict[str, str] = {}
             for repo_cfg in repos:
                 clave = repo_cfg.repo.lower()
                 if clave in vistos:
+                    if vistos[clave] != repo_cfg.proveedor:
+                        raise ValueError(
+                            f"REPOS_POR_CLIENTE: el cliente '{cliente_id}' tiene el repo "
+                            f"repetido '{repo_cfg.repo}' entre proveedores "
+                            f"('{vistos[clave]}' y '{repo_cfg.proveedor}')."
+                        )
                     raise ValueError(
                         f"REPOS_POR_CLIENTE: el cliente '{cliente_id}' tiene el repo repetido '{repo_cfg.repo}'."
                     )
-                vistos.add(clave)
+                vistos[clave] = repo_cfg.proveedor
         return value
     github_token: SecretStr | None = None
     github_api_url: str = "https://api.github.com"
     github_timeout_segundos: float = 15
+    gitlab_token: SecretStr | None = None
+    gitlab_api_url: str = "https://gitlab.com/api/v4"
+    gitlab_timeout_segundos: float = 15
     # Precarga el modelo de embeddings al arrancar la API (false para arrancar más rápido con --reload).
     precargar_modelo: bool = True
     # Habilita la página HTML de prueba GET /ui (no habilitar en producción).
     ui_habilitada: bool = False
-    # Sync programado de repos de GitHub: cada cuántos minutos (0 = apagado; si no, entre 5 y 1440).
+    # Sync programado de repos de GitHub o GitLab: cada cuántos minutos (0 = apagado; si no, entre 5 y 1440).
     sync_intervalo_minutos: int = 0
     # Corre una ronda apenas arranca la API, en segundo plano (solo si el intervalo es mayor que 0).
     sync_al_arrancar: bool = False

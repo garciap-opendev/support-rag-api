@@ -39,4 +39,4 @@ Estado de mantenimiento y enlaces oficiales de las dependencias declaradas en `r
 
 - **Versiones y tags sin fijar:** `requirements.txt`, `torch` y los tags `python:3.12-slim` / `pgvector/pgvector:pg16` no fijan versión exacta ni *digest*; conviene fijarlos antes de pasar a producción para asegurar builds reproducibles.
 - **Ventana de soporte:** Python 3.12 (octubre 2028) y PostgreSQL 16 (noviembre 2028) mantienen soporte oficial vigente.
-- **Puntos a monitorear:** `httpx` (usado también en producción para sincronizar GitHub, con actividad upstream acotada), `psycopg[binary]` (evaluar `psycopg[c]` en producción) y `newman` (mantenimiento acotado frente a Postman CLI).
+- **Puntos a monitorear:** `httpx` (usado también en producción para sincronizar GitHub y GitLab, con actividad upstream acotada), `psycopg[binary]` (evaluar `psycopg[c]` en producción) y `newman` (mantenimiento acotado frente a Postman CLI).

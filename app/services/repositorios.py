@@ -1,4 +1,4 @@
-"""Gestión de repositorios de GitHub configurados por cliente (M2-15).
+"""Gestión de repositorios de GitHub o GitLab configurados por cliente.
 
 No depende de HTTP: lee los repos configurados en `REPOS_POR_CLIENTE` y calcula
 su estado de sincronización desde la tabla `documents` (sin tabla `repositorios`).
@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from app.config import RepoConfig, settings
+from app.config import PROVEEDORES_GIT_SOPORTADOS, RepoConfig, settings
 from app.models import Cliente, Document
 
 logger = logging.getLogger(__name__)
@@ -66,7 +66,7 @@ def estado_repos(
 
     filtro = (
         Document.client_id == cliente_id,
-        Document.source == "github",
+        Document.source.in_(PROVEEDORES_GIT_SOPORTADOS),
         Document.repo.in_(repos),
     )
 

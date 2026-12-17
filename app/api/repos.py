@@ -1,4 +1,4 @@
-"""Endpoints de repositorios de GitHub configurados por cliente (M2-15 / M2-18)."""
+"""Endpoints de repositorios de GitHub o GitLab configurados por cliente."""
 
 import logging
 import time
@@ -16,8 +16,9 @@ from app.schemas import (
     RepoSyncResponse,
 )
 from app.services.github_sync import (
-    GitHubError,
+    ProveedorGitError,
     SyncEnCursoError,
+    nombre_visible_proveedor,
     sincronizar_repo,
 )
 from app.services.repositorios import (
@@ -136,6 +137,8 @@ def sincronizar_repositorio(
             repo_cfg.repo,
             repo_cfg.rama,
             repo_cfg.carpeta,
+            proveedor=repo_cfg.proveedor,
+            url=repo_cfg.url,
         )
     except SyncEnCursoError as exc:
         duracion_ms = (time.perf_counter() - inicio) * 1000
@@ -151,7 +154,7 @@ def sincronizar_repositorio(
             ErrorCode.SYNC_IN_PROGRESS,
             MENSAJE_SYNC_EN_CURSO,
         ) from exc
-    except GitHubError as exc:
+    except ProveedorGitError as exc:
         duracion_ms = (time.perf_counter() - inicio) * 1000
         _log_sync_manual(
             cliente_id=cliente_id,
@@ -160,10 +163,11 @@ def sincronizar_repositorio(
             modo=None,
             duracion_ms=duracion_ms,
         )
+        proveedor_nombre = nombre_visible_proveedor(repo_cfg.proveedor)
         raise ApiError(
             status.HTTP_502_BAD_GATEWAY,
             ErrorCode.GITHUB_UNAVAILABLE,
-            f"No se pudo sincronizar con GitHub: {exc}",
+            f"No se pudo sincronizar con {proveedor_nombre}: {exc}",
         ) from exc
 
     duracion_ms = (time.perf_counter() - inicio) * 1000

@@ -633,7 +633,7 @@
       function formatearOrigen(item) {
         const tienePagina = item.page !== null && item.page !== undefined;
 
-        if (item.source === "github") {
+        if (item.source && item.source !== "upload") {
           const partes = [];
           if (item.repo) {
             partes.push(item.repo);

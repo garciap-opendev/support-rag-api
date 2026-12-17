@@ -11,7 +11,7 @@ Reglas para personas y agentes que modifiquen este repositorio.
   - `docs/configuracion.md`: todas las variables de entorno, defaults y rangos.
   - `docs/api.md`: endpoints, ejemplos, códigos de error, logs, autenticación y clientes.
   - `docs/busqueda-y-evidencia.md`: búsqueda vectorial, evidencia suficiente, selección de evidencia y evaluación.
-  - `docs/sync-github.md`: `REPOS_POR_CLIENTE`, sync manual/CLI/programado y problemas conocidos.
+  - `docs/sync-repos.md`: `REPOS_POR_CLIENTE`, GitHub/GitLab, sync manual/CLI/programado y problemas conocidos.
   - `docs/base-de-datos.md`: esquema de tablas, índices, recreación y consultas útiles.
   - `docs/pruebas.md`: tests unitarios, integración, CI, Postman/newman y casos de oro.
   - `docs/metricas.md`: métricas DB por request, build de imagen y tiempos de ingesta.

@@ -28,16 +28,16 @@ Metadatos y texto completo de cada documento indexado.
 | `filename` | `VARCHAR` | Nombre del archivo. |
 | `file_hash` | `VARCHAR(64)` | SHA-256 hexadecimal del archivo original. |
 | `content` | `TEXT` | Texto completo extraído del documento. |
-| `source` | `VARCHAR` | `"upload"` (default) o `"github"`. |
-| `repo` | `VARCHAR` *(nullable)* | `owner/nombre` en documentos sincronizados desde GitHub. |
-| `path` | `VARCHAR` *(nullable)* | Ruta normalizada dentro del repo en documentos de GitHub. |
+| `source` | `VARCHAR` | `"upload"` (default), `"github"` o `"gitlab"`. |
+| `repo` | `VARCHAR` *(nullable)* | `owner/nombre` (GitHub) o `grupo/.../proyecto` (GitLab) en documentos sincronizados desde repositorios. |
+| `path` | `VARCHAR` *(nullable)* | Ruta normalizada dentro del repo en documentos de GitHub o GitLab. |
 | `commit_sha` | `VARCHAR` *(nullable)* | Último commit sincronizado del repo (`NULL` si el último sync tuvo errores). |
 | `created_at` | `TIMESTAMPTZ` | Fecha de indexación (`now()`). |
 
 Índices únicos parciales de `documents`:
 
-- **`uq_documents_client_hash`:** único sobre `(client_id, file_hash) WHERE source = 'upload'`. Garantiza idempotencia en subidas manuales sin impedir que documentos de GitHub compartan contenido entre repos, rutas o uploads.
-- **`uq_documents_client_repo_path`:** único sobre `(client_id, repo, path) WHERE repo IS NOT NULL AND path IS NOT NULL`. Identifica cada documento de GitHub y permite múltiples uploads con `repo`/`path` en `NULL`.
+- **`uq_documents_client_hash`:** único sobre `(client_id, file_hash) WHERE source = 'upload'`. Garantiza idempotencia en subidas manuales sin impedir que documentos de repositorios (GitHub o GitLab) compartan contenido entre repos, rutas o uploads.
+- **`uq_documents_client_repo_path`:** único sobre `(client_id, repo, path) WHERE repo IS NOT NULL AND path IS NOT NULL`. Identifica cada documento de repositorio y permite múltiples uploads con `repo`/`path` en `NULL`.
 
 ### `chunks`
 
@@ -113,6 +113,6 @@ docker compose exec db psql -U postgres -d rag_db -c "SELECT count(*) AS total, 
 # Contar chunks por documento de un cliente
 docker compose exec db psql -U postgres -d rag_db -c "SELECT d.filename, d.source, count(c.id) AS chunks FROM documents d LEFT JOIN chunks c ON c.document_id = d.id WHERE d.client_id = 'omint' GROUP BY d.id ORDER BY d.created_at DESC;"
 
-# Revisar documentos sincronizados desde GitHub
-docker compose exec db psql -U postgres -d rag_db -c "SELECT repo, filename, path, left(commit_sha, 7) AS commit FROM documents WHERE source = 'github' ORDER BY repo, path;"
+# Revisar documentos sincronizados desde GitHub o GitLab
+docker compose exec db psql -U postgres -d rag_db -c "SELECT source, repo, filename, path, left(commit_sha, 7) AS commit FROM documents WHERE source IN ('github', 'gitlab') ORDER BY source, repo, path;"
 ```
