@@ -55,6 +55,7 @@ def test_usa_embed_query_con_la_pregunta_y_no_embed_texts(
     """Genera el vector con embed_query (no embed_texts) y mapea ResultadoBusqueda."""
     db = MagicMock()
     doc_id = uuid4()
+    chunk_id = uuid4()
     db.execute.return_value.all.return_value = [
         (
             "Para registrar un débito ingrese a la pestaña Débitos.",
@@ -66,6 +67,7 @@ def test_usa_embed_query_con_la_pregunta_y_no_embed_texts(
             None,
             7,
             2,
+            chunk_id,
         ),
     ]
 
@@ -89,6 +91,7 @@ def test_usa_embed_query_con_la_pregunta_y_no_embed_texts(
         path=None,
         pagina=7,
         chunk_index=2,
+        chunk_id=chunk_id,
     )
 
 

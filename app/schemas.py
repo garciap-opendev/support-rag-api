@@ -93,6 +93,7 @@ class ResultadoConsulta(BaseModel):
     path: str | None
     page: int | None
     chunkIndex: int
+    chunkId: UUID
 
 
 class ConsultaResponse(BaseModel):
@@ -110,6 +111,7 @@ class ConsultaResponse(BaseModel):
     results: list[ResultadoConsulta]
     evidenceCount: int
     evidence: list[ResultadoConsulta]
+    evidenceIds: list[UUID]
 
 
 class RepoResumen(BaseModel):

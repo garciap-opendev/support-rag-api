@@ -2,7 +2,7 @@
 
 from dataclasses import FrozenInstanceError
 import logging
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 import pytest
@@ -39,6 +39,7 @@ def _fragmento(
     repo: str | None = None,
     path: str | None = None,
     chunk_index: int = 0,
+    chunk_id: UUID | None = None,
 ) -> ResultadoBusqueda:
     return ResultadoBusqueda(
         fragmento=texto,
@@ -50,6 +51,7 @@ def _fragmento(
         path=path,
         pagina=1,
         chunk_index=chunk_index,
+        chunk_id=chunk_id or uuid4(),
     )
 
 

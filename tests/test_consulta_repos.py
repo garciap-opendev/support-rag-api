@@ -3,7 +3,7 @@
 import logging
 import re
 from unittest.mock import MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 import pytest
@@ -52,7 +52,12 @@ def _mock_buscar(
     return mock
 
 
-def _resultado_github(repo: str, score: float = 0.91) -> ResultadoBusqueda:
+def _resultado_github(
+    repo: str,
+    score: float = 0.91,
+    *,
+    chunk_id: UUID | None = None,
+) -> ResultadoBusqueda:
     return ResultadoBusqueda(
         fragmento=f"Contenido de {repo}",
         score=score,
@@ -63,6 +68,7 @@ def _resultado_github(repo: str, score: float = 0.91) -> ResultadoBusqueda:
         path="docs/guia.md",
         pagina=1,
         chunk_index=0,
+        chunk_id=chunk_id or uuid4(),
     )
 
 
@@ -106,6 +112,7 @@ def test_consulta_sin_filtro_repos_llama_con_none_y_responde_null(
         "results",
         "evidenceCount",
         "evidence",
+        "evidenceIds",
     ]
     mock_buscar.assert_called_once_with(
         db_falsa, "omint", "¿Cómo registro un débito?", 4, repos=None
@@ -344,6 +351,7 @@ def test_consulta_repo_valido_sin_documentos_devuelve_200_sin_resultados(
         "results": [],
         "evidenceCount": 0,
         "evidence": [],
+        "evidenceIds": [],
     }
 
 
@@ -444,6 +452,7 @@ def test_consulta_con_repos_evidencia_sale_solo_del_repo_filtrado_y_aplica_selec
                 path="docs/otra.md",
                 pagina=1,
                 chunk_index=0,
+                chunk_id=uuid4(),
             ),
         ],
     )

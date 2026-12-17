@@ -10,7 +10,7 @@ import copy
 import csv
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -32,6 +32,7 @@ def _fragmento_fake(
     path: str | None = None,
     pagina: int | None = 1,
     chunk_index: int = 0,
+    chunk_id: UUID | None = None,
 ) -> ResultadoBusqueda:
     return ResultadoBusqueda(
         fragmento=texto,
@@ -43,6 +44,7 @@ def _fragmento_fake(
         path=path,
         pagina=pagina,
         chunk_index=chunk_index,
+        chunk_id=chunk_id or uuid4(),
     )
 
 

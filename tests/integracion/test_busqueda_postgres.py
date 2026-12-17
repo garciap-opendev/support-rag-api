@@ -359,3 +359,57 @@ def test_resultados_ordenados_por_score_descendente(
         "Fragmento ángulo 0.8",
         "Fragmento ángulo 1.2",
     ]
+
+
+@pytest.mark.integracion
+def test_buscar_fragmentos_chunk_id_existe_en_chunks_y_pertenece_al_cliente(
+    db_integracion: Session,
+    crear_cliente: Callable[..., Cliente],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cada chunk_id devuelto por buscar_fragmentos existe en chunks y pertenece al cliente consultado."""
+    monkeypatch.setattr(settings, "embedding_provider", "fake")
+    crear_cliente("demo", "Demo")
+    provider = FakeEmbeddingProvider(dimension=settings.embedding_dimension)
+
+    textos_omint = [
+        ("Primer fragmento sobre autorización de prácticas.", 1),
+        ("Segundo fragmento sobre carga de débitos en auditoría.", 2),
+    ]
+    vectores_omint = provider.embed_texts([t for t, _ in textos_omint])
+    doc_omint = _sembrar_documento(
+        db_integracion,
+        client_id="omint",
+        filename="manual_omint.pdf",
+        chunks=[
+            (texto, pagina, vec)
+            for (texto, pagina), vec in zip(textos_omint, vectores_omint, strict=True)
+        ],
+    )
+    _sembrar_documento(
+        db_integracion,
+        client_id="demo",
+        filename="manual_demo.pdf",
+        chunks=[
+            (texto, pagina, vec)
+            for (texto, pagina), vec in zip(textos_omint, vectores_omint, strict=True)
+        ],
+    )
+
+    resultados = buscar_fragmentos(
+        db_integracion,
+        "omint",
+        textos_omint[1][0],
+        k=5,
+    )
+
+    assert len(resultados) == 2
+    for item in resultados:
+        fila_chunk = db_integracion.get(Chunk, item.chunk_id)
+        assert fila_chunk is not None
+        assert fila_chunk.document_id == doc_omint.id == item.document_id
+        assert fila_chunk.content == item.fragmento
+        assert fila_chunk.chunk_index == item.chunk_index
+        doc_dueno = db_integracion.get(Document, fila_chunk.document_id)
+        assert doc_dueno is not None
+        assert doc_dueno.client_id == "omint"

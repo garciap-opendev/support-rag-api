@@ -70,6 +70,7 @@ def _a_resultado_consulta(item: ResultadoBusqueda) -> ResultadoConsulta:
         path=item.path,
         page=item.pagina,
         chunkIndex=item.chunk_index,
+        chunkId=item.chunk_id,
     )
 
 
@@ -248,4 +249,5 @@ def consultar(
         results=resultados,
         evidenceCount=len(evidencia),
         evidence=evidencia,
+        evidenceIds=[item.chunkId for item in evidencia],
     )
