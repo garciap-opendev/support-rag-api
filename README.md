@@ -2,7 +2,7 @@
 
 ![Tests](https://github.com/garciap-opendev/support-rag-api/actions/workflows/tests.yml/badge.svg)
 
-`support-rag-api` es una API de recuperación documental multicliente para equipos de soporte. Para cada cliente indexa su documentación —manuales `.pdf` o `.md` subidos manualmente y archivos `.md` sincronizados desde repositorios de GitHub— y la deja lista para búsquedas semánticas aisladas por cliente.
+`support-rag-api` es una API de recuperación documental multicliente para equipos de soporte. Para cada cliente indexa su documentación —archivos `.pdf` y `.md` subidos manualmente o sincronizados desde repositorios de GitHub— y la deja lista para búsquedas semánticas aisladas por cliente.
 
 Ante una pregunta, la API devuelve los fragmentos más relevantes de esa documentación, evalúa si hay evidencia suficiente para responder o si conviene derivar la consulta a una persona, y entrega un subconjunto filtrado de evidencia listo para un futuro paso de generación de respuestas.
 

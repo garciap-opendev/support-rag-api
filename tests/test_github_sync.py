@@ -1,16 +1,19 @@
 """Tests unitarios (sin base ni red) para el cliente y servicio de sync de GitHub (M2-17)."""
 
+from collections.abc import Sequence
 import json
 import logging
 from unittest.mock import MagicMock
-from uuid import uuid4
+from urllib.parse import unquote
+from uuid import UUID, uuid4
 
 import httpx
 from pydantic import SecretStr
 import pytest
+from sqlalchemy.sql.dml import Delete, Update
 
 from app.config import settings
-from app.models import Cliente
+from app.models import Chunk, Cliente, Document
 from app.services.github_sync import (
     ACCEPT_GITHUB_JSON,
     ACCEPT_GITHUB_RAW,
@@ -256,16 +259,25 @@ def test_normalizar_carpeta(entrada: str | None, esperado: str | None) -> None:
         ("README.md", None, True),
         ("README.MD", None, True),
         ("docs/Guia.Md", None, True),
-        ("docs/manual.pdf", None, False),
+        ("docs/manual.pdf", None, True),
+        ("docs/MANUAL.PDF", None, True),
+        ("docs/Manual.Pdf", None, True),
         ("docs/notas.txt", None, False),
         ("docs/README", None, False),
         ("docs/.md", None, False),
         (".md", None, False),
+        ("docs/.pdf", None, False),
+        (".pdf", None, False),
         ("docs/a.md", "docs", True),
         ("docs/sub/b.MD", "/docs/", True),
+        ("docs/manual.pdf", "docs", True),
+        ("docs/sub/MANUAL.PDF", "/docs/", True),
         ("docs2/a.md", "docs", False),
+        ("docs2/manual.pdf", "docs", False),
         ("docs.md", "docs", False),
+        ("docs.pdf", "docs", False),
         ("README.md", "docs", False),
+        ("manual.pdf", "docs", False),
         ("docs/a.txt", "docs", False),
         ("README.md", "  /  ", True),
     ],
@@ -500,3 +512,448 @@ def test_cli_exito_imprime_resumen_json(
     assert salida["nuevos"] == 2
     assert salida["errores"] == [{"path": "docs/vacio.md", "motivo": "sin texto"}]
     db.close.assert_called_once()
+
+
+# --- Sync completo y compare con .md y .pdf (sin red ni Postgres) ------------------------
+
+
+SHA_3 = "3" * 40
+SHA_4 = "4" * 40
+
+MD_GUIA = (
+    "# Guía de soporte\n\n"
+    "Introducción general.\n\n"
+    "## Reinicio\n\n"
+    "Mantener presionado el botón diez segundos.\n"
+).encode("utf-8")
+
+
+def _escapar_pdf_texto(texto: str) -> str:
+    return texto.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _construir_pdf_multipagina(paginas: Sequence[Sequence[str]]) -> bytes:
+    """Construye un PDF mínimo válido de N páginas con líneas reales de texto."""
+    objetos: list[bytes] = []
+    num_paginas = len(paginas)
+    ids_paginas = [4 + i * 2 for i in range(num_paginas)]
+    kids = " ".join(f"{pid} 0 R" for pid in ids_paginas)
+
+    objetos.append(b"<< /Type /Catalog /Pages 2 0 R >>")
+    objetos.append(f"<< /Type /Pages /Kids [{kids}] /Count {num_paginas} >>".encode("ascii"))
+    objetos.append(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
+
+    for idx, lineas in enumerate(paginas):
+        page_id = 4 + idx * 2
+        content_id = page_id + 1
+        objetos.append(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Contents {content_id} 0 R /Resources << /Font << /F1 3 0 R >> >> >>".encode("ascii")
+        )
+        if lineas:
+            comandos = ["BT /F1 12 Tf 50 750 Td 18 TL"]
+            for linea in lineas:
+                comandos.append(f"({_escapar_pdf_texto(linea)}) '")
+            comandos.append("ET")
+            stream = " ".join(comandos).encode("latin-1")
+        else:
+            stream = b""
+        objetos.append(
+            f"<< /Length {len(stream)} >>\nstream\n".encode("ascii")
+            + stream
+            + b"\nendstream"
+        )
+
+    salida = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj_id, cuerpo in enumerate(objetos, start=1):
+        offsets.append(len(salida))
+        salida.extend(f"{obj_id} 0 obj\n".encode("ascii"))
+        salida.extend(cuerpo)
+        salida.extend(b"\nendobj\n")
+
+    xref_pos = len(salida)
+    salida.extend(f"xref\n0 {len(objetos) + 1}\n".encode("ascii"))
+    salida.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        salida.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    salida.extend(
+        f"trailer\n<< /Size {len(objetos) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(salida)
+
+
+PDF_V1 = _construir_pdf_multipagina(
+    [
+        ["Manual PDF pagina uno."],
+        ["Manual PDF pagina dos."],
+    ]
+)
+
+PDF_V2 = _construir_pdf_multipagina(
+    [
+        ["Manual PDF actualizado pagina uno."],
+        ["Manual PDF actualizado pagina dos."],
+        ["Manual PDF actualizado pagina tres."],
+    ]
+)
+
+PDF_SIN_TEXTO = _construir_pdf_multipagina([[]])
+
+
+class _GitHubSimulado:
+    """Servidor GitHub simulado en memoria sobre `httpx.MockTransport`."""
+
+    def __init__(
+        self,
+        *,
+        commits: dict[str, dict[str, bytes]],
+        head: str,
+        compare_status: str = "ahead",
+        compare_files: list[dict[str, str]] | None = None,
+    ) -> None:
+        self.commits = commits
+        self.head = head
+        self.compare_status = compare_status
+        self.compare_files = compare_files
+        self.pedidos: list[str] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        ruta = request.url.path
+        self.pedidos.append(f"{request.method} {ruta}")
+
+        if "/branches/" in ruta:
+            return httpx.Response(200, json={"commit": {"sha": self.head}})
+
+        if "/git/trees/" in ruta:
+            sha = ruta.rsplit("/", 1)[-1]
+            archivos = self.commits.get(sha, {})
+            tree = [{"path": p, "type": "blob"} for p in sorted(archivos)]
+            return httpx.Response(200, json={"truncated": False, "tree": tree})
+
+        if "/compare/" in ruta:
+            if self.compare_files is None:
+                return httpx.Response(404, json={"message": "Not Found"})
+            return httpx.Response(
+                200,
+                json={"status": self.compare_status, "files": self.compare_files},
+            )
+
+        if "/contents/" in ruta:
+            sha = request.url.params.get("ref", "")
+            path = unquote(ruta.split("/contents/", 1)[1])
+            archivos = self.commits.get(sha, {})
+            if path not in archivos:
+                return httpx.Response(404, json={"message": "Not Found"})
+            return httpx.Response(200, content=archivos[path])
+
+        return httpx.Response(404, json={"message": "Unknown route"})
+
+    def cliente(self) -> ClienteGitHub:
+        return ClienteGitHub(transport=httpx.MockTransport(self.handler))
+
+
+class _ResultadoScalars:
+    def __init__(self, valores: list[object]) -> None:
+        self._valores = valores
+
+    def all(self) -> list[object]:
+        return list(self._valores)
+
+
+class _RepoDBMemoria:
+    """Sesión falsa en memoria que persiste `Document` y `Chunk` para ejercitar `sincronizar_repo`."""
+
+    def __init__(self) -> None:
+        self.docs: dict[UUID, Document] = {}
+        self.chunks_por_doc: dict[UUID, list[Chunk]] = {}
+        self._conn_lock = MagicMock()
+        self._conn_lock.execute.return_value.scalar.return_value = True
+        self._bind = MagicMock()
+        self._bind.connect.return_value = self._conn_lock
+
+    def get_bind(self) -> MagicMock:
+        return self._bind
+
+    def _docs_filtrados(self, params: dict[str, object]) -> list[Document]:
+        client_id = params.get("client_id_1")
+        source = params.get("source_1")
+        repo = params.get("repo_1")
+        return [
+            doc
+            for doc in self.docs.values()
+            if (client_id is None or doc.client_id == client_id)
+            and (source is None or doc.source == source)
+            and (repo is None or doc.repo == repo)
+        ]
+
+    def scalars(self, stmt) -> _ResultadoScalars:
+        compiled = stmt.compile()
+        sql = str(compiled)
+        params = compiled.params
+        docs = self._docs_filtrados(params)
+
+        if "SELECT DISTINCT documents.commit_sha" in sql:
+            vistos: list[str | None] = []
+            for doc in docs:
+                if doc.commit_sha not in vistos:
+                    vistos.append(doc.commit_sha)
+            return _ResultadoScalars(vistos)
+
+        if "SELECT documents.id" in sql:
+            if "NOT IN" in sql:
+                actuales = set(params["path_1"])
+                return _ResultadoScalars(
+                    [doc.id for doc in docs if doc.path is None or doc.path not in actuales]
+                )
+            if "documents.path =" in sql:
+                path = params["path_1"]
+                return _ResultadoScalars([doc.id for doc in docs if doc.path == path])
+            return _ResultadoScalars([doc.id for doc in docs])
+
+        raise AssertionError(f"Consulta scalars inesperada: {sql}")
+
+    def scalar(self, stmt):
+        compiled = stmt.compile()
+        sql = str(compiled)
+        params = compiled.params
+
+        if "count(chunks.id)" in sql:
+            return len(self.chunks_por_doc.get(params["document_id_1"], []))
+
+        if "FROM documents" in sql and "documents.path =" in sql:
+            path = params["path_1"]
+            for doc in self._docs_filtrados(params):
+                if doc.path == path:
+                    return doc
+            return None
+
+        raise AssertionError(f"Consulta scalar inesperada: {sql}")
+
+    def add(self, obj: object) -> None:
+        if isinstance(obj, Document):
+            if obj.id is None:
+                obj.id = uuid4()
+            self.docs[obj.id] = obj
+
+    def add_all(self, objs: Sequence[object]) -> None:
+        for obj in objs:
+            if isinstance(obj, Chunk):
+                self.chunks_por_doc.setdefault(obj.document_id, []).append(obj)
+
+    def execute(self, stmt) -> None:
+        compiled = stmt.compile()
+        params = compiled.params
+
+        if isinstance(stmt, Delete) and stmt.table.name == "chunks":
+            valor = params["document_id_1"]
+            ids = valor if isinstance(valor, (list, tuple, set)) else [valor]
+            for doc_id in ids:
+                self.chunks_por_doc.pop(doc_id, None)
+            return
+
+        if isinstance(stmt, Delete) and stmt.table.name == "documents":
+            ids = set(params["id_1"])
+            for doc in list(self._docs_filtrados(params)):
+                if doc.id in ids:
+                    self.docs.pop(doc.id, None)
+            return
+
+        if isinstance(stmt, Update) and stmt.table.name == "documents":
+            nuevo_sha = params["commit_sha"]
+            for doc in self._docs_filtrados(params):
+                doc.commit_sha = nuevo_sha
+            return
+
+        raise AssertionError(f"Sentencia execute inesperada: {compiled}")
+
+    def flush(self) -> None:
+        return None
+
+    def commit(self) -> None:
+        return None
+
+    def rollback(self) -> None:
+        return None
+
+    def docs_por_path(self) -> dict[str, Document]:
+        return {doc.path: doc for doc in self.docs.values() if doc.path is not None}
+
+
+def test_sync_md_y_pdf_creado_y_segunda_ronda_sin_cambios() -> None:
+    db = _RepoDBMemoria()
+    fake = _GitHubSimulado(
+        head=SHA_1,
+        commits={
+            SHA_1: {
+                "docs/guia.md": MD_GUIA,
+                "docs/manual.pdf": PDF_V1,
+                "docs/ignorar.txt": b"no entra",
+                "fuera.pdf": PDF_V1,
+            },
+            SHA_2: {
+                "docs/guia.md": MD_GUIA,
+                "docs/manual.pdf": PDF_V1,
+            },
+        },
+    )
+
+    with fake.cliente() as gh:
+        primero = sincronizar_repo(db, "omint", "org/docs", "main", "docs", github=gh)
+
+    assert primero.modo == "completo"
+    assert primero.nuevos == 2
+    assert primero.actualizados == 0
+    assert primero.sin_cambios == 0
+    assert primero.borrados == 0
+    assert primero.errores == []
+
+    docs = db.docs_por_path()
+    assert set(docs.keys()) == {"docs/guia.md", "docs/manual.pdf"}
+    assert all(doc.commit_sha == SHA_1 for doc in docs.values())
+    chunks_pdf = db.chunks_por_doc[docs["docs/manual.pdf"].id]
+    assert [c.page_number for c in chunks_pdf] == [1, 2]
+
+    # Mismo commit -> corta rápido en sin_cambios sin bajar archivos.
+    fake.pedidos.clear()
+    with fake.cliente() as gh:
+        mismo_commit = sincronizar_repo(db, "omint", "org/docs", "main", "docs", github=gh)
+
+    assert mismo_commit.modo == "sin_cambios"
+    assert mismo_commit.errores == []
+    assert not any("/contents/" in p for p in fake.pedidos)
+
+    # Nuevo commit con los mismos archivos (fallback completo): ambos reportan sin_cambios.
+    fake.head = SHA_2
+    fake.compare_files = None
+    with fake.cliente() as gh:
+        segunda_ronda = sincronizar_repo(db, "omint", "org/docs", "main", "docs", github=gh)
+
+    assert segunda_ronda.modo == "completo"
+    assert segunda_ronda.nuevos == 0
+    assert segunda_ronda.actualizados == 0
+    assert segunda_ronda.sin_cambios == 2
+    assert segunda_ronda.borrados == 0
+    assert segunda_ronda.errores == []
+    assert all(doc.commit_sha == SHA_2 for doc in db.docs_por_path().values())
+
+
+def test_sync_pdf_modificado_actualiza_y_pdf_eliminado_se_borra() -> None:
+    db = _RepoDBMemoria()
+    fake = _GitHubSimulado(
+        head=SHA_1,
+        commits={
+            SHA_1: {"docs/guia.md": MD_GUIA, "docs/manual.pdf": PDF_V1},
+            SHA_2: {"docs/guia.md": MD_GUIA, "docs/manual.pdf": PDF_V2},
+            SHA_3: {"docs/guia.md": MD_GUIA},
+        },
+    )
+
+    with fake.cliente() as gh:
+        sincronizar_repo(db, "omint", "org/docs", "main", "docs", github=gh)
+
+    id_pdf = db.docs_por_path()["docs/manual.pdf"].id
+
+    # Modificación del PDF en compare -> actualizado manteniendo document_id y nuevas páginas.
+    fake.head = SHA_2
+    fake.compare_status = "ahead"
+    fake.compare_files = [{"filename": "docs/manual.pdf", "status": "modified"}]
+    with fake.cliente() as gh:
+        modificado = sincronizar_repo(db, "omint", "org/docs", "main", "docs", github=gh)
+
+    assert modificado.modo == "compare"
+    assert modificado.actualizados == 1
+    assert modificado.nuevos == 0
+    assert modificado.borrados == 0
+    assert modificado.errores == []
+    doc_pdf = db.docs_por_path()["docs/manual.pdf"]
+    assert doc_pdf.id == id_pdf
+    assert doc_pdf.commit_sha == SHA_2
+    assert [c.page_number for c in db.chunks_por_doc[id_pdf]] == [1, 2, 3]
+
+    # Eliminación del PDF en compare -> borrado de la base y sus fragmentos.
+    fake.head = SHA_3
+    fake.compare_files = [{"filename": "docs/manual.pdf", "status": "removed"}]
+    with fake.cliente() as gh:
+        eliminado = sincronizar_repo(db, "omint", "org/docs", "main", "docs", github=gh)
+
+    assert eliminado.modo == "compare"
+    assert eliminado.borrados == 1
+    assert eliminado.errores == []
+    assert set(db.docs_por_path().keys()) == {"docs/guia.md"}
+    assert id_pdf not in db.chunks_por_doc
+
+
+def test_sync_pdf_eliminado_en_modo_completo_se_borra() -> None:
+    db = _RepoDBMemoria()
+    fake = _GitHubSimulado(
+        head=SHA_1,
+        commits={
+            SHA_1: {"docs/guia.md": MD_GUIA, "docs/manual.pdf": PDF_V1},
+            SHA_2: {"docs/guia.md": MD_GUIA},
+        },
+    )
+
+    with fake.cliente() as gh:
+        sincronizar_repo(db, "omint", "org/docs", "main", "docs", github=gh)
+
+    id_pdf = db.docs_por_path()["docs/manual.pdf"].id
+
+    fake.head = SHA_2
+    fake.compare_files = None
+    with fake.cliente() as gh:
+        resumen = sincronizar_repo(db, "omint", "org/docs", "main", "docs", github=gh)
+
+    assert resumen.modo == "completo"
+    assert resumen.sin_cambios == 1
+    assert resumen.borrados == 1
+    assert resumen.errores == []
+    assert set(db.docs_por_path().keys()) == {"docs/guia.md"}
+    assert id_pdf not in db.chunks_por_doc
+
+
+def test_sync_pdf_sin_texto_danado_y_grande_registran_error_sin_frenar_md(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "max_upload_mb", 1)
+    db = _RepoDBMemoria()
+    pdf_grande = b"%PDF-1.4\n" + (b"0" * (1024 * 1024))
+    fake = _GitHubSimulado(
+        head=SHA_1,
+        commits={
+            SHA_1: {
+                "docs/guia.md": MD_GUIA,
+                "docs/escaneado.pdf": PDF_SIN_TEXTO,
+                "docs/danado.pdf": b"esto no empieza con cabecera pdf",
+                "docs/corrupto.pdf": b"%PDF-1.4 basura corrupta sin xref",
+                "docs/grande.pdf": pdf_grande,
+            }
+        },
+    )
+
+    with fake.cliente() as gh:
+        resumen = sincronizar_repo(db, "omint", "org/docs", "main", "docs", github=gh)
+
+    assert resumen.modo == "completo"
+    assert resumen.nuevos == 1
+    assert resumen.actualizados == 0
+    assert resumen.borrados == 0
+
+    errores_por_path = {e.path: e.motivo for e in resumen.errores}
+    assert set(errores_por_path.keys()) == {
+        "docs/escaneado.pdf",
+        "docs/danado.pdf",
+        "docs/corrupto.pdf",
+        "docs/grande.pdf",
+    }
+    assert "texto" in errores_por_path["docs/escaneado.pdf"].lower()
+    assert "pdf válido" in errores_por_path["docs/danado.pdf"].lower()
+    assert "corrupto" in errores_por_path["docs/corrupto.pdf"].lower()
+    assert "tamaño máximo" in errores_por_path["docs/grande.pdf"].lower()
+
+    docs = db.docs_por_path()
+    assert set(docs.keys()) == {"docs/guia.md"}
+    # Al haber errores en archivos del repo, commit_sha queda en None para reintentar.
+    assert docs["docs/guia.md"].commit_sha is None

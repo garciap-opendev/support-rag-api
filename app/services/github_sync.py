@@ -1,4 +1,4 @@
-"""Sincronización de archivos Markdown de un repositorio de GitHub (M2-17).
+"""Sincronización de archivos Markdown y PDF de un repositorio de GitHub.
 
 No depende de HTTP ni de `REPOS_POR_CLIENTE`: recibe `repo`, `rama` y `carpeta`
 por parámetro para que puedan invocarlo el endpoint manual (M2-18), webhooks,
@@ -32,6 +32,8 @@ from app.services.ingestion import (
     normalizar_path_repo,
 )
 from app.services.md_extractor import InvalidMDError, MDWithoutTextError
+from app.services.pdf_extractor import InvalidPDFError, PDFWithoutTextError
+from app.services.tipos_archivo import EXTENSIONES_PERMITIDAS, TipoNoPermitidoError
 
 logger = logging.getLogger(__name__)
 
@@ -114,13 +116,13 @@ def normalizar_carpeta(carpeta: str | None) -> str | None:
 
 
 def esta_en_alcance(path: str, carpeta: str | None = None) -> bool:
-    """Indica si `path` termina en `.md` (sin distinguir mayúsculas) y está dentro de `carpeta`."""
+    """Indica si `path` termina en `.md` o `.pdf` (sin distinguir mayúsculas) y está dentro de `carpeta`."""
     if not isinstance(path, str):
         return False
     limpio = path.strip().lstrip("/")
     if not limpio or limpio.endswith("/"):
         return False
-    if PurePosixPath(limpio).suffix.lower() != ".md":
+    if PurePosixPath(limpio).suffix.lower() not in EXTENSIONES_PERMITIDAS:
         return False
 
     carpeta_norm = normalizar_carpeta(carpeta)
@@ -503,7 +505,7 @@ def _descargar_e_ingestar_archivo(
     contadores: _ContadoresSync,
     errores: list[ErrorArchivo],
 ) -> None:
-    """Descarga un archivo `.md` y lo ingesta; ante error puntual registra y continúa."""
+    """Descarga un archivo en alcance (`.md` o `.pdf`) y lo ingesta; ante error puntual registra y continúa."""
     try:
         contenido = github.contenido(repo, path, head)
     except GitHubError as exc:
@@ -530,7 +532,15 @@ def _descargar_e_ingestar_archivo(
             commit_sha=head,
             file_bytes=contenido,
         )
-    except (IngestionError, ValueError, MDWithoutTextError, InvalidMDError) as exc:
+    except (
+        IngestionError,
+        ValueError,
+        TipoNoPermitidoError,
+        MDWithoutTextError,
+        InvalidMDError,
+        PDFWithoutTextError,
+        InvalidPDFError,
+    ) as exc:
         db.rollback()
         errores.append(ErrorArchivo(path=path, motivo=str(exc)))
         return
@@ -568,7 +578,7 @@ def sincronizar_repo(
     carpeta: str | None = None,
     github: ClienteGitHub | None = None,
 ) -> ResumenSync:
-    """Sincroniza los `.md` en alcance de un repositorio de GitHub para un cliente."""
+    """Sincroniza los archivos `.md` y `.pdf` en alcance de un repositorio de GitHub para un cliente."""
     repo_limpio = repo.strip()
     rama_limpia = rama.strip()
     carpeta_norm = normalizar_carpeta(carpeta)
@@ -724,7 +734,7 @@ def sincronizar_repo(
 def _construir_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m app.services.github_sync",
-        description="Sincroniza los archivos .md de un repositorio de GitHub para un cliente.",
+        description="Sincroniza los archivos .md y .pdf de un repositorio de GitHub para un cliente.",
     )
     parser.add_argument("cliente_id", help="Identificador del cliente activo en la base.")
     parser.add_argument("repo", help="Repositorio en formato owner/nombre.")

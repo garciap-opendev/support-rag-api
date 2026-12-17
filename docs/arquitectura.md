@@ -8,12 +8,12 @@ La aplicación es una API FastAPI (`app/main.py`) respaldada por PostgreSQL con 
 
 El sistema se divide en dos flujos independientes:
 
-- **Ingesta:** incorpora documentación desde subidas directas (`.pdf` y `.md`) o desde repositorios de GitHub (`.md`), extrae el texto, genera fragmentos y calcula embeddings vectoriales.
+- **Ingesta:** incorpora documentación desde subidas directas o desde repositorios de GitHub (`.pdf` y `.md`), extrae el texto, genera fragmentos y calcula embeddings vectoriales.
 - **Consulta:** vectoriza una pregunta, recupera los fragmentos más cercanos del cliente, evalúa si la evidencia alcanza y entrega un subconjunto filtrado de evidencia listo para un futuro paso de generación de respuestas.
 
 ## Ingesta y fragmentación
 
-Los archivos admitidos en `POST /api/documents` y `PUT /api/documents/{id}` son `.pdf` y `.md`. El tipo se determina por la extensión del archivo y se confirma por su contenido (cabecera `%PDF-` para PDF; UTF-8 válido sin bytes nulos para Markdown), sin confiar en el `Content-Type` (`app/services/tipos_archivo.py`).
+Los archivos admitidos tanto en la subida manual (`POST /api/documents` y `PUT /api/documents/{id}`) como en la sincronización de repositorios de GitHub son `.pdf` y `.md`. El tipo se determina por la extensión del archivo y se confirma por su contenido (cabecera `%PDF-` para PDF; UTF-8 válido sin bytes nulos para Markdown), sin confiar en el `Content-Type` (`app/services/tipos_archivo.py`).
 
 1. **Extracción:**
    - **PDF (`app/services/pdf_extractor.py` y `app/services/limpieza_pdf.py`):** lee con `pypdf` y devuelve el texto no vacío por página (numeradas desde `1`). Con `PDF_LIMPIAR_REPETIDOS=true` y PDFs de 3 o más páginas (nunca en `.md`), inspecciona además las líneas reales en modo `layout` para detectar encabezados, pies cortos (≤ 120 caracteres, con letras) y números de página `<n> / <total>` que aparecen en al menos el 70 % de las páginas (por ejemplo, `"Empresa X · Confidencial · Página 3 de 12"` o `"Informe anual 2026"`), y los quita del texto plano como máximo una vez por página (`count=1`). Esto evita que el texto repetitivo contamine los fragmentos y distorsione las similitudes vectoriales. Si el modo `layout` falla en alguna página, continúa con el texto plano sin limpiar y registra un `WARNING` sin contenido; cuando limpia, emite un `INFO` (`Limpieza PDF paginas=... limpiadas=... lineas_repetidas=... numero_pagina=si|no`).

@@ -49,7 +49,7 @@ Página HTML simple para probar `POST /api/query` desde el navegador sin Postman
 - **Deshabilitada por defecto:** con `UI_HABILITADA=false`, responde `404 NOT_FOUND`. Con `UI_HABILITADA=true`, responde `200 OK` con `Content-Type: text/html; charset=utf-8` sin requerir token para cargar el HTML. No habilitarla en producción.
 - **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`.
 - **Uso:** pegá un token generado como en [Generar un token de prueba](../README.md#generar-un-token-de-prueba), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta.
-- **Qué muestra:** un aviso de **Evidencia suficiente** o **Falta evidencia**, el mejor score contra el umbral, el motivo legible, la sección de evidencia seleccionada (`evidence`, lo que recibe el LLM, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), el tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (PDF) o sección (`.md` y repos de GitHub), marcando con **En evidencia** las que entraron a `evidence`.
+- **Qué muestra:** un aviso de **Evidencia suficiente** o **Falta evidencia**, el mejor score contra el umbral, el motivo legible, la sección de evidencia seleccionada (`evidence`, lo que recibe el LLM, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), el tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (`.pdf`, tanto en uploads como en repos de GitHub) o sección (`.md`), marcando con **En evidencia** las que entraron a `evidence`.
 
 ## Documentos
 
@@ -163,7 +163,7 @@ curl.exe -si -X DELETE -H "Authorization: Bearer $TOKEN" "http://localhost:8000/
 Como el `file_hash` (SHA-256) se calcula sobre los bytes del archivo original, volver a enviar el mismo PDF por `POST /api/documents` (`alreadyIndexed: true`) o por `PUT /api/documents/{id}` (`updated: false`) no lo vuelve a procesar. Para re-extraer, re-fragmentar y re-calcular embeddings (por ejemplo, después de habilitar la limpieza de pies repetidos en PDF), hay que **borrarlo y volver a subirlo**:
 
 - Al borrar y volver a subir el PDF **cambia su `documentId`** (y durante el breve lapso entre ambos pedidos no aparece en búsquedas).
-- **No hace falta** para documentos sincronizados desde repositorios de GitHub (`.md`): la limpieza de encabezados y pies repetidos aplica solo a PDFs.
+- **No hace falta** para archivos `.md` (subidos o sincronizados desde repositorios): la limpieza de encabezados y pies repetidos aplica solo a PDFs.
 
 **Paso a paso en PowerShell:**
 
@@ -297,7 +297,7 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
 | `source` | `string` | `"upload"` o `"github"`. |
 | `repo` | `string \| null` | `owner/nombre` en documentos de GitHub (`null` en uploads). |
 | `path` | `string \| null` | Ruta dentro del repositorio en documentos de GitHub (`null` en uploads). |
-| `page` | `int \| null` | Número de página en PDF o número de sección `##` en `.md` (desde `1`). |
+| `page` | `int \| null` | Número de página en `.pdf` o número de sección `##` en `.md` (desde `1`), tanto en uploads manuales como en resultados de repositorios (`source: "github"`). |
 | `chunkIndex` | `int` | Índice secuencial del fragmento dentro del documento (desde `0`). |
 | `chunkId` | `UUID` | Identificador único del fragmento en la base para leerlo después por id sin reenviar el contenido. |
 
