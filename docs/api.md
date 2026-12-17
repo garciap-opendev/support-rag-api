@@ -248,7 +248,8 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
       "repo": null,
       "path": null,
       "page": 1,
-      "chunkIndex": 0
+      "chunkIndex": 0,
+      "chunkId": "7f526df8-df1d-4c85-8a49-61f0aa287d63"
     }
   ],
   "evidenceCount": 1,
@@ -262,8 +263,12 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
       "repo": null,
       "path": null,
       "page": 1,
-      "chunkIndex": 0
+      "chunkIndex": 0,
+      "chunkId": "7f526df8-df1d-4c85-8a49-61f0aa287d63"
     }
+  ],
+  "evidenceIds": [
+    "7f526df8-df1d-4c85-8a49-61f0aa287d63"
   ]
 }
 ```
@@ -279,6 +284,7 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
 - `reason` (`string`) y `message` (`string`): motivo de la decisión y texto para mostrar (ver tabla siguiente).
 - `resultsCount` (`int`) y `results` (`list`): todos los candidatos recuperados ordenados de mayor a menor `score` (también cuando falta evidencia).
 - `evidenceCount` (`int`) y `evidence` (`list`): subconjunto filtrado de `results` listo para el paso de generación de respuestas (ver reglas de filtrado en [busqueda-y-evidencia.md](busqueda-y-evidencia.md#selección-de-evidencia)). Si `sufficientEvidence` es `false`, `evidence` siempre es `[]` y `evidenceCount` es `0`.
+- `evidenceIds` (`list[UUID]`): lista de `chunkId` de los fragmentos de `evidence` en el mismo orden (`[]` si `sufficientEvidence` es `false`), para identificar cada fragmento seleccionado y leerlo después por id sin reenviar el contenido.
 
 **Campos de cada fragmento en `results` y `evidence`:**
 
@@ -293,6 +299,7 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
 | `path` | `string \| null` | Ruta dentro del repositorio en documentos de GitHub (`null` en uploads). |
 | `page` | `int \| null` | Número de página en PDF o número de sección `##` en `.md` (desde `1`). |
 | `chunkIndex` | `int` | Índice secuencial del fragmento dentro del documento (desde `0`). |
+| `chunkId` | `UUID` | Identificador único del fragmento en la base para leerlo después por id sin reenviar el contenido. |
 
 **Tabla de motivos (`reason`):**
 
