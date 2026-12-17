@@ -151,3 +151,36 @@ def test_ui_no_aparece_en_openapi(monkeypatch: pytest.MonkeyPatch) -> None:
     assert respuesta.status_code == 200
     esquema = respuesta.json()
     assert "/ui" not in esquema.get("paths", {})
+
+
+def test_ui_formatear_origen_muestra_pagina_para_pdf_de_repos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """En resultados de repos (source === 'github'), /ui muestra 'página' para .pdf y 'sección' para .md."""
+    monkeypatch.setattr(settings, "ui_habilitada", True)
+
+    respuesta = _cliente_sin_lifespan().get("/ui")
+
+    assert respuesta.status_code == 200
+    html = respuesta.text
+
+    inicio = html.index('if (item.source === "github")')
+    llave_inicio = html.index("{", inicio)
+    profundidad = 0
+    fin = llave_inicio
+    for idx in range(llave_inicio, len(html)):
+        if html[idx] == "{":
+            profundidad += 1
+        elif html[idx] == "}":
+            profundidad -= 1
+            if profundidad == 0:
+                fin = idx
+                break
+    bloque_github = html[llave_inicio : fin + 1]
+
+    assert "item.path" in bloque_github
+    assert "item.filename" in bloque_github
+    assert '.endsWith(".pdf")' in bloque_github
+    assert '"página "' in bloque_github
+    assert '"sección "' in bloque_github
+    assert "origenTexto.textContent = formatearOrigen(item);" in html

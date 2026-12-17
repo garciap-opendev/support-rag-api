@@ -33,10 +33,11 @@ REPOS_POR_CLIENTE='{"omint":[{"repo":"owner/nombre","rama":"main","carpeta":"doc
 
 ## Qué archivos se procesan y cómo se ingestan
 
-- **Alcance:** el servicio `sincronizar_repo` (`app/services/github_sync.py`) procesa únicamente archivos terminados en `.md` (sin distinguir mayúsculas). Si el repo tiene `carpeta` configurada, solo entran los `.md` dentro de `carpeta/...` (por ejemplo, `docs` no incluye `docs2/a.md` ni `README.md` en la raíz). El resto se ignora.
+- **Alcance:** el servicio `sincronizar_repo` (`app/services/github_sync.py`) procesa archivos terminados en `.md` y `.pdf` (sin distinguir mayúsculas). Si el repo tiene `carpeta` configurada, solo entran los `.md` y `.pdf` dentro de `carpeta/...` (por ejemplo, `docs` no incluye `docs2/a.md`, `docs2/manual.pdf` ni `README.md` en la raíz). El resto se ignora.
 - **Identidad por ruta (`ingest_repo_document`, `app/services/ingestion.py`):** cada archivo se identifica por `(client_id, repo, path)` con `source = 'github'` (no por hash), lo que permite que el mismo contenido coexista en distintos repos/paths o con uploads manuales. La ruta se normaliza (`\` → `/`, sin `./` ni `/` iniciales, sin `..`).
+- **Extracción, limpieza y límite de tamaño:** el tipo se elige por extensión y se confirma por contenido (`app/services/tipos_archivo.py`: cabecera `%PDF-` para PDF; UTF-8 válido sin bytes nulos para Markdown). Cada archivo descargado se controla contra `MAX_UPLOAD_MB` antes de ingestar. Para `.md` se extraen secciones `##`; para `.pdf` se extrae texto por página aplicando la misma limpieza de encabezados, pies y números de página repetidos que en la subida manual (`PDF_LIMPIAR_REPETIDOS`, ver [arquitectura.md](arquitectura.md#ingesta-y-fragmentación)).
 - **Acciones por archivo:**
-  - `creado`: no existía `(client_id, repo, path)`; extrae secciones `##`, fragmenta, calcula embeddings y persiste.
+  - `creado`: no existía `(client_id, repo, path)`; valida el contenido, extrae texto (secciones `##` en `.md` o páginas en `.pdf`), fragmenta, calcula embeddings y persiste.
   - `sin_cambios`: ya existía con el mismo `file_hash`; no reprocesa (si `commit_sha` cambió, actualiza solo `commit_sha`).
   - `actualizado`: existía con otro `file_hash`; calcula texto y embeddings antes de escribir y reemplaza chunks y metadatos en una transacción atómica manteniendo el mismo `documentId`.
 
@@ -48,10 +49,10 @@ Sin tabla adicional, el servicio consulta `SELECT DISTINCT commit_sha FROM docum
 | --- | --- | --- |
 | `sin_cambios` | Hay un único `commit_sha` guardado y coincide con `head`. | Termina con un solo pedido a GitHub sin descargar árbol, compare ni archivos. **Que `nuevos`, `actualizados`, `sinCambios` y `borrados` queden todos en `0` es el comportamiento esperado.** |
 | `compare` | Hay un único `commit_sha` guardado distinto de `head`. | Llama a `GET /repos/{repo}/compare/{base}...{head}` y procesa solo archivos `added`, `modified`, `changed`, `copied`, `removed` y `renamed` en alcance. Si GitHub responde `404`, `status != "ahead"` o la lista alcanza 300 archivos, cae automáticamente a `completo`. |
-| `completo` | Primer sync (sin documentos), más de un `commit_sha` distinto o `NULL` (sync previo con errores), o fallback de `compare`. | Descarga el árbol recursivo (`git/trees/{head}?recursive=1`), ingesta cada `.md` en alcance y borra los documentos ausentes del árbol. |
+| `completo` | Primer sync (sin documentos), más de un `commit_sha` distinto o `NULL` (sync previo con errores), o fallback de `compare`. | Descarga el árbol recursivo (`git/trees/{head}?recursive=1`), ingesta cada `.md` y `.pdf` en alcance y borra los documentos ausentes del árbol. |
 
 - **Borrado seguro:** elimina explícitamente `chunks` y luego `documents` filtrando por `client_id`, `source = 'github'` y `repo` (nunca toca uploads ni otros repos/clientes). Si `git/trees` falla o llega con `truncated: true`, lanza `GitHubError` antes de borrar nada.
-- **Errores por archivo:** si un archivo supera `MAX_UPLOAD_MB` o falla su descarga/ingesta (por ejemplo `.md` sin texto o binario), se hace `rollback`, se agrega a `errores` y se continúa con los demás. Si no hubo errores, todos los documentos del repo quedan con `commit_sha = head`; si hubo al menos un error, `commit_sha` pasa a `NULL` en los documentos del repo para que el próximo sync sea `completo` y reintente (y `GET /api/repos` muestra `lastCommitSha: null`).
+- **Errores por archivo:** si un archivo supera `MAX_UPLOAD_MB` o falla su descarga/ingesta (por ejemplo `.pdf` sin texto extraíble/escaneado, `.pdf` dañado sin cabecera `%PDF-` o corrupto, `.md` sin texto o binario), se hace `rollback`, se agrega a `errores` con su motivo y se continúa con los demás archivos del repositorio. Si no hubo errores, todos los documentos del repo quedan con `commit_sha = head`; si hubo al menos un error, `commit_sha` pasa a `NULL` en los documentos del repo para que el próximo sync sea `completo` y reintente (y `GET /api/repos` muestra `lastCommitSha: null`).
 - **Rate limit y token (`GITHUB_TOKEN`):** opcional para repos públicos (60 pedidos/hora sin token; 5000 con token) y obligatorio para repos privados (recomendado un *fine-grained token* con *Contents: Read-only*). Nunca se loguea ni aparece en mensajes de error.
 - **Concurrencia (advisory lock):** toma `pg_try_advisory_lock(hashtext('github_sync:<client_id>:<repo_en_minusculas>'))` en una conexión dedicada abierta durante todo el sync y liberada en `finally`. Si ya hay un sync corriendo para ese cliente y repo, lanza `SyncEnCursoError` (`409 SYNC_IN_PROGRESS` en la API).
 
@@ -86,18 +87,18 @@ Sync programado ronda terminada repos=2 ok=0 sin_cambios=2 en_curso=0 errores=0 
 
 ## Probar con un repo real
 
-1. Creá un repo en GitHub con algunos `.md` dentro de `docs/` (y un `README.md` en la raíz, que quedará fuera del sync si configurás `carpeta: "docs"`).
+1. Creá un repo en GitHub con algunos `.md` y/o `.pdf` dentro de `docs/` (y un `README.md` en la raíz, que quedará fuera del sync si configurás `carpeta: "docs"`).
 2. Agregalo en `REPOS_POR_CLIENTE` en `.env` (y `GITHUB_TOKEN` si es privado) y recreá la API: `docker compose up -d --force-recreate api`.
-3. Ejecutá el primer sync (por `POST /api/repos/sync` o CLI) → `mode: "completo"` y `nuevos` igual a la cantidad de `.md` en `docs/`.
-4. Verificá con `GET /api/repos` (`documentsCount` y `lastCommitSha`) y con `POST /api/query` (los resultados de GitHub traen `source: "github"`, `repo`, `path` y `page` igual al número de sección `##`).
+3. Ejecutá el primer sync (por `POST /api/repos/sync` o CLI) → `mode: "completo"` y `nuevos` igual a la cantidad de `.md` y `.pdf` en `docs/`.
+4. Verificá con `GET /api/repos` (`documentsCount` y `lastCommitSha`) y con `POST /api/query` (los resultados de GitHub traen `source: "github"`, `repo`, `path` y `page` igual al número de página en `.pdf` o de sección `##` en `.md`).
 5. Repetí el sync sin cambios → `mode: "sin_cambios"` con todos los contadores en `0`.
-6. Editá un `.md`, borrá otro y creá uno nuevo en GitHub; repetí el sync → `mode: "compare"` con `actualizados: 1`, `borrados: 1` y `nuevos: 1`. El archivo editado conserva su `documentId`.
+6. Editá un archivo, borrá otro y creá uno nuevo en GitHub; repetí el sync → `mode: "compare"` con `actualizados: 1`, `borrados: 1` y `nuevos: 1`. El archivo editado conserva su `documentId`.
 7. Limpieza en local: borrá los documentos con `DELETE FROM documents WHERE source = 'github' AND repo = 'owner/nombre';` y quitá el repo de `REPOS_POR_CLIENTE`.
 
 ## Problemas conocidos
 
 - **Pooler en modo transacción y falsos `409 SYNC_IN_PROGRESS`:** el lock de sincronización usa advisory locks de sesión de PostgreSQL (`pg_try_advisory_lock`). Si la base se usa a través de un pooler en modo transacción (por ejemplo PgBouncer), el `unlock` puede ejecutarse en otra conexión backend, dejar el lock tomado y provocar errores `409 SYNC_IN_PROGRESS` falsos. **Solución:** usar la conexión directa (sin pooler en modo transacción) en `DATABASE_URL`.
-- **`lastSyncAt` en `GET /api/repos` no cambia al actualizar documentos:** ese valor se calcula con `MAX(documents.created_at)`, por lo que al actualizar un `.md` existente (que conserva su fila y `created_at`), `lastSyncAt` permanece en la fecha de creación del documento más reciente.
+- **`lastSyncAt` en `GET /api/repos` no cambia al actualizar documentos:** ese valor se calcula con `MAX(documents.created_at)`, por lo que al actualizar un archivo existente (que conserva su fila y `created_at`), `lastSyncAt` permanece en la fecha de creación del documento más reciente.
 - **`GitHub respondió 404` en `branches/<rama>` sin token:** el repo es privado, el nombre o la rama no coinciden, o la cuenta tiene restricciones de visibilidad. Comprobá `https://api.github.com/repos/owner/nombre` en una ventana de incógnito; si da 404, configurá `GITHUB_TOKEN`.
 - **`GET /api/repos` devuelve `[]`:** `REPOS_POR_CLIENTE` no está cargado en `.env`, no se recreó el contenedor tras editar `.env` o el token pertenece a otro `clienteId`. Verificá lo que lee la API con `docker compose exec api python -c "from app.config import settings; print(settings.repos_por_cliente)"`.
 - **`GitHub respondió 403: límite de pedidos alcanzado`:** sin `GITHUB_TOKEN` el límite es de 60 pedidos por hora (un sync completo usa 1 pedido por archivo más 2 de metadatos). Configurá `GITHUB_TOKEN`.

@@ -21,6 +21,13 @@ from app.services.pdf_extractor import (
     PDFWithoutTextError,
     extract_text_from_pdf,
 )
+from app.services.tipos_archivo import (
+    EXTENSIONES_PERMITIDAS,
+    TipoArchivo,
+    TipoNoPermitidoError,
+    detectar_tipo,
+    validar_contenido,
+)
 
 
 class IngestionError(Exception):
@@ -80,6 +87,33 @@ class _ContenidoProcesado:
     embeddings: list[list[float]]
 
 
+def _extractor_para_tipo(
+    tipo: TipoArchivo,
+) -> tuple[Callable[[bytes], list[PageText]], Callable[[], Exception]]:
+    """Devuelve el extractor de páginas y la fábrica de error 'sin texto' según `tipo`."""
+    if tipo is TipoArchivo.PDF:
+        return (
+            extract_text_from_pdf,
+            lambda: PDFWithoutTextError(
+                "No se generaron fragmentos de texto a partir del PDF."
+            ),
+        )
+    if tipo is TipoArchivo.MD:
+        return (
+            extract_text_from_md,
+            lambda: MDWithoutTextError("El archivo .md no contiene texto para indexar."),
+        )
+    raise TipoNoPermitidoError()
+
+
+def _procesar_archivo(filename: str, file_bytes: bytes) -> _ContenidoProcesado:
+    """Detecta el tipo por extensión, valida su contenido y extrae/fragmenta/vectoriza."""
+    tipo = detectar_tipo(filename)
+    validar_contenido(tipo, file_bytes)
+    extraer_paginas, error_sin_texto = _extractor_para_tipo(tipo)
+    return _procesar_contenido(file_bytes, extraer_paginas, error_sin_texto)
+
+
 def ingest_pdf_document(
     db: Session,
     client_id: str,
@@ -87,13 +121,14 @@ def ingest_pdf_document(
     file_bytes: bytes,
 ) -> IngestionResult:
     """Ingest a PDF document idempotently for a client and persist chunks with embeddings."""
+    extraer_paginas, error_sin_texto = _extractor_para_tipo(TipoArchivo.PDF)
     return _ingest_document(
         db,
         client_id,
         filename,
         file_bytes,
-        extract_text_from_pdf,
-        lambda: PDFWithoutTextError("No se generaron fragmentos de texto a partir del PDF."),
+        extraer_paginas,
+        error_sin_texto,
     )
 
 
@@ -104,13 +139,14 @@ def ingest_markdown_document(
     file_bytes: bytes,
 ) -> IngestionResult:
     """Igual que `ingest_pdf_document`, pero lee el texto con el lector de .md."""
+    extraer_paginas, error_sin_texto = _extractor_para_tipo(TipoArchivo.MD)
     return _ingest_document(
         db,
         client_id,
         filename,
         file_bytes,
-        extract_text_from_md,
-        lambda: MDWithoutTextError("El archivo .md no contiene texto para indexar."),
+        extraer_paginas,
+        error_sin_texto,
     )
 
 
@@ -278,14 +314,15 @@ def update_pdf_document(
     file_bytes: bytes,
 ) -> ActualizacionResult:
     """Reemplaza el contenido de un documento existente del cliente con un PDF nuevo."""
+    extraer_paginas, error_sin_texto = _extractor_para_tipo(TipoArchivo.PDF)
     return _update_document(
         db,
         client_id,
         document_id,
         filename,
         file_bytes,
-        extract_text_from_pdf,
-        lambda: PDFWithoutTextError("No se generaron fragmentos de texto a partir del PDF."),
+        extraer_paginas,
+        error_sin_texto,
     )
 
 
@@ -297,14 +334,15 @@ def update_markdown_document(
     file_bytes: bytes,
 ) -> ActualizacionResult:
     """Igual que `update_pdf_document`, pero lee el texto con el lector de .md."""
+    extraer_paginas, error_sin_texto = _extractor_para_tipo(TipoArchivo.MD)
     return _update_document(
         db,
         client_id,
         document_id,
         filename,
         file_bytes,
-        extract_text_from_md,
-        lambda: MDWithoutTextError("El archivo .md no contiene texto para indexar."),
+        extraer_paginas,
+        error_sin_texto,
     )
 
 
@@ -402,11 +440,11 @@ def _validar_campo_repo(valor: str, nombre: str) -> str:
 
 
 def normalizar_path_repo(path: str) -> str:
-    """Normaliza una ruta relativa dentro de un repositorio y valida que sea un `.md`.
+    """Normaliza una ruta relativa dentro de un repositorio y valida que sea `.md` o `.pdf`.
 
     - Recorta espacios extremos (`strip()`), reemplaza `\\` por `/` y quita prefijos `./` y `/`.
     - Rechaza rutas vacías, terminadas en `/` o con segmentos `..`.
-    - Solo acepta archivos con extensión `.md` (sin distinguir mayúsculas).
+    - Solo acepta archivos con extensión `.md` o `.pdf` (sin distinguir mayúsculas).
     """
     if not isinstance(path, str):
         raise ValueError("El path del archivo debe ser un texto no vacío.")
@@ -434,10 +472,10 @@ def normalizar_path_repo(path: str) -> str:
 
     normalizado = "/".join(segmentos)
     filename = segmentos[-1]
-    if PurePosixPath(filename).suffix.lower() != ".md":
+    if PurePosixPath(filename).suffix.lower() not in EXTENSIONES_PERMITIDAS:
         raise ValueError(
             f"Tipo de archivo no permitido para repositorios: '{normalizado}'. "
-            "Solo se aceptan archivos .md."
+            "Solo se aceptan archivos .md y .pdf."
         )
     return normalizado
 
@@ -470,7 +508,7 @@ def ingest_repo_document(
     commit_sha: str,
     file_bytes: bytes,
 ) -> ResultadoIngestaRepo:
-    """Ingesta o reemplaza un archivo `.md` proveniente de un repositorio de GitHub.
+    """Ingesta o reemplaza un archivo `.md` o `.pdf` proveniente de un repositorio de GitHub.
 
     La identidad del documento es `(client_id, repo, path)` con `source = 'github'`,
     no el hash del contenido (el mismo contenido puede coexistir con uploads o en otros
@@ -528,11 +566,7 @@ def _ingestar_doc_repo(
         ) from exc
 
     if existing is None:
-        contenido = contenido_previo or _procesar_contenido(
-            file_bytes,
-            extract_text_from_md,
-            lambda: MDWithoutTextError("El archivo .md no contiene texto para indexar."),
-        )
+        contenido = contenido_previo or _procesar_archivo(filename, file_bytes)
         try:
             doc = Document(
                 client_id=client_id,
@@ -618,11 +652,7 @@ def _ingestar_doc_repo(
         )
 
     # Existe con otro file_hash: procesar antes de bloquear y escribir.
-    contenido = contenido_previo or _procesar_contenido(
-        file_bytes,
-        extract_text_from_md,
-        lambda: MDWithoutTextError("El archivo .md no contiene texto para indexar."),
-    )
+    contenido = contenido_previo or _procesar_archivo(filename, file_bytes)
 
     try:
         doc = _buscar_doc_repo(db, client_id, repo, path, bloquear=True)

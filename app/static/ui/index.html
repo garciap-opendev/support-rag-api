@@ -642,7 +642,13 @@
             partes.push(item.path);
           }
           const ruta = partes.length > 0 ? partes.join("/") : (item.filename || "(repositorio)");
-          return tienePagina ? ruta + " · sección " + item.page : ruta;
+          if (!tienePagina) {
+            return ruta;
+          }
+          const esPdf =
+            (typeof item.path === "string" && item.path.toLowerCase().endsWith(".pdf")) ||
+            (typeof item.filename === "string" && item.filename.toLowerCase().endsWith(".pdf"));
+          return ruta + " · " + (esPdf ? "página " : "sección ") + item.page;
         }
 
         const nombre = item.filename || "(sin archivo)";

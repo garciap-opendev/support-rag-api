@@ -109,7 +109,7 @@ def sincronizar_repositorio(
     cliente_id: str = Depends(cliente_id_actual),
     db: Session = Depends(get_db),
 ) -> RepoSyncResponse:
-    """Sincroniza los archivos `.md` de un repositorio configurado del cliente autenticado."""
+    """Sincroniza los archivos `.md` y `.pdf` de un repositorio configurado del cliente autenticado."""
     inicio = time.perf_counter()
 
     try:
