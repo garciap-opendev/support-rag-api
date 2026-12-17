@@ -227,13 +227,15 @@
                   "    pm.expect(cuerpo.documentId).to.be.a(\"string\").and.not.empty;",
                   "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
                   "    pm.expect(cuerpo.alreadyIndexed).to.eql(pm.response.code === 200);",
-                  "});"
+                  "});",
+                  "",
+                  "pm.collectionVariables.set(\"documentIdMd\", cuerpo.documentId);"
                 ]
               }
             }
           ],
           "request": {
-            "description": "Sube `postman/archivos/chico.md` para el cliente autenticado. Se aceptan `.pdf` y `.md`.\n\nLa primera vez da **201**; si ese .md ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
+            "description": "Sube `postman/archivos/chico.md` para el cliente autenticado. Se aceptan `.pdf` y `.md`.\n\nLa primera vez da **201**; si ese .md ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.\n\nGuarda el `documentId` en la variable de colección `documentIdMd`.",
             "method": "POST",
             "header": [],
             "body": {
@@ -1098,6 +1100,320 @@
       ]
     },
     {
+      "name": "Actualizar",
+      "description": "`PUT /api/documents/{id}`, autenticado con Bearer Token. Usa el `documentIdMd` que guarda \".md válido (201 o 200)\" y al final restaura `chico.md` para dejar la base igual que al empezar.",
+      "item": [
+        {
+          "name": "Actualizar con mismo archivo (200 updated: false)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Devuelve updated=false con mismo documentId y chunksCount > 0\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"chunksCount\", \"documentId\", \"message\", \"updated\"]);",
+                  "    pm.expect(cuerpo.documentId).to.eql(pm.collectionVariables.get(\"documentIdMd\"));",
+                  "    pm.expect(cuerpo.updated).to.eql(false);",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `postman/archivos/chico.md` (el mismo archivo ya indexado en `documentIdMd`). Responde **200** con `updated: false` sin reprocesar.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar con archivo distinto (200 updated: true)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Devuelve updated=true con mismo documentId y chunksCount > 0\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"chunksCount\", \"documentId\", \"message\", \"updated\"]);",
+                  "    pm.expect(cuerpo.documentId).to.eql(pm.collectionVariables.get(\"documentIdMd\"));",
+                  "    pm.expect(cuerpo.updated).to.eql(true);",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `postman/archivos/chico-actualizado.md` sobre `documentIdMd`. Reemplaza contenido, fragmentos y embeddings manteniendo el `documentId`, y responde **200** con `updated: true`.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico-actualizado.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Restaurar documento original (200 updated: true)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Restaura chico.md con updated=true y mismo documentId\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"chunksCount\", \"documentId\", \"message\", \"updated\"]);",
+                  "    pm.expect(cuerpo.documentId).to.eql(pm.collectionVariables.get(\"documentIdMd\"));",
+                  "    pm.expect(cuerpo.updated).to.eql(true);",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Vuelve a cargar `postman/archivos/chico.md` en `documentIdMd` para dejar la base igual que al empezar y permitir correr la colección varias veces seguidas.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar id inexistente (404 DOCUMENT_NOT_FOUND)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error DOCUMENT_NOT_FOUND\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"DOCUMENT_NOT_FOUND\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "UUID que no corresponde a ningún documento del cliente. Responde **404 DOCUMENT_NOT_FOUND** (igual si el documento pertenece a otro cliente).",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/00000000-0000-4000-8000-000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "00000000-0000-4000-8000-000000000000"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `PUT /api/documents/{{documentIdMd}}` sin header `Authorization`.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar sin archivo (400 BAD_REQUEST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error BAD_REQUEST\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje menciona los formatos .pdf y .md\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.eql(\"Debe adjuntar un archivo .pdf o .md.\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `PUT /api/documents/{{documentIdMd}}` autenticado pero sin el campo `file`. Aplica la misma validación que `POST /api/documents` y devuelve **400 BAD_REQUEST**.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": []
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
       "name": "Listar y borrar",
       "description": "`GET /api/documents` y `DELETE /api/documents/{id}`, autenticados con Bearer Token. Usa el `documentIdPdf` que guarda \"PDF válido\": correr la colección en orden. Los casos \"otro cliente\" y \"lista vacía\" están cubiertos en pytest (solo hay un cliente cargado).",
       "item": [
@@ -1419,7 +1735,21 @@
                   "",
                   "const cuerpo = pm.response.json();",
                   "",
-                  "pm.test(\"Estructura y conteo coherentes con k\", function () {",
+                  "pm.test(\"Contrato completo y conteo coherente con k\", function () {",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([",
+                  "        \"bestScore\",",
+                  "        \"evidence\",",
+                  "        \"evidenceCount\",",
+                  "        \"k\",",
+                  "        \"message\",",
+                  "        \"question\",",
+                  "        \"reason\",",
+                  "        \"repos\",",
+                  "        \"results\",",
+                  "        \"resultsCount\",",
+                  "        \"sufficientEvidence\",",
+                  "        \"threshold\"",
+                  "    ]);",
                   "    pm.expect(cuerpo.question).to.eql(\"¿Cómo registro un débito?\");",
                   "    pm.expect(cuerpo.k).to.eql(5);",
                   "    pm.expect(cuerpo.repos).to.eql(null);",
@@ -1442,14 +1772,44 @@
                   "        \"score_suficiente\",",
                   "        \"score_bajo_umbral\",",
                   "        \"sin_resultados\",",
-                  "        \"evaluacion_desactivada\"",
+                  "        \"evaluacion_desactivada\",",
+                  "        \"pregunta_sin_sentido\",",
+                  "        \"sin_coincidencia_lexica\"",
                   "    ]);",
                   "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
-                  "    if (cuerpo.threshold !== null && cuerpo.bestScore !== null) {",
+                  "    if ((cuerpo.reason === \"score_suficiente\" || cuerpo.reason === \"score_bajo_umbral\") && cuerpo.threshold !== null && cuerpo.bestScore !== null) {",
                   "        const esperado = cuerpo.bestScore >= cuerpo.threshold;",
                   "        const bordeRedondeo = Math.abs(cuerpo.bestScore - cuerpo.threshold) <= 0.00005;",
                   "        pm.expect(cuerpo.sufficientEvidence === esperado || bordeRedondeo).to.eql(true);",
                   "    }",
+                  "});",
+                  "",
+                  "pm.test(\"Cada fragmento en results y evidence tiene todos los campos del contrato\", function () {",
+                  "    const camposEsperados = [",
+                  "        \"chunkIndex\",",
+                  "        \"content\",",
+                  "        \"documentId\",",
+                  "        \"filename\",",
+                  "        \"page\",",
+                  "        \"path\",",
+                  "        \"repo\",",
+                  "        \"score\",",
+                  "        \"source\"",
+                  "    ];",
+                  "    const validarFragmento = function (item) {",
+                  "        pm.expect(Object.keys(item).sort()).to.eql(camposEsperados);",
+                  "        pm.expect(item.content).to.be.a(\"string\").and.not.empty;",
+                  "        pm.expect(item.score).to.be.a(\"number\");",
+                  "        pm.expect(item.documentId).to.be.a(\"string\").and.not.empty;",
+                  "        pm.expect(item.filename).to.be.a(\"string\").and.not.empty;",
+                  "        pm.expect(item.source).to.be.a(\"string\").and.not.empty;",
+                  "        pm.expect(item.chunkIndex).to.be.a(\"number\");",
+                  "        if (item.repo !== null) { pm.expect(item.repo).to.be.a(\"string\"); }",
+                  "        if (item.path !== null) { pm.expect(item.path).to.be.a(\"string\"); }",
+                  "        if (item.page !== null) { pm.expect(item.page).to.be.a(\"number\"); }",
+                  "    };",
+                  "    cuerpo.results.forEach(validarFragmento);",
+                  "    cuerpo.evidence.forEach(validarFragmento);",
                   "});",
                   "",
                   "pm.test(\"Resultados ordenados por score descendente\", function () {",
@@ -1458,13 +1818,24 @@
                   "    }",
                   "});",
                   "",
-                  "pm.test(\"Evidencia filtrada coherente con results y sufficientEvidence\", function () {",
+                  "pm.test(\"Evidencia es subconjunto de results, sin content repetido y con score >= evidenciaScoreMinimo\", function () {",
+                  "    const scoreMinimo = Number(pm.variables.get(\"evidenciaScoreMinimo\") || \"0.84\");",
                   "    pm.expect(cuerpo.evidence).to.be.an(\"array\");",
                   "    pm.expect(cuerpo.evidenceCount).to.eql(cuerpo.evidence.length);",
                   "    pm.expect(cuerpo.evidence.length).to.be.at.most(cuerpo.results.length);",
                   "    if (!cuerpo.sufficientEvidence) {",
                   "        pm.expect(cuerpo.evidence).to.eql([]);",
                   "    }",
+                  "    const claveFragmento = (item) => `${item.documentId}|${item.chunkIndex}|${item.score}|${item.content}`;",
+                  "    const setResults = new Set(cuerpo.results.map(claveFragmento));",
+                  "    const contenidosVistos = new Set();",
+                  "    cuerpo.evidence.forEach(function (item) {",
+                  "        pm.expect(setResults.has(claveFragmento(item))).to.eql(true);",
+                  "        const normalizado = item.content.toLowerCase().trim().replace(/\\s+/g, \" \");",
+                  "        pm.expect(contenidosVistos.has(normalizado)).to.eql(false);",
+                  "        contenidosVistos.add(normalizado);",
+                  "        pm.expect(item.score).to.be.at.least(scoreMinimo);",
+                  "    });",
                   "});"
                 ]
               }
@@ -1516,6 +1887,7 @@
                   "const cuerpo = pm.response.json();",
                   "",
                   "pm.test(\"Usa k=20 por defecto y devuelve evidence coherente\", function () {",
+                  "    const scoreMinimo = Number(pm.variables.get(\"evidenciaScoreMinimo\") || \"0.84\");",
                   "    pm.expect(cuerpo.k).to.eql(20);",
                   "    pm.expect(cuerpo.results).to.be.an(\"array\");",
                   "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
@@ -1526,6 +1898,16 @@
                   "    if (!cuerpo.sufficientEvidence) {",
                   "        pm.expect(cuerpo.evidence).to.eql([]);",
                   "    }",
+                  "    const claveFragmento = (item) => `${item.documentId}|${item.chunkIndex}|${item.score}|${item.content}`;",
+                  "    const setResults = new Set(cuerpo.results.map(claveFragmento));",
+                  "    const contenidosVistos = new Set();",
+                  "    cuerpo.evidence.forEach(function (item) {",
+                  "        pm.expect(setResults.has(claveFragmento(item))).to.eql(true);",
+                  "        const normalizado = item.content.toLowerCase().trim().replace(/\\s+/g, \" \");",
+                  "        pm.expect(contenidosVistos.has(normalizado)).to.eql(false);",
+                  "        contenidosVistos.add(normalizado);",
+                  "        pm.expect(item.score).to.be.at.least(scoreMinimo);",
+                  "    });",
                   "});"
                 ]
               }
@@ -2090,7 +2472,10 @@
                   "",
                   "pm.test(\"Rechaza pregunta sin sentido sin evidencia\", function () {",
                   "    pm.expect(cuerpo.sufficientEvidence).to.eql(false);",
-                  "    pm.expect(cuerpo.reason).to.eql(\"pregunta_sin_sentido\");",
+                  "    pm.expect(cuerpo.reason).to.be.oneOf([",
+                  "        \"pregunta_sin_sentido\",",
+                  "        \"score_bajo_umbral\"",
+                  "    ]);",
                   "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
                   "    pm.expect(cuerpo.evidence).to.eql([]);",
                   "    pm.expect(cuerpo.evidenceCount).to.eql(0);",
@@ -2102,7 +2487,7 @@
             }
           ],
           "request": {
-            "description": "Envía texto sin sentido / teclas aporreadas (`k=20`). Con `EVIDENCIA_BACKEND=umbral` y `FILTRO_SIN_SENTIDO=true`, aunque algún fragmento cruce `UMBRAL_EVIDENCIA` responde **200** con `sufficientEvidence: false`, `reason: \"pregunta_sin_sentido\"` y `evidenceCount: 0`.",
+            "description": "Envía texto sin sentido / teclas aporreadas (`k=20`). Con `EVIDENCIA_BACKEND=umbral` y `FILTRO_SIN_SENTIDO=true`, los filtros solo corren si el mejor score supera `UMBRAL_EVIDENCIA`: si queda debajo responde `score_bajo_umbral` y si lo supera responde `pregunta_sin_sentido`. En ambos casos devuelve **200**, `sufficientEvidence: false` y `evidence` vacía.",
             "method": "POST",
             "header": [
               {
@@ -2504,6 +2889,67 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "UI",
+      "description": "Página HTML de prueba `GET /ui` (sin autenticación). El resultado esperado depende de la variable `uiHabilitada` del environment, que debe coincidir con `UI_HABILITADA` del `.env`.",
+      "item": [
+        {
+          "name": "GET /ui (200 o 404 según uiHabilitada)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const uiHabilitada = String(pm.variables.get(\"uiHabilitada\") || \"false\").toLowerCase() === \"true\";",
+                  "",
+                  "if (uiHabilitada) {",
+                  "    pm.test(\"Status 200 y Content-Type text/html (UI_HABILITADA=true)\", function () {",
+                  "        pm.response.to.have.status(200);",
+                  "        const contentType = (pm.response.headers.get(\"Content-Type\") || \"\").toLowerCase();",
+                  "        pm.expect(contentType).to.include(\"text/html\");",
+                  "    });",
+                  "",
+                  "    pm.test(\"Devuelve la página HTML de consulta\", function () {",
+                  "        pm.expect(pm.response.text()).to.include(\"/api/query\");",
+                  "    });",
+                  "} else {",
+                  "    pm.test(\"Status 404 (UI_HABILITADA=false)\", function () {",
+                  "        pm.response.to.have.status(404);",
+                  "    });",
+                  "",
+                  "    pm.test(\"Body con formato {error, mensaje} y error NOT_FOUND\", function () {",
+                  "        const cuerpo = pm.response.json();",
+                  "        pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "        pm.expect(cuerpo.error).to.eql(\"NOT_FOUND\");",
+                  "        pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Verifica `GET /ui` sin autenticación: con `uiHabilitada=true` espera **200** `text/html`; con `uiHabilitada=false` espera **404 NOT_FOUND**.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ui",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ui"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "variable": [
@@ -2524,8 +2970,20 @@
       "value": ""
     },
     {
+      "key": "documentIdMd",
+      "value": ""
+    },
+    {
       "key": "repoSync",
       "value": "owner/nombre"
+    },
+    {
+      "key": "evidenciaScoreMinimo",
+      "value": "0.84"
+    },
+    {
+      "key": "uiHabilitada",
+      "value": "false"
     }
   ]
 }

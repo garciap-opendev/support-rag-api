@@ -46,7 +46,7 @@ Endpoint público (sin autenticación). Ejecuta `SELECT 1` contra PostgreSQL y d
 
 Página HTML simple para probar `POST /api/query` desde el navegador sin Postman (excluida del esquema OpenAPI).
 
-- **Deshabilitada por defecto:** con `UI_HABILITADA=false`, responde `404 NOT_FOUND`. No habilitarla en producción.
+- **Deshabilitada por defecto:** con `UI_HABILITADA=false`, responde `404 NOT_FOUND`. Con `UI_HABILITADA=true`, responde `200 OK` con `Content-Type: text/html; charset=utf-8` sin requerir token para cargar el HTML. No habilitarla en producción.
 - **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`.
 - **Uso:** pegá un token generado como en [Generar un token de prueba](../README.md#generar-un-token-de-prueba), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta.
 - **Qué muestra:** un aviso de **Evidencia suficiente** o **Falta evidencia**, el mejor score contra el umbral, el motivo legible, la sección de evidencia seleccionada (`evidence`, lo que recibe el LLM, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), el tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (PDF) o sección (`.md` y repos de GitHub), marcando con **En evidencia** las que entraron a `evidence`.
@@ -144,7 +144,7 @@ curl.exe -si -X PUT -H "Authorization: Bearer $TOKEN" -F "file=@postman/archivos
 }
 ```
 
-- **Errores posibles:** `404 DOCUMENT_NOT_FOUND` (no existe o es de otro cliente, sin revelarlo), `409 DUPLICATE_DOCUMENT` (el contenido ya está indexado en otro upload del mismo cliente), y las mismas validaciones de token, cliente, UUID (`422`) y archivo (`400`/`413`/`500`) que `POST /api/documents`.
+- **Errores posibles:** `404 DOCUMENT_NOT_FOUND` (no existe o es de otro cliente, sin revelarlo), `409 DUPLICATE_DOCUMENT` (el contenido ya está indexado en otro upload del mismo cliente), `400 BAD_REQUEST` si se omite el campo `file` (`"Debe adjuntar un archivo .pdf o .md."`), y las mismas validaciones de token (`401`), cliente (`400 UNKNOWN_CLIENT`), UUID (`422`) y archivo (`400`/`413`/`500`) que `POST /api/documents`.
 
 ### `DELETE /api/documents/{id}`
 
@@ -268,25 +268,54 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
 }
 ```
 
-- `sufficientEvidence` (`bool`): decisión del evaluador (`EVIDENCIA_BACKEND`).
+**Campos de la respuesta:**
+
+- `question` (`string`): pregunta normalizada (`strip()`).
+- `k` (`int`): cantidad máxima de candidatos solicitada (`1..20`, default `20`).
+- `repos` (`list[str] | null`): lista de repositorios filtrados con sus nombres exactos configurados, o `null` si buscó en toda la documentación del cliente.
+- `sufficientEvidence` (`bool`): decisión final del evaluador (`EVIDENCIA_BACKEND`) tras aplicar los filtros deterministas activos.
 - `bestScore` (`float | null`): mayor `score` redondeado a 4 decimales (`null` sin resultados). La comparación contra `threshold` usa el valor sin redondear, por lo que en el borde `bestScore` redondeado puede mostrarse igual al umbral aun con `sufficientEvidence: false`.
 - `threshold` (`float | null`): `UMBRAL_EVIDENCIA` (`0.865` por defecto), o `null` si `EVIDENCIA_BACKEND=desactivado`.
-- `reason` y `message`:
-  - `"score_suficiente"` / `"evaluacion_desactivada"` → `"Se encontró evidencia suficiente en la documentación."`
-  - `"score_bajo_umbral"` / `"sin_coincidencia_lexica"` → `"No se encontró evidencia suficiente en la documentación para responder la pregunta."`
-  - `"pregunta_sin_sentido"` → `"La pregunta no tiene texto reconocible para buscar en la documentación."`
-  - `"sin_resultados"` → `"No hay documentos indexados para responder la pregunta."`
-- `results` (`resultsCount`): todos los candidatos recuperados ordenados de mayor a menor `score` (también cuando falta evidencia).
-- `evidence` (`evidenceCount`): subconjunto filtrado de `results` listo para un futuro paso de generación de respuestas (ver reglas de filtrado en [busqueda-y-evidencia.md](busqueda-y-evidencia.md#selección-de-evidencia)). Si `sufficientEvidence` es `false`, `evidence` siempre es `[]` y `evidenceCount` es `0`.
-- Si el cliente no tiene documentos indexados responde `200 OK` con `sufficientEvidence: false`, `bestScore: null`, `reason: "sin_resultados"`, `resultsCount: 0`, `results: []`, `evidenceCount: 0`, `evidence: []`.
+- `reason` (`string`) y `message` (`string`): motivo de la decisión y texto para mostrar (ver tabla siguiente).
+- `resultsCount` (`int`) y `results` (`list`): todos los candidatos recuperados ordenados de mayor a menor `score` (también cuando falta evidencia).
+- `evidenceCount` (`int`) y `evidence` (`list`): subconjunto filtrado de `results` listo para el paso de generación de respuestas (ver reglas de filtrado en [busqueda-y-evidencia.md](busqueda-y-evidencia.md#selección-de-evidencia)). Si `sufficientEvidence` es `false`, `evidence` siempre es `[]` y `evidenceCount` es `0`.
+
+**Campos de cada fragmento en `results` y `evidence`:**
+
+| Campo | Tipo | Detalle |
+| --- | --- | --- |
+| `content` | `string` | Texto del fragmento recuperado. |
+| `score` | `float` | Similitud coseno (`1 - distancia`), redondeada a 4 decimales. |
+| `documentId` | `UUID` | Identificador del documento origen. |
+| `filename` | `string` | Nombre del archivo. |
+| `source` | `string` | `"upload"` o `"github"`. |
+| `repo` | `string \| null` | `owner/nombre` en documentos de GitHub (`null` en uploads). |
+| `path` | `string \| null` | Ruta dentro del repositorio en documentos de GitHub (`null` en uploads). |
+| `page` | `int \| null` | Número de página en PDF o número de sección `##` en `.md` (desde `1`). |
+| `chunkIndex` | `int` | Índice secuencial del fragmento dentro del documento (desde `0`). |
+
+**Tabla de motivos (`reason`):**
+
+| `reason` | `sufficientEvidence` | `message` | Cuándo pasa |
+| --- | :---: | --- | --- |
+| `score_suficiente` | `true` | `"Se encontró evidencia suficiente en la documentación."` | `EVIDENCIA_BACKEND=umbral`, `bestScore >= threshold` y pasa los filtros activos. |
+| `evaluacion_desactivada` | `true` | `"Se encontró evidencia suficiente en la documentación."` | `EVIDENCIA_BACKEND=desactivado` y hay al menos un fragmento recuperado. |
+| `score_bajo_umbral` | `false` | `"No se encontró evidencia suficiente en la documentación para responder la pregunta."` | `EVIDENCIA_BACKEND=umbral` y `bestScore < threshold` (los filtros deterministas no se ejecutan). |
+| `pregunta_sin_sentido` | `false` | `"La pregunta no tiene texto reconocible para buscar en la documentación."` | `bestScore >= threshold`, pero `FILTRO_SIN_SENTIDO=true` detecta texto sin palabras/códigos reconocibles o exceso de tokens basura. |
+| `sin_coincidencia_lexica` | `false` | `"No se encontró evidencia suficiente en la documentación para responder la pregunta."` | `bestScore >= threshold`, pero `FILTRO_LEXICO=true` no encuentra términos en común entre la pregunta y los fragmentos candidatos (`score >= EVIDENCIA_SCORE_MINIMO`). |
+| `sin_resultados` | `false` | `"No hay documentos indexados para responder la pregunta."` | El cliente (o el filtro `repos`) no tiene fragmentos indexados (`bestScore: null`, `results: []`, `evidence: []`). |
 
 #### Errores posibles
 
-- `401` `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`
-- `400` `UNKNOWN_CLIENT`, `QUERY_TOO_LONG`, `UNKNOWN_REPO` (alguno de los repos de `repos` no está configurado o está inactivo para el cliente, sin revelar nombres)
-- `422` `VALIDATION_ERROR`
-- `405` `METHOD_NOT_ALLOWED` (por ejemplo `GET /api/query`)
-- `500` `INTERNAL_ERROR`
+| Status | Código | Cuándo pasa |
+| --- | --- | --- |
+| `401` | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | Falta el Bearer token, es inválido o está vencido. |
+| `400` | `UNKNOWN_CLIENT` | El `clienteId` del token no existe o está inactivo. |
+| `400` | `QUERY_TOO_LONG` | `question` (tras `strip()`) supera `MAX_QUERY_CHARS`. |
+| `400` | `UNKNOWN_REPO` | Alguno de los repos de `repos` no está configurado o está inactivo para el cliente (sin revelar nombres). |
+| `422` | `VALIDATION_ERROR` | `question` vacía, `k` fuera de `1..20` o no entero estricto, `repos` vacío o > 10 elementos, o campos extra. |
+| `405` | `METHOD_NOT_ALLOWED` | Método HTTP distinto de `POST` (por ejemplo `GET /api/query`). |
+| `500` | `INTERNAL_ERROR` | Error inesperado del servidor; el detalle va solo al log. |
 
 #### Log de consulta
 

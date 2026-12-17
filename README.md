@@ -10,12 +10,12 @@ Hoy la API **no redacta respuestas**: devuelve fuentes con su puntaje de similit
 
 ## Estado del proyecto
 
-El proyecto se construye en tres etapas; hoy la API llega hasta la selección de evidencia.
+El proyecto se construye en tres etapas; hoy la API completa la consulta con selección de evidencia.
 
 | Etapa | Qué agrega | Estado |
 | --- | --- | --- |
 | MVP1: ingesta | Subir PDF/MD, fragmentar, vectorizar, guardar | ✅ Hecho |
-| MVP2: consulta y evidencia | Búsqueda, sync de repos, evidencia suficiente, selección de evidencia, borrador con referencias | 🟡 En curso |
+| MVP2: consulta y evidencia | Búsqueda, sync de repos, evidencia suficiente, selección de evidencia, borrador con referencias | ✅ Hecho |
 | MVP3: respuesta final | Un LLM revisa el borrador y redacta la respuesta con citas | ⏳ Pendiente |
 
 ## Cómo funciona
@@ -45,7 +45,7 @@ flowchart LR
     end
 
     classDef pendiente stroke-dasharray: 5 5,color:#888
-    class BR,LLM,R pendiente
+    class LLM,R pendiente
 ```
 
 Los pasos con borde punteado todavía no están implementados.
