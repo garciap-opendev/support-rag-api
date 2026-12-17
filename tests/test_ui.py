@@ -156,7 +156,7 @@ def test_ui_no_aparece_en_openapi(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_ui_formatear_origen_muestra_pagina_para_pdf_de_repos(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """En resultados de repos (source === 'github'), /ui muestra 'página' para .pdf y 'sección' para .md."""
+    """En resultados de repos (GitHub o GitLab), /ui muestra 'página' para .pdf y 'sección' para .md."""
     monkeypatch.setattr(settings, "ui_habilitada", True)
 
     respuesta = _cliente_sin_lifespan().get("/ui")
@@ -164,7 +164,7 @@ def test_ui_formatear_origen_muestra_pagina_para_pdf_de_repos(
     assert respuesta.status_code == 200
     html = respuesta.text
 
-    inicio = html.index('if (item.source === "github")')
+    inicio = html.index('if (item.source && item.source !== "upload")')
     llave_inicio = html.index("{", inicio)
     profundidad = 0
     fin = llave_inicio

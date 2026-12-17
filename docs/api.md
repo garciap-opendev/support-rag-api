@@ -49,7 +49,7 @@ Página HTML simple para probar `POST /api/query` desde el navegador sin Postman
 - **Deshabilitada por defecto:** con `UI_HABILITADA=false`, responde `404 NOT_FOUND`. Con `UI_HABILITADA=true`, responde `200 OK` con `Content-Type: text/html; charset=utf-8` sin requerir token para cargar el HTML. No habilitarla en producción.
 - **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`.
 - **Uso:** pegá un token generado como en [Generar un token de prueba](../README.md#generar-un-token-de-prueba), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta.
-- **Qué muestra:** un aviso de **Evidencia suficiente** o **Falta evidencia**, el mejor score contra el umbral, el motivo legible, la sección de evidencia seleccionada (`evidence`, lo que recibe el LLM, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), el tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (`.pdf`, tanto en uploads como en repos de GitHub) o sección (`.md`), marcando con **En evidencia** las que entraron a `evidence`.
+- **Qué muestra:** un aviso de **Evidencia suficiente** o **Falta evidencia**, el mejor score contra el umbral, el motivo legible, la sección de evidencia seleccionada (`evidence`, lo que recibe el LLM, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), el tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (`.pdf`, tanto en uploads como en repos de GitHub o GitLab) o sección (`.md`), marcando con **En evidencia** las que entraron a `evidence`.
 
 ## Documentos
 
@@ -112,7 +112,7 @@ curl.exe -s -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/document
 ]
 ```
 
-En documentos sincronizados desde GitHub, `source` vale `"github"` y `repo`, `path` y `commitSha` vienen poblados.
+En documentos sincronizados desde GitHub o GitLab, `source` vale `"github"` o `"gitlab"` y `repo`, `path` y `commitSha` vienen poblados.
 
 ### `PUT /api/documents/{id}`
 
@@ -210,7 +210,7 @@ Busca los fragmentos más similares en los documentos del cliente autenticado, d
 
 - `question` *(obligatorio, string)*: se recorta con `strip()`. Vacío o tipo inválido → `422 VALIDATION_ERROR`. Largo mayor a `MAX_QUERY_CHARS` (`1000` por defecto) → `400 QUERY_TOO_LONG`.
 - `k` *(opcional, entero estricto `1..20`, default `20`)*: cantidad máxima de fragmentos candidatos a recuperar. Fuera de rango, decimal, string o booleano → `422 VALIDATION_ERROR`.
-- `repos` *(opcional, `list[str] | null`, entre `1` y `10` elementos)*: si se omite o es `null`, busca en toda la documentación del cliente (uploads y repos); si se envía una lista, restringe la búsqueda únicamente a esos repositorios de GitHub (**excluye uploads**) y devuelve los nombres exactos configurados en `REPOS_POR_CLIENTE`.
+- `repos` *(opcional, `list[str] | null`, entre `1` y `10` elementos)*: si se omite o es `null`, busca en toda la documentación del cliente (uploads y repos); si se envía una lista, restringe la búsqueda únicamente a esos repositorios de GitHub o GitLab (**excluye uploads**) y devuelve los nombres exactos configurados en `REPOS_POR_CLIENTE`.
 - Campos extra en el body → `422 VALIDATION_ERROR` (`extra="forbid"`).
 
 Ejemplo en PowerShell (UTF-8 sin BOM para preservar tildes) y variante filtrando por repositorio:
@@ -294,10 +294,10 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
 | `score` | `float` | Similitud coseno (`1 - distancia`), redondeada a 4 decimales. |
 | `documentId` | `UUID` | Identificador del documento origen. |
 | `filename` | `string` | Nombre del archivo. |
-| `source` | `string` | `"upload"` o `"github"`. |
-| `repo` | `string \| null` | `owner/nombre` en documentos de GitHub (`null` en uploads). |
-| `path` | `string \| null` | Ruta dentro del repositorio en documentos de GitHub (`null` en uploads). |
-| `page` | `int \| null` | Número de página en `.pdf` o número de sección `##` en `.md` (desde `1`), tanto en uploads manuales como en resultados de repositorios (`source: "github"`). |
+| `source` | `string` | `"upload"`, `"github"` o `"gitlab"`. |
+| `repo` | `string \| null` | `owner/nombre` (GitHub) o `grupo/.../proyecto` (GitLab) en documentos de repositorios (`null` en uploads). |
+| `path` | `string \| null` | Ruta dentro del repositorio en documentos de GitHub o GitLab (`null` en uploads). |
+| `page` | `int \| null` | Número de página en `.pdf` o número de sección `##` en `.md` (desde `1`), tanto en uploads manuales como en resultados de repositorios (`source: "github"` o `"gitlab"`). |
 | `chunkIndex` | `int` | Índice secuencial del fragmento dentro del documento (desde `0`). |
 | `chunkId` | `UUID` | Identificador único del fragmento en la base para leerlo después por id sin reenviar el contenido. |
 
@@ -371,7 +371,7 @@ Errores posibles: `401` (`TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`), `
 
 ### `POST /api/repos/sync`
 
-Dispara manualmente la sincronización de un repositorio configurado y activo del cliente autenticado, reutilizando el modelo de embeddings precargado en la API. La rama y la carpeta salen siempre de `REPOS_POR_CLIENTE` (no se aceptan en el body). Ver el detalle de modos y concurrencia en [sync-github.md](sync-github.md).
+Dispara manualmente la sincronización de un repositorio configurado y activo del cliente autenticado, reutilizando el modelo de embeddings precargado en la API. El proveedor, la URL opcional, la rama y la carpeta salen siempre de `REPOS_POR_CLIENTE` (no se aceptan en el body). Ver el detalle de modos y concurrencia en [sync-repos.md](sync-repos.md).
 
 #### Request
 
@@ -414,7 +414,7 @@ Si hubo errores puntuales en archivos individuales, igualmente responde `200 OK`
 | `400` | `UNKNOWN_CLIENT` | El `clienteId` del token no existe o está inactivo. |
 | `404` | `REPO_NOT_FOUND` | El repo no está configurado o está inactivo para el cliente (sin revelar si existe para otro). |
 | `409` | `SYNC_IN_PROGRESS` | Ya hay otra sincronización en curso para ese cliente y repositorio. |
-| `502` | `GITHUB_UNAVAILABLE` | Error de comunicación con GitHub (401/403/404/429/5xx, timeout o red); nunca expone `GITHUB_TOKEN`. |
+| `502` | `GITHUB_UNAVAILABLE` | Error de comunicación con GitHub o GitLab (401/403/404/429/5xx, timeout o red); nunca expone `GITHUB_TOKEN` ni `GITLAB_TOKEN`. |
 | `422` | `VALIDATION_ERROR` | `repo` faltante, vacío, tipo inválido o campos extra. |
 | `500` | `INTERNAL_ERROR` | Error inesperado del servidor; el detalle va solo al log. |
 
@@ -462,7 +462,7 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 | `FILE_TOO_LARGE` | 413 | El archivo supera `MAX_UPLOAD_MB`. |
 | `VALIDATION_ERROR` | 422 | Error de validación de FastAPI/Pydantic; el mensaje indica qué campo falló. |
 | `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
-| `GITHUB_UNAVAILABLE` | 502 | `POST /api/repos/sync`: fallo al consultar la API de GitHub. |
+| `GITHUB_UNAVAILABLE` | 502 | `POST /api/repos/sync`: fallo al consultar la API de GitHub o GitLab. |
 
 ## Clientes
 

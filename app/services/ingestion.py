@@ -486,14 +486,15 @@ def _buscar_doc_repo(
     repo: str,
     path: str,
     *,
+    source: str = "github",
     bloquear: bool = False,
 ) -> Document | None:
-    """Busca un documento de GitHub por su identidad `(client_id, repo, path)`."""
+    """Busca un documento de repositorio por su identidad `(client_id, source, repo, path)`."""
     stmt = select(Document).where(
         Document.client_id == client_id,
         Document.repo == repo,
         Document.path == path,
-        Document.source == "github",
+        Document.source == source,
     )
     if bloquear:
         stmt = stmt.with_for_update().execution_options(populate_existing=True)
@@ -507,12 +508,13 @@ def ingest_repo_document(
     path: str,
     commit_sha: str,
     file_bytes: bytes,
+    source: str = "github",
 ) -> ResultadoIngestaRepo:
-    """Ingesta o reemplaza un archivo `.md` o `.pdf` proveniente de un repositorio de GitHub.
+    """Ingesta o reemplaza un archivo `.md` o `.pdf` proveniente de un repositorio Git.
 
-    La identidad del documento es `(client_id, repo, path)` con `source = 'github'`,
-    no el hash del contenido (el mismo contenido puede coexistir con uploads o en otros
-    repos/paths).
+    La identidad del documento es `(client_id, repo, path)` con `source` igual al proveedor
+    (`'github'`, `'gitlab'`, etc.), no el hash del contenido (el mismo contenido puede coexistir
+    con uploads o en otros repos/paths).
 
     - Si no existe: procesa texto/chunks/embeddings, crea el documento y sus chunks
       → `accion="creado"`. Ante una carrera en `uq_documents_client_repo_path`, hace
@@ -525,6 +527,9 @@ def ingest_repo_document(
     """
     repo_normalizado = _validar_campo_repo(repo, "repo")
     commit_sha_normalizado = _validar_campo_repo(commit_sha, "commit_sha")
+    source_normalizado = _validar_campo_repo(source, "source").lower()
+    if source_normalizado == "upload":
+        raise ValueError("El campo 'source' de un repositorio no puede ser 'upload'.")
     path_normalizado = normalizar_path_repo(path)
     filename = path_normalizado.rsplit("/", 1)[-1]
     file_hash = hashlib.sha256(file_bytes).hexdigest()
@@ -536,6 +541,7 @@ def ingest_repo_document(
         path=path_normalizado,
         filename=filename,
         commit_sha=commit_sha_normalizado,
+        source=source_normalizado,
         file_bytes=file_bytes,
         file_hash=file_hash,
         puede_reintentar=True,
@@ -551,6 +557,7 @@ def _ingestar_doc_repo(
     path: str,
     filename: str,
     commit_sha: str,
+    source: str,
     file_bytes: bytes,
     file_hash: str,
     puede_reintentar: bool,
@@ -558,7 +565,7 @@ def _ingestar_doc_repo(
 ) -> ResultadoIngestaRepo:
     """Implementación interna con reintento único ante carrera en la creación."""
     try:
-        existing = _buscar_doc_repo(db, client_id, repo, path)
+        existing = _buscar_doc_repo(db, client_id, repo, path, source=source)
     except SQLAlchemyError as exc:
         db.rollback()
         raise IngestionError(
@@ -573,7 +580,7 @@ def _ingestar_doc_repo(
                 filename=filename,
                 file_hash=file_hash,
                 content=contenido.full_content,
-                source="github",
+                source=source,
                 repo=repo,
                 path=path,
                 commit_sha=commit_sha,
@@ -596,6 +603,7 @@ def _ingestar_doc_repo(
                     path=path,
                     filename=filename,
                     commit_sha=commit_sha,
+                    source=source,
                     file_bytes=file_bytes,
                     file_hash=file_hash,
                     puede_reintentar=False,
@@ -603,9 +611,9 @@ def _ingestar_doc_repo(
                 )
             if _es_violacion_indice(exc, "uq_documents_client_hash"):
                 raise IngestionError(
-                    "La base tiene la restricción vieja UNIQUE (client_id, file_hash) de "
-                    "antes de M2-03, que impide guardar documentos de GitHub con contenido "
-                    "repetido. Hay que recrear la base (ver docs/base-de-datos.md)."
+                    "La base tiene la restricción vieja UNIQUE (client_id, file_hash), que "
+                    "impide guardar documentos de repositorios con contenido repetido. "
+                    "Hay que recrear la base (ver docs/base-de-datos.md)."
                 ) from exc
             raise IngestionError(
                 "Error al guardar el documento del repositorio y sus fragmentos en la base de datos."
@@ -655,7 +663,7 @@ def _ingestar_doc_repo(
     contenido = contenido_previo or _procesar_archivo(filename, file_bytes)
 
     try:
-        doc = _buscar_doc_repo(db, client_id, repo, path, bloquear=True)
+        doc = _buscar_doc_repo(db, client_id, repo, path, source=source, bloquear=True)
         if doc is None:
             db.rollback()
             if puede_reintentar:
@@ -666,6 +674,7 @@ def _ingestar_doc_repo(
                     path=path,
                     filename=filename,
                     commit_sha=commit_sha,
+                    source=source,
                     file_bytes=file_bytes,
                     file_hash=file_hash,
                     puede_reintentar=False,

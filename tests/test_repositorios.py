@@ -9,8 +9,9 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 import pytest
 
-from app.config import RepoConfig, Settings, settings
+from app.config import PROVEEDORES_GIT_SOPORTADOS, RepoConfig, Settings, settings
 from app.models import Cliente
+from app.services.github_sync import PROVEEDORES_GIT
 from app.services.repositorios import (
     EstadoRepo,
     RepoDesconocidoError,
@@ -207,6 +208,148 @@ def test_config_json_que_no_es_objeto_falla(monkeypatch: pytest.MonkeyPatch) -> 
 
     with pytest.raises(ValidationError, match="objeto JSON"):
         Settings(_env_file=None)
+
+
+def test_config_proveedores_soportados_coincide_con_registro() -> None:
+    """PROVEEDORES_GIT_SOPORTADOS en config.py coincide exactamente con las claves de PROVEEDORES_GIT."""
+    assert PROVEEDORES_GIT_SOPORTADOS == set(PROVEEDORES_GIT.keys())
+
+
+def test_config_proveedor_default_es_github_y_url_es_none() -> None:
+    """Sin indicar proveedor ni url, RepoConfig usa github y url=None."""
+    cfg = RepoConfig(repo="owner/nombre")
+    assert cfg.proveedor == "github"
+    assert cfg.url is None
+
+
+def test_config_proveedor_desconocido_falla_con_mensaje_claro() -> None:
+    """Un proveedor fuera de PROVEEDORES_GIT_SOPORTADOS da un error claro al arrancar."""
+    with pytest.raises(ValidationError) as exc_info:
+        _crear_settings(
+            repos_por_cliente={
+                "omint": [{"repo": "owner/nombre", "proveedor": "bitbucket"}]
+            }
+        )
+
+    texto = str(exc_info.value)
+    assert "bitbucket" in texto
+    assert "github" in texto
+    assert "gitlab" in texto
+
+
+@pytest.mark.parametrize(
+    "url_invalida",
+    [
+        "http://gitlab.miempresa.com/api/v4",
+        "ftp://gitlab.miempresa.com/api/v4",
+        "gitlab.miempresa.com/api/v4",
+        "https://",
+        "",
+        "   ",
+        "https://gitlab.miempresa.com /api/v4",
+    ],
+)
+def test_config_url_no_https_es_rechazada(url_invalida: str) -> None:
+    """RepoConfig.url rechaza cualquier URL que no empiece con https://."""
+    with pytest.raises(ValidationError, match="https://"):
+        RepoConfig(repo="grupo/docs", proveedor="gitlab", url=url_invalida)
+
+
+def test_config_url_https_valida_se_normaliza() -> None:
+    """RepoConfig.url con https:// se acepta y quita la barra final."""
+    cfg = RepoConfig(
+        repo="grupo/subgrupo/docs",
+        proveedor="  GitLab  ",
+        url="  https://gitlab.miempresa.com/api/v4/  ",
+    )
+    assert cfg.proveedor == "gitlab"
+    assert cfg.url == "https://gitlab.miempresa.com/api/v4"
+
+
+def test_config_slug_github_tres_segmentos_rechazado() -> None:
+    """En GitHub los slugs con 3 segmentos siguen rechazándose."""
+    with pytest.raises(ValidationError, match="owner/nombre"):
+        RepoConfig(repo="org/sub/docs", proveedor="github")
+
+
+@pytest.mark.parametrize(
+    "slug_valido",
+    [
+        "grupo/proyecto",
+        "grupo/subgrupo/proyecto",
+        "org/area/sub-area/docs_v1.2",
+        "grupo/a..b",
+    ],
+)
+def test_config_slug_gitlab_con_subgrupos_aceptado(slug_valido: str) -> None:
+    """En GitLab se aceptan 2 o más segmentos válidos separados por '/'."""
+    cfg = RepoConfig(repo=f"  {slug_valido}  ", proveedor="gitlab")
+    assert cfg.repo == slug_valido
+
+
+@pytest.mark.parametrize(
+    "slug_invalido",
+    [
+        "solo-un-segmento",
+        "",
+        "   ",
+        "/grupo/proyecto",
+        "grupo/proyecto/",
+        "grupo//proyecto",
+        "grupo/./proyecto",
+        "grupo/../proyecto",
+        "./proyecto",
+        "../proyecto",
+        "grupo/con espacio",
+        "grupo/subgrupo/con@simbolo",
+    ],
+)
+def test_config_slug_gitlab_invalido_rechazado(slug_invalido: str) -> None:
+    """En GitLab se rechazan slugs con menos de 2 segmentos, vacíos, '.', '..' o caracteres inválidos."""
+    with pytest.raises(ValidationError):
+        RepoConfig(repo=slug_invalido, proveedor="gitlab")
+
+
+def test_config_repo_repetido_entre_proveedores_mismo_cliente_rechazado() -> None:
+    """Un mismo cliente no puede repetir el nombre del repo entre GitHub y GitLab (sin mayúsculas)."""
+    with pytest.raises(ValidationError) as exc_info:
+        _crear_settings(
+            repos_por_cliente={
+                "omint": [
+                    {"repo": "Org/Manuales", "proveedor": "github"},
+                    {"repo": "org/manuales", "proveedor": "gitlab"},
+                ]
+            }
+        )
+
+    texto = str(exc_info.value)
+    assert "omint" in texto
+    assert "org/manuales" in texto
+    assert "github" in texto
+    assert "gitlab" in texto
+
+
+def test_config_settings_gitlab_defaults_y_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings expone defaults de GitLab y lee GITLAB_TOKEN / GITLAB_API_URL sin filtrar el token."""
+    monkeypatch.setenv("DATABASE_URL", _DATABASE_URL_TEST)
+    monkeypatch.setenv("JWT_SECRET", _SECRETO_TEST)
+    monkeypatch.delenv("GITLAB_TOKEN", raising=False)
+    monkeypatch.delenv("GITLAB_API_URL", raising=False)
+    monkeypatch.delenv("GITLAB_TIMEOUT_SEGUNDOS", raising=False)
+
+    cfg_default = Settings(_env_file=None)
+    assert cfg_default.gitlab_token is None
+    assert cfg_default.gitlab_api_url == "https://gitlab.com/api/v4"
+    assert cfg_default.gitlab_timeout_segundos == cfg_default.github_timeout_segundos
+
+    token_secreto = "glpat-secreto-test-config-12345"
+    monkeypatch.setenv("GITLAB_TOKEN", token_secreto)
+    monkeypatch.setenv("GITLAB_API_URL", "https://gitlab.ejemplo.com/api/v4")
+    cfg_custom = Settings(_env_file=None)
+    assert cfg_custom.gitlab_token is not None
+    assert cfg_custom.gitlab_token.get_secret_value() == token_secreto
+    assert token_secreto not in repr(cfg_custom.gitlab_token)
+    assert cfg_custom.gitlab_api_url == "https://gitlab.ejemplo.com/api/v4"
 
 
 # --- Servicio (app/services/repositorios.py) ---------------------------------------------

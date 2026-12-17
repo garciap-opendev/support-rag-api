@@ -1,7 +1,7 @@
-"""Sync programado de los repos de GitHub configurados en `REPOS_POR_CLIENTE`.
+"""Sync programado de los repos de GitHub o GitLab configurados en `REPOS_POR_CLIENTE`.
 
 Un hilo de fondo corre cada `SYNC_INTERVALO_MINUTOS` una ronda que llama a
-`sincronizar_repo` (M2-17) para cada repo activo de cada cliente activo. Las rondas
+`sincronizar_repo` para cada repo activo de cada cliente activo. Las rondas
 son secuenciales y nunca se superponen. El advisory lock de `sincronizar_repo`
 evita choques con el sync manual (`POST /api/repos/sync`) o con otros procesos:
 el que llega segundo recibe `SyncEnCursoError` y se saltea.
@@ -19,9 +19,10 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import SessionLocal
 from app.services.github_sync import (
-    GitHubError,
+    ProveedorGitError,
     ResumenSync,
     SyncEnCursoError,
+    nombre_visible_proveedor,
     sincronizar_repo,
 )
 from app.services.repositorios import clientes_configurados_activos
@@ -30,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 NOMBRE_HILO = "sync-programado"
 
-FuncionSync = Callable[[Session, str, str, str, str | None], ResumenSync]
+FuncionSync = Callable[..., ResumenSync]
 FabricaSesiones = Callable[[], Session]
 
 
@@ -135,7 +136,13 @@ def sincronizar_todos(
             db = session_factory()
             try:
                 resultado = sincronizar(
-                    db, cliente_id, repo_cfg.repo, repo_cfg.rama, repo_cfg.carpeta
+                    db,
+                    cliente_id,
+                    repo_cfg.repo,
+                    repo_cfg.rama,
+                    repo_cfg.carpeta,
+                    proveedor=repo_cfg.proveedor,
+                    url=repo_cfg.url,
                 )
             except SyncEnCursoError:
                 resumen.en_curso += 1
@@ -144,10 +151,11 @@ def sincronizar_todos(
                     cliente_id,
                     repo_cfg.repo,
                 )
-            except GitHubError as exc:
+            except ProveedorGitError as exc:
                 resumen.errores += 1
                 logger.warning(
-                    "Sync programado: error de GitHub clienteId=%s repo=%s: %s",
+                    "Sync programado: error de %s clienteId=%s repo=%s: %s",
+                    nombre_visible_proveedor(repo_cfg.proveedor),
                     cliente_id,
                     repo_cfg.repo,
                     exc,

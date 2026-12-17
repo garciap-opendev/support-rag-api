@@ -16,6 +16,7 @@ from app.main import app
 from app.services.github_sync import (
     ErrorArchivo,
     GitHubError,
+    GitLabError,
     ModoSync,
     ResumenSync,
     SyncEnCursoError,
@@ -122,7 +123,13 @@ def test_sync_200_mapea_resumen_camel_case_en_los_tres_modos(
     }
     mock_obtener.assert_called_once_with("omint", "Andony0103/rag-docs")
     mock_sync.assert_called_once_with(
-        db_falsa, "omint", "Andony0103/rag-docs", "develop", carpeta
+        db_falsa,
+        "omint",
+        "Andony0103/rag-docs",
+        "develop",
+        carpeta,
+        proveedor="github",
+        url=None,
     )
 
 
@@ -153,7 +160,13 @@ def test_sync_usa_repo_rama_y_carpeta_de_config_aunque_body_tenga_otras_mayuscul
     assert respuesta.json()["branch"] == "release"
     assert respuesta.json()["folder"] == "docs/omint"
     mock_sync.assert_called_once_with(
-        db_falsa, "omint", "Andony0103/Rag-Docs", "release", "docs/omint"
+        db_falsa,
+        "omint",
+        "Andony0103/Rag-Docs",
+        "release",
+        "docs/omint",
+        proveedor="github",
+        url=None,
     )
 
 
@@ -538,3 +551,74 @@ def test_sync_log_404_sanitiza_repo_del_body_en_una_sola_linea(
     assert "Sync manual clienteId=omint " in linea
     assert "status=404 modo=- duracion_ms=" in linea
     assert jwt_crudo not in caplog.text
+
+
+def test_sync_gitlab_200_reenvia_proveedor_y_url_personalizada(
+    client: TestClient,
+    db_falsa: MagicMock,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /api/repos/sync reenvía proveedor='gitlab' y url personalizada a sincronizar_repo."""
+    repo_cfg = RepoConfig(
+        repo="grupo/subgrupo/manuales",
+        rama="main",
+        carpeta="docs",
+        proveedor="gitlab",
+        url="https://gitlab.miempresa.com/api/v4",
+    )
+    monkeypatch.setattr(settings, "repos_por_cliente", {"omint": [repo_cfg]})
+    mock_sync = MagicMock(
+        return_value=_resumen(repo=repo_cfg.repo, rama="main", modo="completo")
+    )
+    monkeypatch.setattr("app.api.repos.sincronizar_repo", mock_sync)
+
+    respuesta = client.post(
+        "/api/repos/sync",
+        headers=auth_headers("omint"),
+        json={"repo": "GRUPO/Subgrupo/Manuales"},
+    )
+
+    assert respuesta.status_code == 200
+    assert respuesta.json()["repo"] == "grupo/subgrupo/manuales"
+    mock_sync.assert_called_once_with(
+        db_falsa,
+        "omint",
+        "grupo/subgrupo/manuales",
+        "main",
+        "docs",
+        proveedor="gitlab",
+        url="https://gitlab.miempresa.com/api/v4",
+    )
+
+
+def test_sync_502_gitlab_error_sin_exponer_token(
+    client: TestClient,
+    auth_headers,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """GitLabError -> 502 GITHUB_UNAVAILABLE mencionando GitLab y sin exponer GITLAB_TOKEN."""
+    token_gitlab_falso = "glpat-token_super_secreto_no_filtrar_987654"
+    monkeypatch.setattr(settings, "gitlab_token", SecretStr(token_gitlab_falso))
+    repo_cfg = RepoConfig(repo="grupo/docs", rama="main", proveedor="gitlab")
+    monkeypatch.setattr(
+        "app.api.repos.obtener_repo_del_cliente", MagicMock(return_value=repo_cfg)
+    )
+    detalle = "GitLab respondió 401: autenticación inválida o sin permisos; verificá GITLAB_TOKEN."
+    monkeypatch.setattr(
+        "app.api.repos.sincronizar_repo",
+        MagicMock(side_effect=GitLabError(detalle)),
+    )
+
+    with caplog.at_level(logging.INFO, logger="app.api.repos"):
+        respuesta = client.post(
+            "/api/repos/sync",
+            headers=auth_headers("omint"),
+            json={"repo": "grupo/docs"},
+        )
+
+    cuerpo = _assert_error(respuesta, 502, "GITHUB_UNAVAILABLE")
+    assert cuerpo["mensaje"] == f"No se pudo sincronizar con GitLab: {detalle}"
+    assert token_gitlab_falso not in respuesta.text
+    assert token_gitlab_falso not in caplog.text

@@ -793,3 +793,32 @@ def test_ingest_repo_pdf_aplica_limpieza_de_encabezados_y_pies(
     chunk_rows = db_falsa.add_all.call_args.args[0]
     assert [c.page_number for c in chunk_rows] == [1, 2, 3, 4]
     assert all(pie not in c.content for c in chunk_rows)
+
+
+def test_ingest_repo_guarda_source_gitlab_y_rechaza_upload(db_falsa: MagicMock) -> None:
+    documentos = _configurar_db_para_insert(db_falsa)
+
+    resultado = ingest_repo_document(
+        db=db_falsa,
+        client_id="omint",
+        repo="grupo/subgrupo/docs",
+        path="docs/guia.md",
+        commit_sha=SHA_1,
+        file_bytes=MD_V1,
+        source="gitlab",
+    )
+
+    assert resultado.accion == "creado"
+    assert documentos[0].source == "gitlab"
+    assert documentos[0].repo == "grupo/subgrupo/docs"
+
+    with pytest.raises(ValueError, match="upload"):
+        ingest_repo_document(
+            db=db_falsa,
+            client_id="omint",
+            repo="grupo/docs",
+            path="docs/guia.md",
+            commit_sha=SHA_1,
+            file_bytes=MD_V1,
+            source="upload",
+        )

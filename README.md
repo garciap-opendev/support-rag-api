@@ -2,7 +2,7 @@
 
 ![Tests](https://github.com/garciap-opendev/support-rag-api/actions/workflows/tests.yml/badge.svg)
 
-`support-rag-api` es una API de recuperación documental multicliente para equipos de soporte. Para cada cliente indexa su documentación —archivos `.pdf` y `.md` subidos manualmente o sincronizados desde repositorios de GitHub— y la deja lista para búsquedas semánticas aisladas por cliente.
+`support-rag-api` es una API de recuperación documental multicliente para equipos de soporte. Para cada cliente indexa su documentación —archivos `.pdf` y `.md` subidos manualmente o sincronizados desde repositorios de GitHub o GitLab— y la deja lista para búsquedas semánticas aisladas por cliente.
 
 Ante una pregunta, la API devuelve los fragmentos más relevantes de esa documentación, evalúa si hay evidencia suficiente para responder o si conviene derivar la consulta a una persona, y entrega un subconjunto filtrado de evidencia listo para un futuro paso de generación de respuestas.
 
@@ -23,7 +23,7 @@ El proyecto se construye en tres etapas; hoy la API completa la consulta con sel
 ```mermaid
 flowchart LR
     subgraph ING["Ingesta (MVP1)"]
-        A["Archivo (.pdf / .md) o repo GitHub"] --> B["Extracción de texto"]
+        A["Archivo (.pdf / .md) o repo GitHub / GitLab"] --> B["Extracción de texto"]
         B --> C["Fragmentos (chunks)"]
         C --> D["Embeddings (384 dims)"]
         D --> E[("PostgreSQL + pgvector")]
@@ -119,7 +119,8 @@ Variables principales para arrancar. La lista completa con defaults y rangos est
 | `DATABASE_URL` | `postgresql+psycopg://postgres:postgres@db:5432/rag_db` | Conexión a PostgreSQL + `pgvector`. |
 | `JWT_SECRET` | *(obligatoria)* | Clave simétrica `HS256` (mínimo 32 caracteres/bytes). |
 | `GITHUB_TOKEN` | *(vacío)* | Token de solo lectura de GitHub (obligatorio para repos privados; sube el límite de 60 a 5000 pedidos/h). |
-| `REPOS_POR_CLIENTE` | `{}` | JSON en una línea que mapea cada `clienteId` a sus repos de GitHub. |
+| `GITLAB_TOKEN` | *(vacío)* | Token de solo lectura (`read_api`) de GitLab (obligatorio para repos privados). |
+| `REPOS_POR_CLIENTE` | `{}` | JSON en una línea que mapea cada `clienteId` a sus repos de GitHub o GitLab. |
 | `PRECARGAR_MODELO` | `true` | Carga el modelo al arrancar; poner en `false` para iterar más rápido con `--reload`. |
 | `UI_HABILITADA` | `false` | Habilita la página de prueba `GET /ui` (solo uso local/demo). |
 
@@ -136,7 +137,7 @@ Detalle de requests, respuestas, errores y logs en [docs/api.md](docs/api.md).
 | `PUT` | `/api/documents/{id}` | Reemplaza contenido, fragmentos y embeddings de un documento existente. |
 | `DELETE` | `/api/documents/{id}` | Elimina un documento del cliente y sus fragmentos. |
 | `POST` | `/api/query` | Busca fragmentos similares, evalúa evidencia suficiente y devuelve `results` y `evidence`. |
-| `GET` | `/api/repos` | Lista los repositorios de GitHub configurados para el cliente y su estado. |
+| `GET` | `/api/repos` | Lista los repositorios de GitHub o GitLab configurados para el cliente y su estado. |
 | `POST` | `/api/repos/sync` | Dispara la sincronización manual de un repositorio configurado del cliente. |
 
 ## Autenticación
@@ -175,7 +176,7 @@ tests/    Tests unitarios y suite de integración con PostgreSQL + pgvector
 | [docs/configuracion.md](docs/configuracion.md) | Todas las variables de entorno, defaults, rangos y recarga en Docker. |
 | [docs/api.md](docs/api.md) | Contrato de endpoints, ejemplos, códigos de error, logs, JWT y clientes. |
 | [docs/busqueda-y-evidencia.md](docs/busqueda-y-evidencia.md) | Búsqueda vectorial, umbral de evidencia, selección de `evidence` y métricas `hit@k`/MRR. |
-| [docs/sync-github.md](docs/sync-github.md) | `REPOS_POR_CLIENTE`, modos de sync, CLI, sync programado y problemas conocidos. |
+| [docs/sync-repos.md](docs/sync-repos.md) | `REPOS_POR_CLIENTE`, GitHub y GitLab, modos de sync, CLI, sync programado y extensión a nuevos proveedores. |
 | [docs/base-de-datos.md](docs/base-de-datos.md) | Esquema de tablas e índices, recreación y consultas SQL útiles. |
 | [docs/pruebas.md](docs/pruebas.md) | Tests unitarios e integración, CI, `act`, Postman/newman y casos de oro. |
 | [docs/metricas.md](docs/metricas.md) | Métricas DB por request, comparativa remota vs. local, build Docker e ingesta. |

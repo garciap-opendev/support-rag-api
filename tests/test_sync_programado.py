@@ -17,6 +17,7 @@ from app.services import sync_programado as modulo
 from app.services.github_sync import (
     ErrorArchivo,
     GitHubError,
+    GitLabError,
     ResumenSync,
     SyncEnCursoError,
 )
@@ -116,7 +117,9 @@ def test_defaults_sync_apagado(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_llama_solo_repos_activos_con_argumentos_exactos(
     config_repos: dict, clientes_activos: set[str]
 ) -> None:
-    sincronizar = MagicMock(side_effect=lambda _db, _c, repo, _r, _f: _resumen(repo))
+    sincronizar = MagicMock(
+        side_effect=lambda _db, _c, repo, _r, _f, **_kw: _resumen(repo)
+    )
     fabrica = FabricaSesionesFalsa()
 
     resumen = sincronizar_todos(sincronizar=sincronizar, session_factory=fabrica)
@@ -127,6 +130,10 @@ def test_llama_solo_repos_activos_con_argumentos_exactos(
         ("omint", "org/wiki", "develop", None),
         ("acme", "acme/kb", "main", None),
     ]
+    assert all(
+        c.kwargs == {"proveedor": "github", "url": None}
+        for c in sincronizar.call_args_list
+    )
     assert resumen.repos == 3
     assert resumen.ok == 3
 
@@ -137,7 +144,9 @@ def test_saltea_cliente_inexistente_o_inactivo(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     clientes_activos.discard("omint")
-    sincronizar = MagicMock(side_effect=lambda _db, _c, repo, _r, _f: _resumen(repo))
+    sincronizar = MagicMock(
+        side_effect=lambda _db, _c, repo, _r, _f, **_kw: _resumen(repo)
+    )
 
     with caplog.at_level(logging.INFO, logger="app.services.sync_programado"):
         resumen = sincronizar_todos(
@@ -156,7 +165,7 @@ def test_errores_no_frenan_a_los_demas_repos(
     clientes_activos: set[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def _sync(_db, _cliente, repo, _rama, _carpeta):
+    def _sync(_db, _cliente, repo, _rama, _carpeta, **_kw):
         if repo == "org/docs":
             raise GitHubError("GitHub respondió 404: recurso no encontrado (org/docs).")
         if repo == "org/wiki":
@@ -207,7 +216,7 @@ def test_cada_repo_usa_su_propia_sesion(
 ) -> None:
     sesiones_usadas: list[object] = []
 
-    def _sync(db, _c, repo, _r, _f):
+    def _sync(db, _c, repo, _r, _f, **_kw):
         sesiones_usadas.append(db)
         return _resumen(repo)
 
@@ -232,7 +241,7 @@ def test_resumen_y_log_de_la_ronda(
 
     with caplog.at_level(logging.INFO, logger="app.services.sync_programado"):
         resumen = sincronizar_todos(
-            sincronizar=lambda _db, _c, repo, _r, _f: resultados[repo],
+            sincronizar=lambda _db, _c, repo, _r, _f, **_kw: resultados[repo],
             session_factory=FabricaSesionesFalsa(),
         )
 
@@ -265,7 +274,7 @@ def test_corta_la_ronda_entre_repos_si_se_pide_detener(
 ) -> None:
     detener = threading.Event()
 
-    def _sync(_db, _c, repo, _r, _f):
+    def _sync(_db, _c, repo, _r, _f, **_kw):
         detener.set()
         return _resumen(repo)
 
@@ -279,6 +288,63 @@ def test_corta_la_ronda_entre_repos_si_se_pide_detener(
     assert sincronizar.call_count == 1
     assert resumen.repos == 1
     assert resumen.interrumpida is True
+
+
+def test_sync_programado_reenvia_proveedor_y_url_gitlab_y_captura_gitlab_error(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Ronda mixta GitHub + GitLab pasa proveedor/url y captura GitLabError sin exponer token."""
+    token_gl = "glpat-secreto-no-filtrar-sync-programado"
+    monkeypatch.setattr(settings, "gitlab_token", SecretStr(token_gl))
+    monkeypatch.setattr(
+        settings,
+        "repos_por_cliente",
+        {
+            "omint": [
+                RepoConfig(
+                    repo="grupo/subgrupo/docs",
+                    rama="main",
+                    carpeta="manuales",
+                    proveedor="gitlab",
+                    url="https://gitlab.miempresa.com/api/v4",
+                ),
+                RepoConfig(repo="org/gh-docs", rama="main"),
+            ]
+        },
+    )
+    monkeypatch.setattr(modulo, "clientes_configurados_activos", lambda _db: {"omint"})
+
+    llamadas: list[tuple[tuple[object, ...], dict[str, object]]] = []
+
+    def _sync(db, cliente_id, repo, rama, carpeta, **kwargs):
+        llamadas.append(((cliente_id, repo, rama, carpeta), kwargs))
+        if kwargs.get("proveedor") == "gitlab":
+            raise GitLabError("GitLab respondió 401: verificá GITLAB_TOKEN.")
+        return _resumen(repo)
+
+    with caplog.at_level(logging.WARNING, logger="app.services.sync_programado"):
+        resumen = sincronizar_todos(
+            sincronizar=_sync, session_factory=FabricaSesionesFalsa()
+        )
+
+    assert llamadas == [
+        (
+            ("omint", "grupo/subgrupo/docs", "main", "manuales"),
+            {"proveedor": "gitlab", "url": "https://gitlab.miempresa.com/api/v4"},
+        ),
+        (
+            ("omint", "org/gh-docs", "main", None),
+            {"proveedor": "github", "url": None},
+        ),
+    ]
+    assert resumen.repos == 2
+    assert resumen.ok == 1
+    assert resumen.errores == 1
+    gl_logs = [r for r in caplog.records if "error de GitLab" in r.getMessage()]
+    assert len(gl_logs) == 1
+    assert "grupo/subgrupo/docs" in gl_logs[0].getMessage()
+    assert token_gl not in caplog.text
 
 
 # ---------------------------------------------------------------- hilo

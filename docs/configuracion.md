@@ -45,7 +45,7 @@ docker compose up -d --force-recreate api
 
 | Variable | Default | Rango / valores válidos | Para qué sirve |
 | --- | --- | --- | --- |
-| `MAX_UPLOAD_MB` | `12` | Entero `> 0` | Tamaño máximo por archivo en megabytes binarios (`1 MB = 1 048 576 bytes`); si se supera responde `413 FILE_TOO_LARGE` (también limita archivos sincronizados desde GitHub). |
+| `MAX_UPLOAD_MB` | `12` | Entero `> 0` | Tamaño máximo por archivo en megabytes binarios (`1 MB = 1 048 576 bytes`); si se supera responde `413 FILE_TOO_LARGE` (también limita archivos sincronizados desde GitHub o GitLab). |
 | `MAX_QUERY_CHARS` | `1000` | Entero `> 0` | Largo máximo de `question` (tras `strip()`) en `POST /api/query`; si se supera responde `400 QUERY_TOO_LONG`. |
 
 ### Evidencia suficiente y selección de evidencia
@@ -67,15 +67,23 @@ docker compose up -d --force-recreate api
 | `JWT_SECRET` | *(sin default, obligatoria)* | Mínimo 32 caracteres y 32 bytes UTF-8 | Clave secreta simétrica para firmar y validar tokens `HS256`. Si falta o es corta, la API no arranca. |
 | `JWT_ALGORITHM` | `HS256` | `HS256` | Algoritmo simétrico permitido para JWT (cualquier otro valor frena el arranque). |
 
-### Sincronización de GitHub y página de prueba
+### Sincronización de repositorios y página de prueba
 
 | Variable | Default | Rango / valores válidos | Para qué sirve |
 | --- | --- | --- | --- |
 | `GITHUB_TOKEN` | *(vacío)* | Token de solo lectura (opcional) | Autenticación contra la API de GitHub. Sin token el límite es 60 pedidos/hora (con token, 5000); obligatorio para repos privados. |
-| `REPOS_POR_CLIENTE` | `{}` *(vacío)* | Objeto JSON válido en una sola línea | Mapea cada `clienteId` a su lista de repositorios (`repo`, `rama`, `carpeta`, `activo`). Un JSON inválido o repo duplicado para el mismo cliente frena el arranque (ver [sync-github.md](sync-github.md)). |
+| `GITLAB_TOKEN` | *(vacío)* | Token de solo lectura con scope `read_api` (opcional) | Autenticación contra la API v4 de GitLab (header `PRIVATE-TOKEN`). Opcional para repos públicos; obligatorio para repos privados. |
+| `GITLAB_API_URL` | `https://gitlab.com/api/v4` | URL base de la API v4 | URL base por defecto para repos de GitLab (también se puede sobrescribir por repo con el campo `url` en `REPOS_POR_CLIENTE`). |
+| `REPOS_POR_CLIENTE` | `{}` *(vacío)* | Objeto JSON válido en una sola línea | Mapea cada `clienteId` a su lista de repositorios (`repo`, `proveedor`, `url`, `rama`, `carpeta`, `activo`). Un JSON inválido, proveedor desconocido, `url` no `https://` o repo duplicado para el mismo cliente (incluso entre proveedores) frena el arranque (ver [sync-repos.md](sync-repos.md)). |
 | `SYNC_INTERVALO_MINUTOS` | `0` | `0` (apagado) o entero `5..1440` | Cada cuántos minutos corre una ronda automática de sync para los repos activos (otro valor frena el arranque). |
 | `SYNC_AL_ARRANCAR` | `false` | `true` \| `false` | Si `SYNC_INTERVALO_MINUTOS > 0`, ejecuta una ronda apenas arranca la API en segundo plano sin bloquear el arranque. |
 | `UI_HABILITADA` | `false` | `true` \| `false` | Habilita `GET /ui` para consultas desde el navegador. No habilitar en producción. |
+
+Ejemplo de `REPOS_POR_CLIENTE` combinando un repositorio de GitHub y uno de GitLab en subgrupo:
+
+```dotenv
+REPOS_POR_CLIENTE='{"demo":[{"repo":"owner/nombre","rama":"main","carpeta":"docs"},{"repo":"grupo/subgrupo/manuales","proveedor":"gitlab","rama":"main","carpeta":"docs"}]}'
+```
 
 ## Variables opcionales adicionales (no incluidas en `.env.example`)
 
@@ -83,6 +91,7 @@ docker compose up -d --force-recreate api
 | --- | --- | --- | --- |
 | `GITHUB_API_URL` | `https://api.github.com` | `app/config.py`, `app/services/github_sync.py` | URL base de la API de GitHub (útil para GitHub Enterprise o pruebas). |
 | `GITHUB_TIMEOUT_SEGUNDOS` | `15` | `app/config.py`, `app/services/github_sync.py` | Timeout en segundos para cada pedido HTTP a GitHub. |
+| `GITLAB_TIMEOUT_SEGUNDOS` | `15` | `app/config.py`, `app/services/github_sync.py` | Timeout en segundos para cada pedido HTTP a GitLab. |
 | `TEST_DATABASE_URL` | `DATABASE_URL` | `tests/conftest.py` | Base PostgreSQL dedicada para tests de integración (`-m integracion`). Ver [pruebas.md](pruebas.md). |
 | `EVAL_DATABASE_URL` | `DATABASE_URL` | `eval/busqueda.py`, `eval/casos_oro.py` | Base PostgreSQL alternativa para scripts de evaluación. |
 | `HF_HUB_OFFLINE` | `1` *(fijada en `Dockerfile`)* | `Dockerfile` | Evita consultas a Hugging Face en tiempo de ejecución usando solo el modelo precargado en la imagen. |

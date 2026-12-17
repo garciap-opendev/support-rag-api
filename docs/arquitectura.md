@@ -8,12 +8,12 @@ La aplicación es una API FastAPI (`app/main.py`) respaldada por PostgreSQL con 
 
 El sistema se divide en dos flujos independientes:
 
-- **Ingesta:** incorpora documentación desde subidas directas o desde repositorios de GitHub (`.pdf` y `.md`), extrae el texto, genera fragmentos y calcula embeddings vectoriales.
+- **Ingesta:** incorpora documentación desde subidas directas o desde repositorios de GitHub o GitLab (`.pdf` y `.md`), extrae el texto, genera fragmentos y calcula embeddings vectoriales.
 - **Consulta:** vectoriza una pregunta, recupera los fragmentos más cercanos del cliente, evalúa si la evidencia alcanza y entrega un subconjunto filtrado de evidencia listo para un futuro paso de generación de respuestas.
 
 ## Ingesta y fragmentación
 
-Los archivos admitidos tanto en la subida manual (`POST /api/documents` y `PUT /api/documents/{id}`) como en la sincronización de repositorios de GitHub son `.pdf` y `.md`. El tipo se determina por la extensión del archivo y se confirma por su contenido (cabecera `%PDF-` para PDF; UTF-8 válido sin bytes nulos para Markdown), sin confiar en el `Content-Type` (`app/services/tipos_archivo.py`).
+Los archivos admitidos tanto en la subida manual (`POST /api/documents` y `PUT /api/documents/{id}`) como en la sincronización de repositorios de GitHub o GitLab son `.pdf` y `.md`. El tipo se determina por la extensión del archivo y se confirma por su contenido (cabecera `%PDF-` para PDF; UTF-8 válido sin bytes nulos para Markdown), sin confiar en el `Content-Type` (`app/services/tipos_archivo.py`).
 
 1. **Extracción:**
    - **PDF (`app/services/pdf_extractor.py` y `app/services/limpieza_pdf.py`):** lee con `pypdf` y devuelve el texto no vacío por página (numeradas desde `1`). Con `PDF_LIMPIAR_REPETIDOS=true` y PDFs de 3 o más páginas (nunca en `.md`), inspecciona además las líneas reales en modo `layout` para detectar encabezados, pies cortos (≤ 120 caracteres, con letras) y números de página `<n> / <total>` que aparecen en al menos el 70 % de las páginas (por ejemplo, `"Empresa X · Confidencial · Página 3 de 12"` o `"Informe anual 2026"`), y los quita del texto plano como máximo una vez por página (`count=1`). Esto evita que el texto repetitivo contamine los fragmentos y distorsione las similitudes vectoriales. Si el modo `layout` falla en alguna página, continúa con el texto plano sin limpiar y registra un `WARNING` sin contenido; cuando limpia, emite un `INFO` (`Limpieza PDF paginas=... limpiadas=... lineas_repetidas=... numero_pagina=si|no`).
@@ -22,7 +22,7 @@ Los archivos admitidos tanto en la subida manual (`POST /api/documents` y `PUT /
 2. **Fragmentación (`app/services/chunker.py`):** divide cada página o sección en fragmentos de hasta `CHUNK_SIZE` caracteres con solapamiento `CHUNK_OVERLAP`, respetando límites de palabra para no cortar palabras por la mitad (solo corta en seco si una única palabra supera `CHUNK_SIZE`).
 3. **Persistencia (`app/services/ingestion.py`):**
    - Los uploads manuales son idempotentes por `(client_id, file_hash)` (`source = 'upload'`) y se pueden reemplazar manteniendo su `documentId` mediante `PUT /api/documents/{id}`.
-   - Los documentos de GitHub se identifican por `(client_id, repo, path)` (`source = 'github'`), lo que permite compartir contenido entre repositorios o con uploads manuales.
+   - Los documentos de GitHub o GitLab se identifican por `(client_id, repo, path)` (`source = 'github'` o `'gitlab'`), lo que permite compartir contenido entre repositorios o con uploads manuales.
    - Tanto la creación como el reemplazo de chunks se ejecutan dentro de una transacción atómica después de haber calculado texto y embeddings.
 
 Para el detalle de endpoints y errores, ver [api.md](api.md).
@@ -50,20 +50,20 @@ El flujo de `POST /api/query` (`app/api/consulta.py`) encadena tres servicios de
 
 Detalle completo en [busqueda-y-evidencia.md](busqueda-y-evidencia.md).
 
-## Sincronización con GitHub
+## Sincronización con GitHub o GitLab
 
 Los repositorios asociados a cada cliente se declaran en la variable `REPOS_POR_CLIENTE` (no hay tabla `repositorios`; el estado de cada repo se calcula dinámicamente sobre `documents`).
 
-El servicio `app/services/github_sync.py` compara el `commit_sha` guardado contra el último commit de la rama en GitHub y elige automáticamente entre tres modos (`sin_cambios`, `compare` o `completo`), usando un advisory lock de PostgreSQL por `(client_id, repo)` para evitar ejecuciones simultáneas. Puede dispararse por endpoint (`POST /api/repos/sync`), por CLI o de forma periódica mediante el hilo de fondo (`app/services/sync_programado.py`).
+El servicio `app/services/github_sync.py` abstrae el acceso al proveedor mediante el protocolo `ProveedorGit` y el registro `PROVEEDORES_GIT` (`ClienteGitHub` y `ClienteGitLab`), compara el `commit_sha` guardado contra el último commit de la rama en GitHub o GitLab y elige automáticamente entre tres modos (`sin_cambios`, `compare` o `completo`), usando un advisory lock de PostgreSQL por `(client_id, repo)` para evitar ejecuciones simultáneas. Puede dispararse por endpoint (`POST /api/repos/sync`), por CLI o de forma periódica mediante el hilo de fondo (`app/services/sync_programado.py`).
 
-Detalle completo en [sync-github.md](sync-github.md).
+Detalle completo en [sync-repos.md](sync-repos.md).
 
 ## Persistencia y observabilidad
 
 La base de datos tiene tres tablas principales (`app/models.py`):
 
 - **`clientes`:** catálogo de clientes habilitados (`id`, `nombre`, `activo`, `created_at`).
-- **`documents`:** metadatos, origen (`upload` o `github`), hash y texto completo de cada documento.
+- **`documents`:** metadatos, origen (`upload`, `github` o `gitlab`), hash y texto completo de cada documento.
 - **`chunks`:** fragmentos de texto y su vector `VECTOR(384)` con índice HNSW (`vector_cosine_ops`).
 
 Cada request HTTP puede emitir además una línea estructurada de métricas de base de datos (`app/metricas_db.py`, controlada por `METRICAS_DB`) con cantidad de consultas, volumen estimado en MB, tasa MB/s y duración.
