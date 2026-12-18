@@ -59,6 +59,29 @@ def validar_url_api_git(value: str) -> str:
     return cleaned
 
 
+def validar_url_agente(value: str) -> str:
+    """Valida que `AGENTE_URL` comience con `http://` o `https://`, tenga host y quede sin barra final."""
+    cleaned = value.strip().rstrip("/")
+    parsed = urlsplit(cleaned)
+    try:
+        _ = parsed.port
+    except ValueError:
+        raise ValueError(
+            "AGENTE_URL inválida: debe empezar con 'http://' o 'https://' y tener un host válido."
+        ) from None
+    if (
+        not cleaned.startswith(("http://", "https://"))
+        or any(ch.isspace() for ch in cleaned)
+        or not parsed.hostname
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(
+            "AGENTE_URL inválida: debe empezar con 'http://' o 'https://' y tener un host válido."
+        )
+    return cleaned
+
+
 class RepoConfig(BaseModel):
     """Configuración de un repositorio de GitHub o GitLab asociado a un cliente."""
 
@@ -239,10 +262,19 @@ class Settings(BaseSettings):
     precargar_modelo: bool = True
     # Habilita la página HTML de prueba GET /ui (no habilitar en producción).
     ui_habilitada: bool = False
+    # URL interna del servicio agente en Docker Compose (no usar localhost dentro del contenedor api).
+    agente_url: str = "http://agente:8001"
+    # Timeout HTTP hacia el agente; debe superar LLM_TIMEOUT_SEGUNDOS (60 s) del agente.
+    agente_timeout_segundos: float = Field(90, gt=0)
     # Sync programado de repos de GitHub o GitLab: cada cuántos minutos (0 = apagado; si no, entre 5 y 1440).
     sync_intervalo_minutos: int = 0
     # Corre una ronda apenas arranca la API, en segundo plano (solo si el intervalo es mayor que 0).
     sync_al_arrancar: bool = False
+
+    @field_validator("agente_url")
+    @classmethod
+    def validate_agente_url(cls, value: str) -> str:
+        return validar_url_agente(value)
 
     @field_validator("sync_intervalo_minutos")
     @classmethod

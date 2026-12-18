@@ -163,3 +163,37 @@ class RepoSyncResponse(BaseModel):
     borrados: int
     erroresCount: int
     errores: list[ErrorArchivoSync]
+
+
+class ResponderRequest(BaseModel):
+    """Body JSON de POST /api/responder."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: StrictStr
+    evidenceIds: list[StrictStr]
+
+
+class CitaRespuesta(BaseModel):
+    """Cita bibliográfica devuelta en `citations` de POST /api/responder."""
+
+    n: int
+    chunkId: UUID
+    filename: str
+    source: str
+    repo: str | None
+    path: str | None
+    page: int | None
+
+
+class ResponderResponse(BaseModel):
+    """Respuesta 200 OK de POST /api/responder."""
+
+    answer: str
+    sufficientEvidence: bool
+    citations: list[CitaRespuesta]
+    inventedCitations: list[int]
+    fragmentsRequested: int
+    fragmentsRead: int
+    model: str | None
+    durationMs: int
