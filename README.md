@@ -73,7 +73,7 @@ git clone https://github.com/garciap-opendev/support-rag-api.git
 cd support-rag-api
 ```
 
-2. **Copiar `.env.example` a `.env` y completar los 3 valores** marcados al inicio (`JWT_SECRET`, `MCP_LECTOR_CLAVE` solo con letras y números, y `LLM_API_KEY`; o `LLM_PROVIDER=fake` para probar sin proveedor externo; nunca commitees `.env`):
+2. **Copiar `.env.example` a `.env` y completar/revisar el bloque inicial:** completá `JWT_SECRET`, `MCP_LECTOR_CLAVE` (solo letras y números) y `LLM_API_KEY` (o `LLM_PROVIDER=fake` para probar sin proveedor externo), y conviene configurar `REPOS_POR_CLIENTE` para indexar documentación desde GitHub o GitLab (nunca commitees `.env`):
 
 ```powershell
 Copy-Item .env.example .env
@@ -104,13 +104,20 @@ Esperado: `db`, `api`, `mcp-postgres` y `agente` en estado `Up` (`healthy`).
 $env:RAG_TOKEN = docker compose exec -T api python -m app.scripts.generar_token --cliente omint
 ```
 
-6. **Cargar documentos:** subí un PDF con `POST /api/documents` (o configurá `REPOS_POR_CLIENTE` y sincronizá; ver [docs/sync-repos.md](docs/sync-repos.md)):
+6. **Cargar documentos:** con `REPOS_POR_CLIENTE` configurado en `.env`, la API sincroniza los repos automáticamente al arrancar (`SYNC_AL_ARRANCAR=true` y `SYNC_INTERVALO_MINUTOS=60` en `.env.example`; ver [docs/sync-repos.md](docs/sync-repos.md)). También podés disparar un sync manual con `POST /api/repos/sync`:
+
+```powershell
+[IO.File]::WriteAllText("$PWD\sync.json", '{"repo": "owner/nombre"}')
+curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-Type: application/json" --data-binary "@sync.json" http://localhost:8000/api/repos/sync
+```
+
+Como alternativa, podés subir un archivo `.pdf` o `.md` puntual con `POST /api/documents`:
 
 ```powershell
 curl.exe -s -H "Authorization: Bearer $env:RAG_TOKEN" -F "file=@postman/archivos/chico.pdf" http://localhost:8000/api/documents
 ```
 
-7. **Consultar con `/api/query` y `/api/responder`** (o habilitá `UI_HABILITADA=true` en `.env`, recreá `api` con `docker compose up -d --force-recreate api` y abrí `http://localhost:8000/ui`):
+7. **Consultar:** abrí directamente `http://localhost:8000/ui` (`UI_HABILITADA=true` ya viene activada en `.env.example`), pegá `$env:RAG_TOKEN` y compará `/api/query` y `/api/responder` lado a lado; o consultá desde PowerShell:
 
 ```powershell
 [IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Cómo reinicio el equipo?"}')
@@ -140,7 +147,7 @@ Variables principales para arrancar. La lista completa con defaults y rangos est
 | `GITLAB_TOKEN` | *(vacío)* | Token de solo lectura (`read_api`) de GitLab (obligatorio para repos privados). |
 | `REPOS_POR_CLIENTE` | `{}` | JSON en una línea que mapea cada `clienteId` a sus repos de GitHub o GitLab. |
 | `PRECARGAR_MODELO` | `true` | Carga el modelo al arrancar; poner en `false` para iterar más rápido con `--reload`. |
-| `UI_HABILITADA` | `false` | Habilita la página de prueba `GET /ui` (solo uso local/demo). |
+| `UI_HABILITADA` | `false` *(`true` en `.env.example`)* | Habilita la página de prueba `GET /ui` (poné `false` si queda expuesta). |
 | `MCP_LECTOR_CLAVE` | *(obligatoria para MCP)* | Contraseña del rol de solo lectura `mcp_lector` (solo letras y números); `mcp-init` y `mcp-postgres` la comparten. |
 | `LLM_PROVIDER` | `openai` | Proveedor del agente (`openai` compatible con `/chat/completions` o `fake`). |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Gemini Flash-Lite / *(vacío)* | Endpoint, modelo y clave del LLM cuando `LLM_PROVIDER=openai` (ver [docs/agente.md](docs/agente.md)). |

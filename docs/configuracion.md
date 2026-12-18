@@ -10,7 +10,7 @@ Todas las variables de entorno soportadas por la API (`app/config.py`), `.env.ex
 Copy-Item .env.example .env
 ```
 
-2. Completá los tres valores marcados al inicio de `.env.example` (*Completar antes de levantar*): `JWT_SECRET` (mínimo 32 caracteres), `MCP_LECTOR_CLAVE` (solo letras y números) y `LLM_API_KEY` (si usás `LLM_PROVIDER=openai`; para pruebas sin proveedor externo podés usar `LLM_PROVIDER=fake`). Nunca versiones `.env`.
+2. Completá o revisá el bloque inicial de `.env.example` (*Completar o revisar antes de levantar*): `JWT_SECRET` (mínimo 32 caracteres), `MCP_LECTOR_CLAVE` (solo letras y números), `LLM_API_KEY` (si usás `LLM_PROVIDER=openai`; para pruebas sin proveedor externo podés usar `LLM_PROVIDER=fake`), `REPOS_POR_CLIENTE` (repositorios a sincronizar) y `UI_HABILITADA` (`true` en el ejemplo para pruebas/demo; poné `false` si la API queda expuesta). Nunca versiones `.env`.
 3. Cada vez que modifiques una variable en `.env`, recreá el contenedor de la API para que tome el cambio (`docker compose restart` no relee `.env`):
 
 ```powershell
@@ -82,9 +82,9 @@ CLIENTES=omint:OMINT,demo:Demo
 | `GITLAB_TOKEN` | *(vacío)* | Token de solo lectura con scope `read_api` (opcional) | Autenticación contra la API v4 de GitLab (header `PRIVATE-TOKEN`). Opcional para repos públicos; obligatorio para repos privados. |
 | `GITLAB_API_URL` | `https://gitlab.com/api/v4` | URL base de la API v4 | URL base por defecto para repos de GitLab (también se puede sobrescribir por repo con el campo `url` en `REPOS_POR_CLIENTE`). |
 | `REPOS_POR_CLIENTE` | `{}` *(vacío)* | Objeto JSON válido en una sola línea | Mapea cada `clienteId` a su lista de repositorios (`repo`, `proveedor`, `url`, `rama`, `carpeta`, `activo`). Un JSON inválido, proveedor desconocido, `url` no `https://` o repo duplicado para el mismo cliente (incluso entre proveedores) frena el arranque (ver [sync-repos.md](sync-repos.md)). |
-| `SYNC_INTERVALO_MINUTOS` | `0` | `0` (apagado) o entero `5..1440` | Cada cuántos minutos corre una ronda automática de sync para los repos activos (otro valor frena el arranque). |
-| `SYNC_AL_ARRANCAR` | `false` | `true` \| `false` | Si `SYNC_INTERVALO_MINUTOS > 0`, ejecuta una ronda apenas arranca la API en segundo plano sin bloquear el arranque. |
-| `UI_HABILITADA` | `false` | `true` \| `false` | Habilita `GET /ui` para consultas desde el navegador. No habilitar en producción. |
+| `SYNC_INTERVALO_MINUTOS` | `0` *(código)* / `60` *(`.env.example`)* | `0` (apagado) o entero `5..1440` | Cada cuántos minutos corre una ronda automática de sync para los repos activos (otro valor frena el arranque). El default en `app/config.py` sigue siendo `0`; `.env.example` usa `60` (sin efecto si `REPOS_POR_CLIENTE` está vacío). |
+| `SYNC_AL_ARRANCAR` | `false` *(código)* / `true` *(`.env.example`)* | `true` \| `false` | Si `SYNC_INTERVALO_MINUTOS > 0` y hay repos en `REPOS_POR_CLIENTE`, ejecuta una ronda apenas arranca la API en segundo plano sin bloquear el arranque. El default en `app/config.py` sigue siendo `false`; `.env.example` usa `true`. |
+| `UI_HABILITADA` | `false` *(código)* / `true` *(`.env.example`)* | `true` \| `false` | Habilita `GET /ui` para consultas desde el navegador. El default en `app/config.py` sigue siendo `false`; `.env.example` usa `true` para probar y para la demo (poné `false` si la API queda expuesta a otros usuarios). |
 
 Ejemplo de `REPOS_POR_CLIENTE` combinando un repositorio de GitHub y uno de GitLab en subgrupo:
 
