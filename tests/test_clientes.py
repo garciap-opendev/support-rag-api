@@ -4,13 +4,18 @@ from unittest.mock import MagicMock
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 import pytest
-from sqlalchemy import Boolean, DateTime, String
+from sqlalchemy import Boolean, DateTime, String, create_engine, text
 
 from app import database
+from app.config import JWT_SECRET_MIN_LENGTH, MAX_CLIENTE_ID_LEN, Settings, settings
 from app.models import Cliente, Document
 from app.services.clientes import ClienteDesconocidoError, obtener_cliente_activo
 from app.services.ingestion import IngestionResult
+
+_DATABASE_URL_TEST = "postgresql+psycopg://test:test@localhost:5432/test"
+_SECRETO_VALIDO = "a" * JWT_SECRET_MIN_LENGTH
 
 PDF_FALSO = ("manual.pdf", b"%PDF-1.4 contenido", "application/pdf")
 
@@ -171,3 +176,146 @@ def test_init_db_carga_clientes_despues_de_create_all(monkeypatch: pytest.Monkey
     database.init_db()
 
     assert orden == ["create_all", "clientes"]
+
+
+# --- Configuración CLIENTES y carga inicial configurable ----------------------------
+
+
+def test_settings_clientes_default_es_omint(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sin CLIENTES en el entorno, el default sigue siendo omint:OMINT."""
+    monkeypatch.setenv("DATABASE_URL", _DATABASE_URL_TEST)
+    monkeypatch.setenv("JWT_SECRET", _SECRETO_VALIDO)
+    monkeypatch.delenv("CLIENTES", raising=False)
+
+    cfg = Settings(_env_file=None)
+
+    assert cfg.clientes == (("omint", "OMINT"),)
+
+
+def test_settings_clientes_acepta_varios_y_recorta_espacios(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLIENTES admite varios clientes, espacios alrededor de separadores y ':' en el nombre."""
+    monkeypatch.setenv("DATABASE_URL", _DATABASE_URL_TEST)
+    monkeypatch.setenv("JWT_SECRET", _SECRETO_VALIDO)
+    monkeypatch.setenv(
+        "CLIENTES",
+        " omint : OMINT , demo : Cliente Demo , acme-1 : ACME: Mesa de ayuda ",
+    )
+
+    cfg = Settings(_env_file=None)
+
+    assert cfg.clientes == (
+        ("omint", "OMINT"),
+        ("demo", "Cliente Demo"),
+        ("acme-1", "ACME: Mesa de ayuda"),
+    )
+
+
+@pytest.mark.parametrize(
+    "valor_invalido",
+    [
+        "",
+        "   ",
+        ",",
+        "omint:OMINT,",
+        ",omint:OMINT",
+        "omint:OMINT,,demo:Demo",
+        "omint",
+        ":OMINT",
+        "   :OMINT",
+        "omint:",
+        "omint:   ",
+        "cli\nente:Malo",
+        "cli\tente:Malo",
+        "cli\x1fente:Malo",
+        "omint:OMINT\n",
+        "mi cliente:Nombre",
+        f"{'a' * (MAX_CLIENTE_ID_LEN + 1)}:Muy Largo",
+    ],
+)
+def test_settings_clientes_rechaza_formatos_invalidos(
+    monkeypatch: pytest.MonkeyPatch, valor_invalido: str
+) -> None:
+    """CLIENTES inválido frena el arranque con ValidationError claro."""
+    monkeypatch.setenv("DATABASE_URL", _DATABASE_URL_TEST)
+    monkeypatch.setenv("JWT_SECRET", _SECRETO_VALIDO)
+    monkeypatch.setenv("CLIENTES", valor_invalido)
+
+    with pytest.raises(ValidationError, match="CLIENTES"):
+        Settings(_env_file=None)
+
+
+def test_settings_clientes_rechaza_byte_nulo_en_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLIENTES pasado por código rechaza bytes nulos en el id."""
+    monkeypatch.setenv("DATABASE_URL", _DATABASE_URL_TEST)
+    monkeypatch.setenv("JWT_SECRET", _SECRETO_VALIDO)
+    monkeypatch.delenv("CLIENTES", raising=False)
+
+    with pytest.raises(ValidationError, match="CLIENTES"):
+        Settings(_env_file=None, clientes="cli\x00ente:Malo")
+
+
+@pytest.mark.parametrize(
+    "valor_duplicado",
+    [
+        "omint:OMINT,omint:Otro",
+        "omint:OMINT,OMINT:Otro",
+        " omint : OMINT , omint : Duplicado ",
+    ],
+)
+def test_settings_clientes_rechaza_duplicados(
+    monkeypatch: pytest.MonkeyPatch, valor_duplicado: str
+) -> None:
+    """CLIENTES rechaza ids repetidos (con o sin cambio de mayúsculas)."""
+    monkeypatch.setenv("DATABASE_URL", _DATABASE_URL_TEST)
+    monkeypatch.setenv("JWT_SECRET", _SECRETO_VALIDO)
+    monkeypatch.setenv("CLIENTES", valor_duplicado)
+
+    with pytest.raises(ValidationError, match="duplicado"):
+        Settings(_env_file=None)
+
+
+def test_cargar_clientes_iniciales_varios_clientes_idempotente_y_sin_borrar_otros(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Inserta varios clientes configurados de forma idempotente sin tocar clientes previos."""
+    monkeypatch.setattr(
+        settings,
+        "clientes",
+        (("omint", "OMINT"), ("demo", "Cliente Demo")),
+    )
+    engine_sqlite = create_engine("sqlite:///:memory:")
+    try:
+        with engine_sqlite.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE clientes ("
+                    "id TEXT PRIMARY KEY, "
+                    "nombre TEXT NOT NULL, "
+                    "activo BOOLEAN NOT NULL)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO clientes (id, nombre, activo) "
+                    "VALUES ('existente', 'Cliente Existente', 0)"
+                )
+            )
+
+            database.cargar_clientes_iniciales(conn)
+            database.cargar_clientes_iniciales(conn)
+
+            filas = conn.execute(
+                text("SELECT id, nombre, activo FROM clientes ORDER BY id")
+            ).fetchall()
+
+        assert [(f[0], f[1], bool(f[2])) for f in filas] == [
+            ("demo", "Cliente Demo", True),
+            ("existente", "Cliente Existente", False),
+            ("omint", "OMINT", True),
+        ]
+    finally:
+        engine_sqlite.dispose()

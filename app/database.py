@@ -1,9 +1,9 @@
-from collections.abc import Generator
+from collections.abc import Generator, Sequence
 
 from sqlalchemy import Connection, create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.config import settings
+from app.config import DEFAULT_CLIENTES, settings
 from app.metricas_db import registrar_listeners
 
 # pool_pre_ping: antes de prestar una conexión del pool verifica que siga viva y, si la
@@ -27,13 +27,17 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
-# Clientes que se cargan al arrancar: (id, nombre). Ver `cargar_clientes_iniciales`.
-CLIENTES_INICIALES: tuple[tuple[str, str], ...] = (("omint", "OMINT"),)
+# Default histórico (mantenido por compatibilidad); en runtime se usa `settings.clientes`.
+CLIENTES_INICIALES: tuple[tuple[str, str], ...] = DEFAULT_CLIENTES
 
 
-def cargar_clientes_iniciales(conn: Connection) -> None:
-    """Inserta los clientes iniciales activos; si ya existen no hace nada (idempotente)."""
-    for cliente_id, nombre in CLIENTES_INICIALES:
+def cargar_clientes_iniciales(
+    conn: Connection,
+    clientes: Sequence[tuple[str, str]] | None = None,
+) -> None:
+    """Inserta los clientes configurados activos; si ya existen no hace nada (idempotente)."""
+    lista_clientes = settings.clientes if clientes is None else clientes
+    for cliente_id, nombre in lista_clientes:
         conn.execute(
             text(
                 "INSERT INTO clientes (id, nombre, activo) VALUES (:id, :nombre, true) "
