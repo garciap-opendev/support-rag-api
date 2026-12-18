@@ -134,15 +134,16 @@ Detalle de requests, respuestas, errores y logs en [docs/api.md](docs/api.md).
 | Método | Ruta | Qué hace |
 | --- | --- | --- |
 | `GET` | `/health` | Verifica disponibilidad de la API y conexión a la base (público). |
-| `GET` | `/ui` | Sirve la página HTML de prueba lado a lado (API y agente) si `UI_HABILITADA=true`. |
+| `GET` | `/ui` | Sirve la página HTML de prueba lado a lado (`/api/query` y `/api/responder`) si `UI_HABILITADA=true`. |
 | `POST` | `/api/documents` | Sube e indexa un `.pdf` o `.md` de forma idempotente por hash. |
 | `GET` | `/api/documents` | Lista los documentos del cliente autenticado. |
 | `PUT` | `/api/documents/{id}` | Reemplaza contenido, fragmentos y embeddings de un documento existente. |
 | `DELETE` | `/api/documents/{id}` | Elimina un documento del cliente y sus fragmentos. |
 | `POST` | `/api/query` | Busca fragmentos similares, evalúa evidencia suficiente y devuelve `results` y `evidence`. |
+| `POST` | `/api/responder` | Reenvía la pregunta y `evidenceIds` al servicio agente por red interna y devuelve la respuesta con citas. |
 | `GET` | `/api/repos` | Lista los repositorios de GitHub o GitLab configurados para el cliente y su estado. |
 | `POST` | `/api/repos/sync` | Dispara la sincronización manual de un repositorio configurado del cliente. |
-| `POST` | `/responder` *(puerto `8001`)* | Lee `evidenceIds` vía MCP de solo lectura y redacta una respuesta con citas con el LLM (perfil `agente`; ver [docs/agente.md](docs/agente.md)). |
+| `POST` | `/responder` *(puerto `8001`, pruebas directas)* | Servicio agente directo: lee `evidenceIds` vía MCP de solo lectura y redacta la respuesta con citas (perfil `agente`; ver [docs/agente.md](docs/agente.md)). |
 
 ## Autenticación
 

@@ -10,7 +10,7 @@ El sistema se divide en tres flujos desacoplados:
 
 - **Ingesta:** incorpora documentación desde subidas directas o desde repositorios de GitHub o GitLab (`.pdf` y `.md`), extrae el texto, genera fragmentos y calcula embeddings vectoriales.
 - **Consulta:** vectoriza una pregunta, recupera los fragmentos más cercanos del cliente, evalúa si la evidencia alcanza y entrega un subconjunto filtrado de evidencia junto con sus `evidenceIds`.
-- **Respuesta final (perfil `agente`):** un servicio independiente (`agente/`) recibe la pregunta y los `evidenceIds`, lee los fragmentos del cliente a través de `mcp-postgres` en modo restringido de solo lectura y solicita a un LLM compatible con OpenAI una respuesta formal con citas numeradas.
+- **Respuesta final (perfil `agente`):** la API expone `POST /api/responder` y reenvía el pedido por la red interna de Docker al servicio independiente `agente/` (`:8001`), que lee los fragmentos del cliente a través de `mcp-postgres` en modo restringido de solo lectura y solicita a un LLM compatible con OpenAI una respuesta formal con citas numeradas.
 
 ## Ingesta y fragmentación
 
@@ -55,9 +55,21 @@ Detalle completo en [busqueda-y-evidencia.md](busqueda-y-evidencia.md).
 
 El paso de redacción corre en un contenedor liviano aparte (`agente/`, sin dependencias de embeddings ni acceso directo con credenciales de escritura a PostgreSQL), habilitado mediante `docker compose --profile agente`:
 
-1. **Validación y aislamiento (`agente/auth.py` y `agente/main.py`):** `POST /responder` valida el mismo JWT `HS256` que usa la API para extraer `clienteId`, verifica `question` y deduplica `evidenceIds` (hasta `AGENTE_MAX_IDS` UUID únicos).
-2. **Lectura de fragmentos vía MCP (`agente/fragmentos.py`):** el servicio se conecta por SSE a `crystaldba/postgres-mcp:0.3.0` (`--access-mode=restricted`), autenticado en PostgreSQL con el rol de solo lectura `mcp_lector` (`SELECT` únicamente en `documents` y `chunks`, `statement_timeout = '15s'`). El LLM no recibe herramientas ni genera SQL: el agente ejecuta una consulta fija filtrada por `d.client_id` y `c.id IN (...)`, parsea la respuesta y reordena los fragmentos según `evidenceIds`. Si no hay fragmentos para ese cliente, devuelve `sufficientEvidence: false` sin llamar al LLM.
-3. **Redacción y verificación de citas (`agente/llm.py` y `agente/citas.py`):** envía el prompt de soporte (`agente/prompts/agente_soporte.md`) y los fragmentos numerados (`[1]`, `[2]`, …) a un endpoint `/chat/completions` compatible con OpenAI, extrae en `citations` solo los fragmentos efectivamente citados en orden de aparición y reporta en `inventedCitations` cualquier número fuera de rango.
+```mermaid
+flowchart LR
+    C["UI o cliente"] -->|"POST /api/query"| API["API (:8000)"]
+    API -->|"evidenceIds"| C
+    C -->|"POST /api/responder"| API
+    API -->|"POST /responder (red interna)"| AG["Agente (:8001)"]
+    AG -->|"SSE execute_sql (solo lectura)"| MCP["mcp-postgres"]
+    MCP -->|"SELECT (mcp_lector)"| DB[("PostgreSQL")]
+    AG -->|"POST /chat/completions"| LLM["Proveedor LLM"]
+```
+
+1. **Proxy en la API (`app/api/respuesta.py`):** la UI y los clientes hablan con un único servidor (`:8000`). `POST /api/responder` valida el token JWT (y cliente activo) junto con la pregunta básica y reenvía el pedido por la red interna de Docker a `{AGENTE_URL}/responder` (`http://agente:8001` por defecto, con `AGENTE_TIMEOUT_SEGUNDOS=90` y sin reintentos). El puerto `8001` del agente queda publicado solo para pruebas directas con Postman o `curl`.
+2. **Validación y aislamiento (`agente/auth.py` y `agente/main.py`):** `POST /responder` vuelve a validar el mismo JWT `HS256` que usa la API para extraer `clienteId`, verifica `question` y deduplica `evidenceIds` (hasta `AGENTE_MAX_IDS` UUID únicos).
+3. **Lectura de fragmentos vía MCP (`agente/fragmentos.py`):** el servicio se conecta por SSE a `crystaldba/postgres-mcp:0.3.0` (`--access-mode=restricted`), autenticado en PostgreSQL con el rol de solo lectura `mcp_lector` (`SELECT` únicamente en `documents` y `chunks`, `statement_timeout = '15s'`). El LLM no recibe herramientas ni genera SQL: el agente ejecuta una consulta fija filtrada por `d.client_id` y `c.id IN (...)`, parsea la respuesta y reordena los fragmentos según `evidenceIds`. Si no hay fragmentos para ese cliente, devuelve `sufficientEvidence: false` sin llamar al LLM.
+4. **Redacción y verificación de citas (`agente/llm.py` y `agente/citas.py`):** envía el prompt de soporte (`agente/prompts/agente_soporte.md`) y los fragmentos numerados (`[1]`, `[2]`, …) a un endpoint `/chat/completions` compatible con OpenAI, extrae en `citations` solo los fragmentos efectivamente citados en orden de aparición y reporta en `inventedCitations` cualquier número fuera de rango.
 
 Detalle completo en [agente.md](agente.md).
 

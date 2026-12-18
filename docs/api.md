@@ -8,6 +8,7 @@ Contrato completo de los endpoints HTTP, autenticación, códigos de error, logs
 - [Salud y página de prueba](#salud-y-página-de-prueba)
 - [Documentos](#documentos)
 - [Consulta](#consulta)
+- [Respuesta](#respuesta)
 - [Repositorios](#repositorios)
 - [Códigos de error](#códigos-de-error)
 - [Clientes](#clientes)
@@ -44,12 +45,12 @@ Endpoint público (sin autenticación). Ejecuta `SELECT 1` contra PostgreSQL y d
 
 ### `GET /ui`
 
-Página HTML simple para probar `POST /api/query` y `POST /responder` (del servicio agente) lado a lado desde el navegador sin Postman (excluida del esquema OpenAPI).
+Página HTML simple para probar `POST /api/query` y `POST /api/responder` lado a lado desde el navegador sin Postman (excluida del esquema OpenAPI). Habla únicamente con la API en el mismo origen, sin configuración de URL del agente ni CORS.
 
 - **Deshabilitada por defecto:** con `UI_HABILITADA=false`, responde `404 NOT_FOUND`. Con `UI_HABILITADA=true`, responde `200 OK` con `Content-Type: text/html; charset=utf-8` sin requerir token para cargar el HTML. No habilitarla en producción.
-- **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`. Para obtener la respuesta en la columna derecha, el servicio del agente tiene que estar levantado (`docker compose --profile agente up -d`, por defecto en `http://localhost:8001`) y con CORS habilitado para el origen `http://localhost:8000`.
-- **Uso:** pegá un token generado como en [Generar un token de prueba](../README.md#generar-un-token-de-prueba), verificá o editá la **URL del agente** (`http://localhost:8001` por defecto; si agregás barra final se normaliza), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). Ni el token ni la URL del agente se guardan en `localStorage`, `sessionStorage` ni cookies: viven solo en memoria mientras la página está abierta.
-- **Flujo lado a lado (`POST /api/query` → `POST /responder`):** al pulsar **Consultar**, la página llama primero a `POST /api/query`. Si `/api/query` falla, muestra el error y no llama al agente. Si responde `200 OK`, muestra de inmediato la columna izquierda y llama a `POST {URL_AGENTE}/responder` con la misma pregunta, el mismo token `Bearer` y los `evidenceIds` devueltos por la API (incluso si `evidenceIds` viene vacío, caso en el que el agente responde sin invocar al LLM). La solicitud al agente usa un timeout de 90 segundos; si el agente responde error, tarda de más, está apagado o falta CORS, el error aparece solo en la columna derecha y la izquierda queda intacta.
+- **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`. Para obtener la respuesta redactada en la columna derecha, el servicio del agente tiene que estar levantado en la red interna (`docker compose --profile agente up -d`).
+- **Uso:** pegá un token generado como en [Generar un token de prueba](../README.md#generar-un-token-de-prueba), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta.
+- **Flujo lado a lado (`POST /api/query` → `POST /api/responder`):** al pulsar **Consultar**, la página llama primero a `POST /api/query`. Si `/api/query` falla, muestra el error y no llama a `/api/responder`. Si responde `200 OK`, muestra de inmediato la columna izquierda y llama a `POST /api/responder` (en el mismo origen) con la misma pregunta, el mismo token `Bearer` y los `evidenceIds` devueltos por la API (incluso si `evidenceIds` viene vacío, caso en el que el agente responde sin invocar al LLM). La solicitud desde el navegador usa un timeout de 100 segundos (algo mayor que `AGENTE_TIMEOUT_SEGUNDOS=90` en la API); si `/api/responder` responde error (por ejemplo `503 AGENT_UNAVAILABLE` si el agente está apagado, `504 AGENT_TIMEOUT` o un error propagado del agente) o la API no responde, el error aparece solo en la columna derecha y la izquierda queda intacta.
 - **Qué muestra:** dos columnas lado a lado (en pantallas angostas se apilan una debajo de la otra):
   - **Modelo 1 (API):** aviso de **Evidencia suficiente** o **Falta evidencia**, mejor score contra el umbral, motivo legible, sección de evidencia seleccionada (`evidence`, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (`.pdf`, tanto en uploads como en repos de GitHub o GitLab) o sección (`.md`), marcando con **En evidencia** las que entraron a `evidence`.
   - **Sistema 2 (agente):** estado **Generando respuesta…** mientras espera; luego el texto de `answer`, la lista numerada de citas (`[n]` con archivo, página o ruta y repositorio), modelo, duración (`durationMs`) y fragmentos leídos sobre solicitados (`fragmentsRead` de `fragmentsRequested`). Cuando no se llama al modelo porque la evidencia no alcanza muestra *"No se llamó al modelo: la evidencia no alcanza."* Si `inventedCitations` trae números inexistentes, muestra una advertencia visible y los marca dentro del texto.
@@ -287,7 +288,7 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
 - `reason` (`string`) y `message` (`string`): motivo de la decisión y texto para mostrar (ver tabla siguiente).
 - `resultsCount` (`int`) y `results` (`list`): todos los candidatos recuperados ordenados de mayor a menor `score` (también cuando falta evidencia).
 - `evidenceCount` (`int`) y `evidence` (`list`): subconjunto filtrado de `results` listo para el paso de generación de respuestas (ver reglas de filtrado en [busqueda-y-evidencia.md](busqueda-y-evidencia.md#selección-de-evidencia)). Si `sufficientEvidence` es `false`, `evidence` siempre es `[]` y `evidenceCount` es `0`.
-- `evidenceIds` (`list[UUID]`): lista de `chunkId` de los fragmentos de `evidence` en el mismo orden (`[]` si `sufficientEvidence` es `false`), para identificar cada fragmento seleccionado y leerlo después por id sin reenviar el contenido. Para generar una respuesta redactada con citas a partir de estos IDs mediante `POST /responder` (puerto `8001`), ver [agente.md](agente.md).
+- `evidenceIds` (`list[UUID]`): lista de `chunkId` de los fragmentos de `evidence` en el mismo orden (`[]` si `sufficientEvidence` es `false`), para identificar cada fragmento seleccionado y leerlo después por id sin reenviar el contenido. Para generar una respuesta redactada con citas a partir de estos IDs, usá [`POST /api/responder`](#post-apiresponder) (o consultá el servicio agente directamente en el puerto `8001` para pruebas locales; ver [agente.md](agente.md)).
 
 **Campos de cada fragmento en `results` y `evidence`:**
 
@@ -336,6 +337,95 @@ Consulta POST /api/query clienteId=omint largo_pregunta=25 k=20 repos=- resultad
 ```
 
 En errores `400`, los campos de evidencia, descartes, score y motivo salen como `-`.
+
+## Respuesta
+
+### `POST /api/responder`
+
+Valida el token JWT (y que el cliente esté activo) junto con las validaciones básicas de la pregunta, y reenvía el pedido al servicio interno `agente` (`POST {AGENTE_URL}/responder`) con el mismo header `Authorization` y el mismo cuerpo `{question, evidenceIds}`, usando `AGENTE_TIMEOUT_SEGUNDOS` (`90` s por defecto) y sin reintentos.
+
+Esto permite que la UI (`/ui`) y cualquier cliente hablen con un único servidor (`:8000`) sin exponer la red interna ni requerir CORS en el agente.
+
+#### Request
+
+```json
+{
+  "question": "¿Cómo reinicio el equipo?",
+  "evidenceIds": [
+    "7f526df8-df1d-4c85-8a49-61f0aa287d63"
+  ]
+}
+```
+
+- `question` *(obligatorio, string)*: si tras `strip()` queda vacío → `400 BAD_REQUEST` (sin llamar al agente); si supera `MAX_QUERY_CHARS` (`1000` por defecto) → `400 QUERY_TOO_LONG` (sin llamar al agente).
+- `evidenceIds` *(obligatorio, `list[str]`)*: puede ser `[]`. La API no duplica la validación de formato UUID ni el límite de IDs únicos: lo delega al servicio agente (`400 INVALID_EVIDENCE_IDS` / `400 TOO_MANY_EVIDENCE_IDS`).
+- Campos extra o tipos incompatibles → `422 VALIDATION_ERROR` (`extra="forbid"`).
+
+Ejemplo en PowerShell (UTF-8 sin BOM, con el token en `$env:RAG_TOKEN`):
+
+```powershell
+[IO.File]::WriteAllText("$PWD\responder.json", '{"question": "¿Cómo reinicio el equipo?", "evidenceIds": ["7f526df8-df1d-4c85-8a49-61f0aa287d63"]}')
+curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-Type: application/json" --data-binary "@responder.json" http://localhost:8000/api/responder
+```
+
+#### Response (`200 OK`)
+
+Cuando el agente responde `200 OK`, la API devuelve la misma respuesta JSON sin alterarla:
+
+```json
+{
+  "answer": "Para reiniciar el equipo, mantenga presionado el botón de encendido durante diez segundos [1]. Si el inconveniente continúa, comuníquese con la mesa de ayuda [1].",
+  "sufficientEvidence": true,
+  "citations": [
+    {
+      "n": 1,
+      "chunkId": "7f526df8-df1d-4c85-8a49-61f0aa287d63",
+      "filename": "chico.pdf",
+      "source": "upload",
+      "repo": null,
+      "path": null,
+      "page": 1
+    }
+  ],
+  "inventedCitations": [],
+  "fragmentsRequested": 1,
+  "fragmentsRead": 1,
+  "model": "gemini-flash-lite-latest",
+  "durationMs": 1420
+}
+```
+
+Si `evidenceIds` viene vacío o ningún fragmento pertenece al cliente autenticado, el agente responde `200 OK` con `sufficientEvidence: false`, `citations: []`, `model: null` y sin invocar al LLM (ver contrato completo en [agente.md](agente.md#post-responder)).
+
+#### Errores posibles
+
+Los errores `{error, mensaje}` devueltos por el agente se propagan con el mismo código HTTP y el mismo cuerpo. Los fallos de comunicación o formato con el agente se traducen a códigos `AGENT_*` sin exponer nunca `AGENTE_URL`, el token ni trazas internas.
+
+| Status | Código | Origen | Cuándo pasa |
+| ---: | --- | --- | --- |
+| `401` | `TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED` | API (o agente) | Falta el Bearer token, es inválido o está vencido (la API rechaza antes de llamar al agente). |
+| `400` | `UNKNOWN_CLIENT` | API | El `clienteId` del token no existe o está inactivo (sin llamar al agente). |
+| `400` | `BAD_REQUEST` | API (o agente) | `question` vacía o compuesta solo por espacios (sin llamar al agente). |
+| `400` | `QUERY_TOO_LONG` | API (o agente) | `question` (tras `strip()`) supera `MAX_QUERY_CHARS` (sin llamar al agente). |
+| `400` | `INVALID_EVIDENCE_IDS` | Agente (propagado) | Algún elemento de `evidenceIds` no tiene formato UUID válido. |
+| `400` | `TOO_MANY_EVIDENCE_IDS` | Agente (propagado) | La cantidad de UUID únicos en `evidenceIds` supera `AGENTE_MAX_IDS`. |
+| `422` | `VALIDATION_ERROR` | API (o agente) | JSON mal formado, faltan campos obligatorios, tipos inválidos o campos extra. |
+| `405` | `METHOD_NOT_ALLOWED` | API | Método HTTP distinto de `POST`. |
+| `500` | `INTERNAL_ERROR` | API o agente | Error interno inesperado (sin detalle sensible al cliente). |
+| `502` | `FRAGMENTS_UNAVAILABLE` | Agente (propagado) | `mcp-postgres` caído, timeout o respuesta ilegible al leer fragmentos. |
+| `502` | `LLM_UNAVAILABLE` | Agente (propagado) | Error HTTP distinto de `429`, timeout o respuesta inválida del proveedor del LLM. |
+| `502` | `AGENT_INVALID_RESPONSE` | API | El agente devolvió una respuesta que no es JSON o no respeta el formato esperado. |
+| `503` | `LLM_RATE_LIMITED` | Agente (propagado) | El proveedor del LLM devolvió `429` (límite de cuota o tasa alcanzado). |
+| `503` | `AGENT_UNAVAILABLE` | API | No se pudo conectar con el servicio agente (por ejemplo, perfil `agente` apagado). |
+| `504` | `AGENT_TIMEOUT` | API | El servicio agente superó `AGENTE_TIMEOUT_SEGUNDOS`. |
+
+#### Log de respuesta
+
+Cada solicitud procesada (`200` en `INFO`; errores en `WARNING`) emite una línea en `app.api.respuesta` sin registrar el texto de la pregunta, el token, la respuesta ni `AGENTE_URL`:
+
+```text
+Respuesta POST /api/responder clienteId=omint largo_pregunta=25 evidence_ids=1 codigo=200 error=- duracion_ms=1432.50
+```
 
 ## Repositorios
 
@@ -442,7 +532,7 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 
 | Código | Status | Cuándo pasa |
 | --- | ---: | --- |
-| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents` o `PUT /api/documents/{id}`. |
+| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents` o `PUT /api/documents/{id}`, o `question` vacía en `POST /api/responder`. |
 | `EMPTY_FILE` | 400 | El archivo enviado está vacío (o el `.md` solo contiene espacios/saltos de línea). |
 | `UNSUPPORTED_FILE_TYPE` | 400 | El archivo no tiene extensión `.pdf` ni `.md`. |
 | `INVALID_PDF` | 400 | El `.pdf` no empieza con `%PDF-` o está corrupto. |
@@ -450,7 +540,7 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 | `PDF_WITHOUT_TEXT` | 400 | El PDF es válido pero no tiene texto extraíble (por ejemplo, escaneado sin OCR). |
 | `UNKNOWN_CLIENT` | 400 | El `clienteId` del token no existe en `clientes` o está inactivo. |
 | `UNKNOWN_REPO` | 400 | `POST /api/query`: alguno de los repos de `repos` no está configurado o está inactivo para el cliente. |
-| `QUERY_TOO_LONG` | 400 | `POST /api/query`: `question` (tras `strip()`) supera `MAX_QUERY_CHARS`. |
+| `QUERY_TOO_LONG` | 400 | `POST /api/query` o `POST /api/responder`: `question` (tras `strip()`) supera `MAX_QUERY_CHARS`. |
 | `TOKEN_MISSING` | 401 | Falta `Authorization: Bearer <token>` o está vacío (incluye `WWW-Authenticate: Bearer`). |
 | `TOKEN_INVALID` | 401 | Token mal formado, algoritmo distinto de `HS256` (incluido `alg: none`), firma inválida, falta `exp` o `clienteId` inválido. |
 | `TOKEN_EXPIRED` | 401 | Token con firma válida pero vencido según `exp`. |
@@ -466,6 +556,11 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 | `VALIDATION_ERROR` | 422 | Error de validación de FastAPI/Pydantic; el mensaje indica qué campo falló. |
 | `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
 | `GITHUB_UNAVAILABLE` | 502 | `POST /api/repos/sync`: fallo al consultar la API de GitHub o GitLab. |
+| `AGENT_INVALID_RESPONSE` | 502 | `POST /api/responder`: el servicio agente devolvió una respuesta no JSON o con formato inesperado. |
+| `AGENT_UNAVAILABLE` | 503 | `POST /api/responder`: no se pudo conectar con el servicio agente. |
+| `AGENT_TIMEOUT` | 504 | `POST /api/responder`: el servicio agente superó `AGENTE_TIMEOUT_SEGUNDOS`. |
+
+Además, `POST /api/responder` propaga sin cambios los códigos propios del servicio agente (`INVALID_EVIDENCE_IDS`, `TOO_MANY_EVIDENCE_IDS`, `FRAGMENTS_UNAVAILABLE`, `LLM_UNAVAILABLE`, `LLM_RATE_LIMITED`; ver [`POST /api/responder`](#post-apiresponder)).
 
 ## Clientes
 
