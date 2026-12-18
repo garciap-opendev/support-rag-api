@@ -123,6 +123,9 @@ Variables principales para arrancar. La lista completa con defaults y rangos est
 | `REPOS_POR_CLIENTE` | `{}` | JSON en una línea que mapea cada `clienteId` a sus repos de GitHub o GitLab. |
 | `PRECARGAR_MODELO` | `true` | Carga el modelo al arrancar; poner en `false` para iterar más rápido con `--reload`. |
 | `UI_HABILITADA` | `false` | Habilita la página de prueba `GET /ui` (solo uso local/demo). |
+| `MCP_DATABASE_URI` | *(vacío)* | Conexión de solo lectura (`mcp_lector`) para `mcp-postgres` en el perfil `agente`. |
+| `LLM_PROVIDER` | `openai` | Proveedor del agente (`openai` compatible con `/chat/completions` o `fake`). |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | *(vacío)* | Endpoint, modelo y clave del LLM cuando `LLM_PROVIDER=openai` (ver [docs/agente.md](docs/agente.md)). |
 
 ## Endpoints
 
@@ -139,6 +142,7 @@ Detalle de requests, respuestas, errores y logs en [docs/api.md](docs/api.md).
 | `POST` | `/api/query` | Busca fragmentos similares, evalúa evidencia suficiente y devuelve `results` y `evidence`. |
 | `GET` | `/api/repos` | Lista los repositorios de GitHub o GitLab configurados para el cliente y su estado. |
 | `POST` | `/api/repos/sync` | Dispara la sincronización manual de un repositorio configurado del cliente. |
+| `POST` | `/responder` *(puerto `8001`)* | Lee `evidenceIds` vía MCP de solo lectura y redacta una respuesta con citas con el LLM (perfil `agente`; ver [docs/agente.md](docs/agente.md)). |
 
 ## Autenticación
 
@@ -161,6 +165,7 @@ Más detalles (CI, `act`, Postman, `newman` y casos de oro) en [docs/pruebas.md]
 ## Estructura del repo
 
 ```text
+agente/   Servicio opcional de respuesta con citas vía MCP de PostgreSQL y LLM compatible con OpenAI
 app/      API FastAPI, modelos SQLAlchemy, servicios (ingesta, búsqueda, evidencia, sync) y /ui
 eval/     Scripts y sets de preguntas para evaluar recuperación, umbral y casos de oro
 docs/     Documentación técnica ordenada por tema y reportes de evaluación
@@ -175,6 +180,7 @@ tests/    Tests unitarios y suite de integración con PostgreSQL + pgvector
 | [docs/arquitectura.md](docs/arquitectura.md) | Flujo interno: ingesta, chunking, embeddings, búsqueda, evidencia y sync. |
 | [docs/configuracion.md](docs/configuracion.md) | Todas las variables de entorno, defaults, rangos y recarga en Docker. |
 | [docs/api.md](docs/api.md) | Contrato de endpoints, ejemplos, códigos de error, logs, JWT y clientes. |
+| [docs/agente.md](docs/agente.md) | Servicio de respuesta (`POST /responder`), rol `mcp_lector`, MCP de PostgreSQL y configuración del LLM. |
 | [docs/busqueda-y-evidencia.md](docs/busqueda-y-evidencia.md) | Búsqueda vectorial, umbral de evidencia, selección de `evidence` y métricas `hit@k`/MRR. |
 | [docs/sync-repos.md](docs/sync-repos.md) | `REPOS_POR_CLIENTE`, GitHub y GitLab, modos de sync, CLI, sync programado y extensión a nuevos proveedores. |
 | [docs/base-de-datos.md](docs/base-de-datos.md) | Esquema de tablas e índices, recreación y consultas SQL útiles. |
