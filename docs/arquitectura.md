@@ -6,10 +6,11 @@ Descripción conceptual de cómo funciona `support-rag-api` por dentro y dónde 
 
 La aplicación es una API FastAPI (`app/main.py`) respaldada por PostgreSQL con la extensión `pgvector`. Todo el procesamiento de documentos y consultas está aislado por cliente (`clienteId`), que llega siempre en un token JWT validado contra la tabla `clientes`.
 
-El sistema se divide en dos flujos independientes:
+El sistema se divide en tres flujos desacoplados:
 
 - **Ingesta:** incorpora documentación desde subidas directas o desde repositorios de GitHub o GitLab (`.pdf` y `.md`), extrae el texto, genera fragmentos y calcula embeddings vectoriales.
-- **Consulta:** vectoriza una pregunta, recupera los fragmentos más cercanos del cliente, evalúa si la evidencia alcanza y entrega un subconjunto filtrado de evidencia listo para un futuro paso de generación de respuestas.
+- **Consulta:** vectoriza una pregunta, recupera los fragmentos más cercanos del cliente, evalúa si la evidencia alcanza y entrega un subconjunto filtrado de evidencia junto con sus `evidenceIds`.
+- **Respuesta final (perfil `agente`):** un servicio independiente (`agente/`) recibe la pregunta y los `evidenceIds`, lee los fragmentos del cliente a través de `mcp-postgres` en modo restringido de solo lectura y solicita a un LLM compatible con OpenAI una respuesta formal con citas numeradas.
 
 ## Ingesta y fragmentación
 
@@ -49,6 +50,16 @@ El flujo de `POST /api/query` (`app/api/consulta.py`) encadena tres servicios de
 3. **Selección de evidencia (`app/services/seleccion_evidencia.py`):** cuando `sufficientEvidence` es `true`, filtra los candidatos para construir `evidence` eliminando duplicados por texto normalizado y aplicando score mínimo, tope de fragmentos y tope opcional de caracteres. Cuando falta evidencia, `evidence` queda vacía (`[]`) mientras `results` conserva igualmente las fuentes revisadas.
 
 Detalle completo en [busqueda-y-evidencia.md](busqueda-y-evidencia.md).
+
+## Generación de respuesta final con citas (`agente` + MCP)
+
+El paso de redacción corre en un contenedor liviano aparte (`agente/`, sin dependencias de embeddings ni acceso directo con credenciales de escritura a PostgreSQL), habilitado mediante `docker compose --profile agente`:
+
+1. **Validación y aislamiento (`agente/auth.py` y `agente/main.py`):** `POST /responder` valida el mismo JWT `HS256` que usa la API para extraer `clienteId`, verifica `question` y deduplica `evidenceIds` (hasta `AGENTE_MAX_IDS` UUID únicos).
+2. **Lectura de fragmentos vía MCP (`agente/fragmentos.py`):** el servicio se conecta por SSE a `crystaldba/postgres-mcp:0.3.0` (`--access-mode=restricted`), autenticado en PostgreSQL con el rol de solo lectura `mcp_lector` (`SELECT` únicamente en `documents` y `chunks`, `statement_timeout = '15s'`). El LLM no recibe herramientas ni genera SQL: el agente ejecuta una consulta fija filtrada por `d.client_id` y `c.id IN (...)`, parsea la respuesta y reordena los fragmentos según `evidenceIds`. Si no hay fragmentos para ese cliente, devuelve `sufficientEvidence: false` sin llamar al LLM.
+3. **Redacción y verificación de citas (`agente/llm.py` y `agente/citas.py`):** envía el prompt de soporte (`agente/prompts/agente_soporte.md`) y los fragmentos numerados (`[1]`, `[2]`, …) a un endpoint `/chat/completions` compatible con OpenAI, extrae en `citations` solo los fragmentos efectivamente citados en orden de aparición y reporta en `inventedCitations` cualquier número fuera de rango.
+
+Detalle completo en [agente.md](agente.md).
 
 ## Sincronización con GitHub o GitLab
 

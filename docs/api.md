@@ -284,7 +284,7 @@ Respuesta real medida con `postman/archivos/chico.pdf` indexado y `intfloat/mult
 - `reason` (`string`) y `message` (`string`): motivo de la decisión y texto para mostrar (ver tabla siguiente).
 - `resultsCount` (`int`) y `results` (`list`): todos los candidatos recuperados ordenados de mayor a menor `score` (también cuando falta evidencia).
 - `evidenceCount` (`int`) y `evidence` (`list`): subconjunto filtrado de `results` listo para el paso de generación de respuestas (ver reglas de filtrado en [busqueda-y-evidencia.md](busqueda-y-evidencia.md#selección-de-evidencia)). Si `sufficientEvidence` es `false`, `evidence` siempre es `[]` y `evidenceCount` es `0`.
-- `evidenceIds` (`list[UUID]`): lista de `chunkId` de los fragmentos de `evidence` en el mismo orden (`[]` si `sufficientEvidence` es `false`), para identificar cada fragmento seleccionado y leerlo después por id sin reenviar el contenido.
+- `evidenceIds` (`list[UUID]`): lista de `chunkId` de los fragmentos de `evidence` en el mismo orden (`[]` si `sufficientEvidence` es `false`), para identificar cada fragmento seleccionado y leerlo después por id sin reenviar el contenido. Para generar una respuesta redactada con citas a partir de estos IDs mediante `POST /responder` (puerto `8001`), ver [agente.md](agente.md).
 
 **Campos de cada fragmento en `results` y `evidence`:**
 
