@@ -108,7 +108,7 @@ curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: applicat
 
 Con `chico.pdf` indexado responde `200 OK` con `"k": 20`, `"sufficientEvidence": true`, `"bestScore": 0.8967`, `"resultsCount": 1` y `"evidenceCount": 1` (ver ejemplo completo en [docs/api.md](docs/api.md#consulta)).
 
-5. **Probar desde el navegador (`/ui`, opcional):** agregá `UI_HABILITADA=true` en `.env`, recreá el contenedor con `docker compose up -d --force-recreate api` y abrí `http://localhost:8000/ui`. No habilites `/ui` en producción.
+5. **Probar desde el navegador (`/ui`, opcional):** agregá `UI_HABILITADA=true` en `.env`, recreá el contenedor con `docker compose up -d --force-recreate api` y abrí `http://localhost:8000/ui` para comparar `POST /api/query` y el agente lado a lado. No habilites `/ui` en producción.
 
 ## Configuración
 
@@ -131,7 +131,7 @@ Detalle de requests, respuestas, errores y logs en [docs/api.md](docs/api.md).
 | Método | Ruta | Qué hace |
 | --- | --- | --- |
 | `GET` | `/health` | Verifica disponibilidad de la API y conexión a la base (público). |
-| `GET` | `/ui` | Sirve la página HTML de prueba si `UI_HABILITADA=true`. |
+| `GET` | `/ui` | Sirve la página HTML de prueba lado a lado (API y agente) si `UI_HABILITADA=true`. |
 | `POST` | `/api/documents` | Sube e indexa un `.pdf` o `.md` de forma idempotente por hash. |
 | `GET` | `/api/documents` | Lista los documentos del cliente autenticado. |
 | `PUT` | `/api/documents/{id}` | Reemplaza contenido, fragmentos y embeddings de un documento existente. |
