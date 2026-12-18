@@ -25,11 +25,13 @@ Decisiones de diseño y seguridad:
 - **Mismo JWT que la API:** el `clienteId` se extrae exclusivamente del header `Authorization: Bearer <token>` firmado en `HS256` con `JWT_SECRET` (nunca del cuerpo de la solicitud).
 - **Sin llamadas innecesarias al LLM:** si `evidenceIds` viene vacío o ningún ID pertenece al cliente autenticado, el agente responde de inmediato con `sufficientEvidence: false` sin consultar al proveedor de lenguaje.
 
-## Creación del rol de solo lectura `mcp_lector`
+## Creación automática del rol de solo lectura `mcp_lector`
 
-El servidor `mcp-postgres` debe conectarse con el rol restringido `mcp_lector`, que solo tiene permiso `SELECT` sobre `public.documents` y `public.chunks` (sin acceso a `public.clientes`), transacciones en solo lectura (`default_transaction_read_only = on`) y `statement_timeout = '15s'`.
+El servidor `mcp-postgres` se conecta con el rol restringido `mcp_lector`, que solo tiene permiso `SELECT` sobre `public.documents` y `public.chunks` (sin acceso a `public.clientes`), transacciones en solo lectura (`default_transaction_read_only = on`) y `statement_timeout = '15s'`.
 
-El script [crear_mcp_lector.sql](../agente/sql/crear_mcp_lector.sql) recibe la contraseña como variable de `psql` (`:'clave'`) para no guardarla en archivos versionados y es idempotente (puede ejecutarse más de una vez sin error):
+Al levantar con `docker compose up -d --build`, el servicio de una sola ejecución `mcp-init` (imagen `pgvector/pgvector:pg16`, montando `agente/sql` en solo lectura) espera a que `db` y `api` estén `healthy` y ejecuta automáticamente [crear_mcp_lector.sql](../agente/sql/crear_mcp_lector.sql) pasando `MCP_LECTOR_CLAVE` por variable de entorno a `psql` (`-v clave`), sin escribirla en archivos ni imprimirla en logs. El script es idempotente y si `MCP_LECTOR_CLAVE` está vacía, `mcp-init` falla con un mensaje claro.
+
+Para bases externas fuera de Docker Compose también podés correr el script manualmente desde PowerShell:
 
 ```powershell
 Get-Content agente/sql/crear_mcp_lector.sql |
@@ -38,7 +40,9 @@ Get-Content agente/sql/crear_mcp_lector.sql |
 
 ## Configuración y puesta en marcha
 
-Los servicios `mcp-postgres` y `agente` viven bajo el perfil `agente` de Docker Compose, por lo que `docker compose up -d` sin perfil sigue levantando únicamente `db` y `api`. Ninguno de los dos contenedores carga `.env` completo con `env_file`: cada uno recibe solo las variables que necesita.
+Los servicios `mcp-init`, `mcp-postgres` y `agente` se levantan por defecto junto con `db` y `api` mediante `docker compose up -d --build`. La `api` **no** depende de `mcp-init`, `mcp-postgres` ni `agente`: si el agente no arranca, la API, la búsqueda y `/ui` siguen funcionando y `POST /api/responder` responde `503 AGENT_UNAVAILABLE`.
+
+Ninguno de estos contenedores carga `.env` completo con `env_file`: cada uno recibe únicamente las variables que necesita. En `mcp-postgres`, Docker Compose construye automáticamente `DATABASE_URI` como `postgresql://mcp_lector:${MCP_LECTOR_CLAVE}@db:5432/${POSTGRES_DB:-rag_db}`, de modo que la clave del rol y la de la conexión nunca quedan desfasadas.
 
 ### Variables de entorno
 
@@ -46,7 +50,7 @@ Completá en `.env` (ver la referencia completa de rangos y validaciones en [con
 
 | Variable | Default | Para qué sirve |
 | --- | --- | --- |
-| `MCP_DATABASE_URI` | *(obligatoria para `mcp-postgres`)* | Cadena de conexión de `mcp-postgres` con el rol `mcp_lector`. |
+| `MCP_LECTOR_CLAVE` | *(obligatoria para MCP)* | Contraseña del rol `mcp_lector` (usá solo letras y números porque va dentro de la URI de conexión). |
 | `JWT_SECRET` | *(obligatoria)* | Misma clave simétrica `HS256` (mínimo 32 caracteres/bytes) que usa la API. |
 | `JWT_ALGORITHM` | `HS256` | Algoritmo permitido para validar el Bearer token. |
 | `FRAGMENTOS_BACKEND` | `mcp` | `mcp` (consulta `mcp-postgres` por SSE) o `fake` (en memoria para tests). |
@@ -54,22 +58,20 @@ Completá en `.env` (ver la referencia completa de rangos y validaciones en [con
 | `MCP_TIMEOUT_SEGUNDOS` | `15` | Timeout total en segundos para leer fragmentos desde el MCP. |
 | `AGENTE_MAX_IDS` | `20` | Cantidad máxima de UUID únicos aceptados en `evidenceIds`. |
 | `LLM_PROVIDER` | `openai` | `openai` (cualquier API compatible con `/chat/completions`) o `fake`. |
-| `LLM_BASE_URL` | *(obligatoria con `openai`)* | URL base del proveedor sin `/chat/completions`. |
-| `LLM_MODEL` | *(obligatoria con `openai`)* | Identificador del modelo a invocar. |
+| `LLM_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta/openai/` *(en `.env.example`)* | URL base del proveedor sin `/chat/completions` (obligatoria con `openai`). |
+| `LLM_MODEL` | `gemini-flash-lite-latest` *(en `.env.example`)* | Identificador del modelo a invocar (obligatoria con `openai`). |
 | `LLM_API_KEY` | *(obligatoria con `openai`)* | Clave del proveedor (`SecretStr`; nunca se registra en logs). |
 | `LLM_TIMEOUT_SEGUNDOS` | `60` | Timeout HTTP en segundos hacia el proveedor del LLM. |
 | `LLM_TEMPERATURA` | `0.2` | Temperatura de muestreo enviada en `/chat/completions`. |
 | `MAX_QUERY_CHARS` | `1000` | Largo máximo de `question` tras `strip()`. |
 
-> [!NOTE]
-> Dentro de Docker Compose el host de PostgreSQL en `MCP_DATABASE_URI` es `db` (`postgresql://mcp_lector:<clave>@db:5432/rag_db`). El host `host.docker.internal` solo se usa cuando corrés el contenedor del MCP fuera de la red de Compose (por ejemplo, lanzado directamente desde OpenCode o Gemini CLI contra el puerto `5432` publicado en el host).
-
 Con `LLM_PROVIDER=openai`, si falta `LLM_BASE_URL`, `LLM_MODEL` o `LLM_API_KEY`, el servicio no arranca e informa qué variable falta sin imprimir valores.
 
-### Levantar el perfil `agente`
+### Levantar y verificar el stack
 
 ```powershell
-docker compose --profile agente up -d --build
+docker compose up -d --build
+docker compose ps
 curl.exe -s http://localhost:8001/health
 ```
 
@@ -79,10 +81,10 @@ Respuesta esperada de `GET /health` (público, sin consultar al MCP ni al LLM):
 {"status": "ok"}
 ```
 
-Si modificás variables en `.env`, recreá los contenedores del perfil:
+Si modificás variables en `.env`, recreá los contenedores afectados:
 
 ```powershell
-docker compose --profile agente up -d --force-recreate mcp-postgres agente
+docker compose up -d --force-recreate mcp-init mcp-postgres agente
 ```
 
 ## Ejemplo de uso en PowerShell (prueba directa en `:8001`)
@@ -252,7 +254,7 @@ El prompt del sistema vive en [agente/prompts/agente_soporte.md](../agente/promp
 Los tests corren dentro del contenedor `agente` con `FRAGMENTOS_BACKEND=fake` y `LLM_PROVIDER=fake`, sin red ni base de datos:
 
 ```powershell
-docker compose --profile agente run --rm --no-deps agente pytest -q
+docker compose run --rm --no-deps agente pytest -q
 ```
 
 ## Limitaciones conocidas

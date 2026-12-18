@@ -64,51 +64,68 @@ Los pasos con borde punteado todavía no están implementados.
 
 ## Inicio rápido
 
-Requisitos: [Docker Desktop](https://www.docker.com/products/docker-desktop/) instalado y en ejecución. Todos los comandos son para PowerShell desde la raíz del repo.
+Requisitos: [Docker Desktop](https://www.docker.com/products/docker-desktop/) instalado y en ejecución. Todos los comandos son para PowerShell.
 
-1. **Copiar `.env` y configurar `JWT_SECRET`** (mínimo 32 caracteres):
+1. **Clonar el repositorio:**
+
+```powershell
+git clone https://github.com/garciap-opendev/support-rag-api.git
+cd support-rag-api
+```
+
+2. **Copiar `.env.example` a `.env` y completar los 3 valores** marcados al inicio (`JWT_SECRET`, `MCP_LECTOR_CLAVE` solo con letras y números, y `LLM_API_KEY`; o `LLM_PROVIDER=fake` para probar sin proveedor externo; nunca commitees `.env`):
 
 ```powershell
 Copy-Item .env.example .env
+# Opcional: generar un JWT_SECRET aleatorio de al menos 32 caracteres
 $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
 [Convert]::ToBase64String($b) -replace '\+','-' -replace '/','_' -replace '=',''
 ```
 
-Pegá el secreto generado en `JWT_SECRET` dentro de `.env` (nunca commitees `.env`).
-
-2. **Levantar la base y la API:**
+3. **Levantar todo el stack** (`db`, `api`, `mcp-init`, `mcp-postgres` y `agente`):
 
 ```powershell
-docker compose up --build -d
-curl.exe -s http://localhost:8000/health
+docker compose up -d --build
 ```
 
-Esperado: `{"status":"ok","database":"connected"}`. Al arrancar, la API crea las tablas y carga automáticamente el cliente de prueba `omint` activo (para dar de alta otros clientes, ver [docs/api.md](docs/api.md#clientes)).
+Al arrancar, la API crea tablas y carga los clientes de `CLIENTES` (`omint` por defecto), y `mcp-init` configura automáticamente el rol de solo lectura `mcp_lector`.
 
-### Generar un token de prueba
-
-Con la API levantada, generá un JWT de 30 minutos para `omint` desde el contenedor:
+4. **Verificar que todos los servicios estén arriba:**
 
 ```powershell
-$TOKEN = docker compose exec -T api python -c "import os, jwt; from datetime import UTC, datetime, timedelta; print(jwt.encode({'clienteId': 'omint', 'exp': int((datetime.now(UTC) + timedelta(minutes=30)).timestamp())}, os.environ['JWT_SECRET'], algorithm='HS256'))"
+docker compose ps
 ```
 
-3. **Subir un PDF de prueba:**
+Esperado: `db`, `api`, `mcp-postgres` y `agente` en estado `Up` (`healthy`).
+
+5. **Generar un token** (ver [Generar un token de prueba](#generar-un-token-de-prueba)):
 
 ```powershell
-curl.exe -s -H "Authorization: Bearer $TOKEN" -F "file=@postman/archivos/chico.pdf" http://localhost:8000/api/documents
+$env:RAG_TOKEN = docker compose exec -T api python -m app.scripts.generar_token --cliente omint
 ```
 
-4. **Hacer una consulta** (guardando el JSON en UTF-8 para que las tildes lleguen bien):
+6. **Cargar documentos:** subí un PDF con `POST /api/documents` (o configurá `REPOS_POR_CLIENTE` y sincronizá; ver [docs/sync-repos.md](docs/sync-repos.md)):
+
+```powershell
+curl.exe -s -H "Authorization: Bearer $env:RAG_TOKEN" -F "file=@postman/archivos/chico.pdf" http://localhost:8000/api/documents
+```
+
+7. **Consultar con `/api/query` y `/api/responder`** (o habilitá `UI_HABILITADA=true` en `.env`, recreá `api` con `docker compose up -d --force-recreate api` y abrí `http://localhost:8000/ui`):
 
 ```powershell
 [IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Cómo reinicio el equipo?"}')
-curl.exe -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query
+$q = curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-Type: application/json" --data-binary "@consulta.json" http://localhost:8000/api/query | ConvertFrom-Json
+[IO.File]::WriteAllText("$PWD\responder.json", (@{ question = "¿Cómo reinicio el equipo?"; evidenceIds = @($q.evidenceIds) } | ConvertTo-Json -Compress))
+curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-Type: application/json" --data-binary "@responder.json" http://localhost:8000/api/responder
 ```
 
-Con `chico.pdf` indexado responde `200 OK` con `"k": 20`, `"sufficientEvidence": true`, `"bestScore": 0.8967`, `"resultsCount": 1` y `"evidenceCount": 1` (ver ejemplo completo en [docs/api.md](docs/api.md#consulta)).
+### Generar un token de prueba
 
-5. **Probar desde el navegador (`/ui`, opcional):** agregá `UI_HABILITADA=true` en `.env`, recreá el contenedor con `docker compose up -d --force-recreate api` y abrí `http://localhost:8000/ui` para comparar `POST /api/query` y el agente lado a lado. No habilites `/ui` en producción.
+Con la API levantada, generá un JWT para un cliente activo en la base (`--horas` opcional: default `8`, máximo `168`):
+
+```powershell
+$env:RAG_TOKEN = docker compose exec -T api python -m app.scripts.generar_token --cliente omint
+```
 
 ## Configuración
 
@@ -117,15 +134,16 @@ Variables principales para arrancar. La lista completa con defaults y rangos est
 | Variable | Default | Para qué sirve |
 | --- | --- | --- |
 | `DATABASE_URL` | `postgresql+psycopg://postgres:postgres@db:5432/rag_db` | Conexión a PostgreSQL + `pgvector`. |
+| `CLIENTES` | `omint:OMINT` | Lista `id:Nombre` separada por comas de clientes iniciales creados al arrancar. |
 | `JWT_SECRET` | *(obligatoria)* | Clave simétrica `HS256` (mínimo 32 caracteres/bytes). |
 | `GITHUB_TOKEN` | *(vacío)* | Token de solo lectura de GitHub (obligatorio para repos privados; sube el límite de 60 a 5000 pedidos/h). |
 | `GITLAB_TOKEN` | *(vacío)* | Token de solo lectura (`read_api`) de GitLab (obligatorio para repos privados). |
 | `REPOS_POR_CLIENTE` | `{}` | JSON en una línea que mapea cada `clienteId` a sus repos de GitHub o GitLab. |
 | `PRECARGAR_MODELO` | `true` | Carga el modelo al arrancar; poner en `false` para iterar más rápido con `--reload`. |
 | `UI_HABILITADA` | `false` | Habilita la página de prueba `GET /ui` (solo uso local/demo). |
-| `MCP_DATABASE_URI` | *(vacío)* | Conexión de solo lectura (`mcp_lector`) para `mcp-postgres` en el perfil `agente`. |
+| `MCP_LECTOR_CLAVE` | *(obligatoria para MCP)* | Contraseña del rol de solo lectura `mcp_lector` (solo letras y números); `mcp-init` y `mcp-postgres` la comparten. |
 | `LLM_PROVIDER` | `openai` | Proveedor del agente (`openai` compatible con `/chat/completions` o `fake`). |
-| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | *(vacío)* | Endpoint, modelo y clave del LLM cuando `LLM_PROVIDER=openai` (ver [docs/agente.md](docs/agente.md)). |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Gemini Flash-Lite / *(vacío)* | Endpoint, modelo y clave del LLM cuando `LLM_PROVIDER=openai` (ver [docs/agente.md](docs/agente.md)). |
 
 ## Endpoints
 
@@ -143,7 +161,7 @@ Detalle de requests, respuestas, errores y logs en [docs/api.md](docs/api.md).
 | `POST` | `/api/responder` | Reenvía la pregunta y `evidenceIds` al servicio agente por red interna y devuelve la respuesta con citas. |
 | `GET` | `/api/repos` | Lista los repositorios de GitHub o GitLab configurados para el cliente y su estado. |
 | `POST` | `/api/repos/sync` | Dispara la sincronización manual de un repositorio configurado del cliente. |
-| `POST` | `/responder` *(puerto `8001`, pruebas directas)* | Servicio agente directo: lee `evidenceIds` vía MCP de solo lectura y redacta la respuesta con citas (perfil `agente`; ver [docs/agente.md](docs/agente.md)). |
+| `POST` | `/responder` *(puerto `8001`, pruebas directas)* | Servicio agente directo: lee `evidenceIds` vía MCP de solo lectura y redacta la respuesta con citas (ver [docs/agente.md](docs/agente.md)). |
 
 ## Autenticación
 
@@ -154,6 +172,7 @@ Todos los endpoints `/api/*` requieren `Authorization: Bearer <token>` con un JW
 ```powershell
 # Unitarios (sin Postgres ni modelo real)
 docker compose run --rm --no-deps -e EMBEDDING_PROVIDER=fake api pytest -v
+docker compose run --rm --no-deps agente pytest -q
 
 # Integración (PostgreSQL + pgvector en base dedicada rag_test)
 docker compose up -d db
@@ -166,7 +185,7 @@ Más detalles (CI, `act`, Postman, `newman` y casos de oro) en [docs/pruebas.md]
 ## Estructura del repo
 
 ```text
-agente/   Servicio opcional de respuesta con citas vía MCP de PostgreSQL y LLM compatible con OpenAI
+agente/   Servicio de respuesta con citas vía MCP de PostgreSQL y LLM compatible con OpenAI
 app/      API FastAPI, modelos SQLAlchemy, servicios (ingesta, búsqueda, evidencia, sync) y /ui
 eval/     Scripts y sets de preguntas para evaluar recuperación, umbral y casos de oro
 docs/     Documentación técnica ordenada por tema y reportes de evaluación
