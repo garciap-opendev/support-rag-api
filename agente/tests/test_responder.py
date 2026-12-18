@@ -12,7 +12,12 @@ from fragmentos import (
     LectorFragmentosFake,
 )
 from llm import ClienteLLMFake, LLMNoDisponibleError, LLMRateLimitedError
-from main import app, obtener_cliente_llm, obtener_lector_fragmentos
+from main import (
+    app,
+    cargar_prompt_soporte,
+    obtener_cliente_llm,
+    obtener_lector_fragmentos,
+)
 from helpers import crear_token_jwt
 
 ID_1 = UUID("11111111-1111-1111-1111-111111111111")
@@ -364,3 +369,32 @@ def test_log_por_pedido_no_incluye_pregunta_respuesta_ni_contenido(
     assert pregunta_sensible not in texto_logs
     assert contenido_sensible not in texto_logs
     assert respuesta_sensible not in texto_logs
+
+
+def test_prompt_soporte_exige_no_citar_cuando_falta_informacion(
+    client: TestClient,
+    lector_fake: LectorFragmentosFake,
+    llm_fake: ClienteLLMFake,
+) -> None:
+    regla_sin_citas = (
+        "En ese caso respondé solo eso, en una o dos oraciones, sin citas."
+    )
+    prompt = cargar_prompt_soporte()
+    assert regla_sin_citas in prompt
+
+    lector_fake.agregar("cliente-a", _frag(ID_1, content="Fragmento parcial."))
+    llm_fake.respuesta = (
+        "No cuento con información suficiente en la documentación disponible "
+        "para responder esta consulta."
+    )
+
+    resp = client.post(
+        "/responder",
+        json={"question": "¿Cuál es el código interno?", "evidenceIds": [str(ID_1)]},
+        headers=_headers("cliente-a"),
+    )
+    assert resp.status_code == 200
+    cuerpo = resp.json()
+    assert regla_sin_citas in llm_fake.llamadas[0]["system_prompt"]
+    assert cuerpo["citations"] == []
+    assert cuerpo["inventedCitations"] == []
