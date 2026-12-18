@@ -46,7 +46,7 @@ docker compose up -d --force-recreate api
 | Variable | Default | Rango / valores válidos | Para qué sirve |
 | --- | --- | --- | --- |
 | `MAX_UPLOAD_MB` | `12` | Entero `> 0` | Tamaño máximo por archivo en megabytes binarios (`1 MB = 1 048 576 bytes`); si se supera responde `413 FILE_TOO_LARGE` (también limita archivos sincronizados desde GitHub o GitLab). |
-| `MAX_QUERY_CHARS` | `1000` | Entero `> 0` | Largo máximo de `question` (tras `strip()`) en `POST /api/query`; si se supera responde `400 QUERY_TOO_LONG`. |
+| `MAX_QUERY_CHARS` | `1000` | Entero `> 0` | Largo máximo de `question` (tras `strip()`) en `POST /api/query` y `POST /api/responder`; si se supera responde `400 QUERY_TOO_LONG`. |
 
 ### Evidencia suficiente y selección de evidencia
 
@@ -87,10 +87,12 @@ REPOS_POR_CLIENTE='{"demo":[{"repo":"owner/nombre","rama":"main","carpeta":"docs
 
 ### Agente de respuesta
 
-Variables usadas por los servicios opcionales `mcp-postgres` y `agente` (`docker compose --profile agente ...`, definidas en `agente/config.py` y `docker-compose.yml`). El agente también reutiliza `JWT_SECRET`, `JWT_ALGORITHM` y `MAX_QUERY_CHARS` con las mismas reglas que la API. Para más detalles operativos, ver [agente.md](agente.md).
+Variables usadas por la API para reenviar `POST /api/responder` al servicio agente (`AGENTE_URL` y `AGENTE_TIMEOUT_SEGUNDOS`, definidas en `app/config.py`) y por los servicios opcionales `mcp-postgres` y `agente` (`docker compose --profile agente ...`, definidas en `agente/config.py` y `docker-compose.yml`). El agente también reutiliza `JWT_SECRET`, `JWT_ALGORITHM` y `MAX_QUERY_CHARS` con las mismas reglas que la API. Para más detalles operativos, ver [agente.md](agente.md).
 
 | Variable | Default | Rango / valores válidos | Para qué sirve |
 | --- | --- | --- | --- |
+| `AGENTE_URL` | `http://agente:8001` | URL con `http://` o `https://` y host válido *(se quita la barra final)* | URL base del servicio `agente` a la que la API reenvía `POST /api/responder` (`app/config.py`). No usar `localhost` dentro de Docker Compose: dentro del contenedor `api`, `localhost` es la propia API. |
+| `AGENTE_TIMEOUT_SEGUNDOS` | `90` | Decimal `> 0` | Timeout HTTP de la API al llamar al agente (`app/config.py`). Tiene que ser mayor que `LLM_TIMEOUT_SEGUNDOS` (`60` s por defecto) para contemplar lectura de fragmentos vía MCP y generación del LLM; si se agota, responde `504 AGENT_TIMEOUT`. |
 | `MCP_DATABASE_URI` | *(vacío; obligatoria al levantar `mcp-postgres`)* | URI PostgreSQL (`postgresql://mcp_lector:<clave>@db:5432/rag_db`) | Conexión de solo lectura que Docker Compose inyecta como `DATABASE_URI` únicamente a `mcp-postgres`. |
 | `FRAGMENTOS_BACKEND` | `mcp` | `mcp` \| `fake` | Origen de fragmentos en el agente: servidor MCP por SSE o almacén en memoria para tests. |
 | `MCP_URL` | `http://mcp-postgres:8000/sse` | URL HTTP/HTTPS no vacía (con `FRAGMENTOS_BACKEND=mcp`) | Endpoint SSE del contenedor `mcp-postgres` dentro de la red de Compose. |
@@ -103,10 +105,10 @@ Variables usadas por los servicios opcionales `mcp-postgres` y `agente` (`docker
 | `LLM_TIMEOUT_SEGUNDOS` | `60` | Decimal `> 0` | Timeout HTTP en segundos al llamar a `/chat/completions`. |
 | `LLM_TEMPERATURA` | `0.2` | Decimal en `[0.0, 2.0]` | Temperatura enviada al modelo en `/chat/completions`. |
 
-Cada vez que modifiques variables del agente en `.env`, recreá los contenedores del perfil:
+Cada vez que modifiques variables del agente en `.env`, recreá los contenedores del perfil (y `api` si cambiaste `AGENTE_URL` o `AGENTE_TIMEOUT_SEGUNDOS`):
 
 ```powershell
-docker compose --profile agente up -d --force-recreate mcp-postgres agente
+docker compose --profile agente up -d --force-recreate api mcp-postgres agente
 ```
 
 ## Variables opcionales adicionales (no incluidas en `.env.example`)

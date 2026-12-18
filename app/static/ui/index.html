@@ -42,7 +42,7 @@
     }
 
     main {
-      max-width: 900px;
+      max-width: 1280px;
       margin: 0 auto;
     }
 
@@ -221,7 +221,142 @@
     }
 
     .hidden {
-      display: none;
+      display: none !important;
+    }
+
+    .comparison-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    .comparison-col {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      min-width: 0;
+    }
+
+    .column-title {
+      margin: 0 0 16px;
+      padding-bottom: 10px;
+      border-bottom: 2px solid var(--border);
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .agent-loading {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 20px;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .spinner {
+      width: 18px;
+      height: 18px;
+      border: 3px solid var(--border);
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      flex-shrink: 0;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    .agent-meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      word-break: break-word;
+    }
+
+    .agent-answer-box {
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+
+    .agent-answer-text {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.98rem;
+      line-height: 1.6;
+      color: var(--text);
+    }
+
+    .citation-invented {
+      display: inline-block;
+      padding: 0 5px;
+      border-radius: 4px;
+      background-color: var(--err-bg);
+      border: 1px solid var(--err-border);
+      color: var(--err-text);
+      font-weight: 700;
+    }
+
+    .citations-section {
+      margin-top: 16px;
+    }
+
+    .citations-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .citation-item {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 10px 12px;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.93rem;
+      word-break: break-word;
+    }
+
+    .citation-num {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background-color: #dbeafe;
+      color: #1e3a8a;
+      font-weight: 700;
+      font-size: 0.85rem;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    .citation-origin {
+      color: var(--text);
     }
 
     .alert {
@@ -410,12 +545,19 @@
       color: var(--text);
     }
 
+    @media (max-width: 900px) {
+      .comparison-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
     @media (max-width: 640px) {
       body {
         padding: 16px 12px 32px;
       }
 
       .card,
+      .comparison-col,
       .evidence-section {
         padding: 16px;
       }
@@ -439,7 +581,7 @@
   <main>
     <header>
       <h1>Support RAG API · Consulta de prueba</h1>
-      <p class="subtitle">Página de prueba y demostración para consultar <code>POST /api/query</code> desde el navegador sin Postman.</p>
+      <p class="subtitle">Página de prueba para comparar <code>POST /api/query</code> (Modelo 1) y <code>POST /api/responder</code> (Sistema 2) lado a lado desde el navegador.</p>
     </header>
 
     <section class="card" aria-label="Formulario de consulta">
@@ -464,7 +606,7 @@
             >Mostrar</button>
           </div>
           <p class="help">
-            Generalo con el comando de la sección 'Generar un token de prueba' del README (dura 30 minutos).
+            Generalo con el comando de la sección 'Generar un token de prueba' del README.
             El token no se guarda: vive solo en memoria mientras esta página esté abierta.
           </p>
         </div>
@@ -506,9 +648,21 @@
       </form>
     </section>
 
-    <section id="feedback" class="hidden" aria-live="polite"></section>
-    <section id="evidence-section" class="evidence-section hidden" aria-live="polite"></section>
-    <section id="results-section" class="hidden" aria-live="polite"></section>
+    <section id="form-error" class="hidden" aria-live="polite"></section>
+
+    <div id="comparison-grid" class="comparison-grid hidden">
+      <section id="columna-api" class="comparison-col" aria-labelledby="titulo-columna-api">
+        <h2 id="titulo-columna-api" class="column-title">Modelo 1 (API)</h2>
+        <section id="feedback" class="hidden" aria-live="polite"></section>
+        <section id="evidence-section" class="evidence-section hidden" aria-live="polite"></section>
+        <section id="results-section" class="hidden" aria-live="polite"></section>
+      </section>
+
+      <section id="columna-agente" class="comparison-col" aria-labelledby="titulo-columna-agente">
+        <h2 id="titulo-columna-agente" class="column-title">Sistema 2 (agente)</h2>
+        <div id="agente-contenido" aria-live="polite"></div>
+      </section>
+    </div>
   </main>
 
   <script>
@@ -517,11 +671,14 @@
 
       const MAX_FRAGMENTO = 400;
       const MAX_QUESTION_CHARS = 1000;
+      const TIMEOUT_AGENTE_MS = 100000;
 
       const MSG_EVIDENCIA_NO_ALCANZA =
         "No se envía evidencia al LLM porque la evidencia no alcanza.";
       const MSG_EVIDENCIA_FILTRADA =
         "Ningún fragmento superó los filtros de evidencia.";
+      const MSG_AGENTE_SIN_MODELO =
+        "No se llamó al modelo: la evidencia no alcanza.";
 
       const MOTIVOS_LEGIBLES = {
         score_suficiente: "El mejor score alcanzó el umbral",
@@ -539,6 +696,23 @@
         UNKNOWN_CLIENT: "El clienteId del token no existe o está inactivo."
       };
 
+      const PISTAS_ERROR_AGENTE = {
+        AGENT_UNAVAILABLE: "El agente no está levantado. Levantalo con: docker compose --profile agente up -d",
+        AGENT_TIMEOUT: "El agente tardó demasiado en responder. Probá de nuevo.",
+        AGENT_INVALID_RESPONSE: "El agente devolvió una respuesta inválida.",
+        LLM_RATE_LIMITED: "Se agotó la cuota del modelo. Probá en unos minutos o cambiá de modelo.",
+        LLM_UNAVAILABLE: "El modelo no respondió. Probá de nuevo.",
+        FRAGMENTS_UNAVAILABLE: "El agente no pudo leer los fragmentos de la base.",
+        TOKEN_EXPIRED: "El token venció: generá uno nuevo.",
+        TOKEN_MISSING: "Revisá el token pegado.",
+        TOKEN_INVALID: "Revisá el token pegado.",
+        UNKNOWN_CLIENT: "El clienteId del token no existe o está inactivo.",
+        BAD_REQUEST: "La pregunta enviada al agente no es válida.",
+        QUERY_TOO_LONG: "La pregunta supera el largo máximo permitido por el agente.",
+        INVALID_EVIDENCE_IDS: "Los identificadores de evidencia enviados al agente no son válidos.",
+        TOO_MANY_EVIDENCE_IDS: "Se enviaron más fragmentos de los que acepta el agente."
+      };
+
       const form = document.getElementById("query-form");
       const tokenInput = document.getElementById("token");
       const toggleTokenBtn = document.getElementById("toggle-token");
@@ -546,9 +720,12 @@
       const questionCounter = document.getElementById("question-counter");
       const kInput = document.getElementById("k");
       const submitBtn = document.getElementById("submit-btn");
+      const formErrorEl = document.getElementById("form-error");
+      const comparisonGrid = document.getElementById("comparison-grid");
       const feedbackEl = document.getElementById("feedback");
       const evidenceSection = document.getElementById("evidence-section");
       const resultsSection = document.getElementById("results-section");
+      const agenteContenido = document.getElementById("agente-contenido");
 
       let consultando = false;
 
@@ -583,29 +760,27 @@
       });
 
       function limpiarSalida() {
+        formErrorEl.replaceChildren();
+        formErrorEl.classList.add("hidden");
+        comparisonGrid.classList.add("hidden");
         feedbackEl.replaceChildren();
         feedbackEl.classList.add("hidden");
         evidenceSection.replaceChildren();
         evidenceSection.className = "evidence-section hidden";
         resultsSection.replaceChildren();
         resultsSection.classList.add("hidden");
+        agenteContenido.replaceChildren();
       }
 
-      function mostrarError(titulo, mensaje, pista, duracionMs) {
-        feedbackEl.replaceChildren();
-        evidenceSection.replaceChildren();
-        evidenceSection.className = "evidence-section hidden";
-        resultsSection.replaceChildren();
-        resultsSection.classList.add("hidden");
-
+      function crearCajaError(titulo, mensaje, pista, duracionMs, nivelTitulo) {
         const caja = document.createElement("div");
         caja.className = "alert alert-error";
         caja.setAttribute("role", "alert");
 
-        const h2 = document.createElement("h2");
-        h2.className = "alert-title";
-        h2.textContent = titulo;
-        caja.appendChild(h2);
+        const heading = document.createElement(nivelTitulo || "h2");
+        heading.className = "alert-title";
+        heading.textContent = titulo;
+        caja.appendChild(heading);
 
         const pMensaje = document.createElement("p");
         pMensaje.className = "alert-message";
@@ -626,8 +801,325 @@
           caja.appendChild(pTiempo);
         }
 
-        feedbackEl.appendChild(caja);
-        feedbackEl.classList.remove("hidden");
+        return caja;
+      }
+
+      function mostrarError(titulo, mensaje, pista, duracionMs) {
+        limpiarSalida();
+        formErrorEl.appendChild(crearCajaError(titulo, mensaje, pista, duracionMs, "h2"));
+        formErrorEl.classList.remove("hidden");
+      }
+
+      function mostrarEstadoCargandoAgente() {
+        agenteContenido.replaceChildren();
+
+        const caja = document.createElement("div");
+        caja.className = "agent-loading";
+
+        const spinner = document.createElement("span");
+        spinner.className = "spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        caja.appendChild(spinner);
+
+        const texto = document.createElement("span");
+        texto.textContent = "Generando respuesta…";
+        caja.appendChild(texto);
+
+        agenteContenido.appendChild(caja);
+      }
+
+      function mostrarErrorAgente(titulo, mensaje, pista, duracionMs) {
+        agenteContenido.replaceChildren();
+        agenteContenido.appendChild(crearCajaError(titulo, mensaje, pista, duracionMs, "h3"));
+      }
+
+      function formatearCita(cita) {
+        const partes = [];
+        if (cita.filename) {
+          partes.push(cita.filename);
+        }
+        if (cita.page !== null && cita.page !== undefined) {
+          partes.push("página " + cita.page);
+        }
+        if (cita.path && cita.path !== cita.filename) {
+          partes.push(cita.path);
+        }
+        if (cita.repo) {
+          partes.push(cita.repo);
+        }
+        if (partes.length === 0) {
+          return "(sin origen)";
+        }
+        return partes.join(" · ");
+      }
+
+      function renderizarTextoRespuesta(contenedor, texto, setInventadas) {
+        if (!texto) {
+          return;
+        }
+        if (setInventadas.size === 0) {
+          contenedor.textContent = texto;
+          return;
+        }
+        const patron = /\[(\d+)\]/g;
+        let ultimoIndice = 0;
+        let coincidencia;
+        while ((coincidencia = patron.exec(texto)) !== null) {
+          const numero = Number(coincidencia[1]);
+          if (!setInventadas.has(numero)) {
+            continue;
+          }
+          if (coincidencia.index > ultimoIndice) {
+            contenedor.appendChild(
+              document.createTextNode(texto.slice(ultimoIndice, coincidencia.index))
+            );
+          }
+          const marca = document.createElement("span");
+          marca.className = "citation-invented";
+          marca.textContent = coincidencia[0];
+          marca.title = "Cita a un fragmento inexistente";
+          contenedor.appendChild(marca);
+          ultimoIndice = patron.lastIndex;
+        }
+        if (ultimoIndice < texto.length) {
+          contenedor.appendChild(document.createTextNode(texto.slice(ultimoIndice)));
+        }
+      }
+
+      function mostrarRespuestaAgente(dataAgente, duracionClienteMs) {
+        agenteContenido.replaceChildren();
+
+        const duracionMs =
+          typeof dataAgente.durationMs === "number" ? dataAgente.durationMs : duracionClienteMs;
+        const pedidos =
+          typeof dataAgente.fragmentsRequested === "number" ? dataAgente.fragmentsRequested : 0;
+        const leidos =
+          typeof dataAgente.fragmentsRead === "number" ? dataAgente.fragmentsRead : 0;
+        const modelo =
+          typeof dataAgente.model === "string" && dataAgente.model.trim()
+            ? dataAgente.model.trim()
+            : null;
+        const answerTexto = typeof dataAgente.answer === "string" ? dataAgente.answer : "";
+        const citas = Array.isArray(dataAgente.citations) ? dataAgente.citations : [];
+        const citasInventadas = Array.isArray(dataAgente.inventedCitations)
+          ? dataAgente.inventedCitations.filter(function (n) {
+              return typeof n === "number" && Number.isInteger(n);
+            })
+          : [];
+        const setInventadas = new Set(citasInventadas);
+        const noSeLlamoAlModelo = modelo === null;
+
+        if (noSeLlamoAlModelo) {
+          const avisoSinModelo = document.createElement("div");
+          avisoSinModelo.className = "alert alert-warn";
+
+          const tituloSinModelo = document.createElement("h3");
+          tituloSinModelo.className = "alert-title";
+          tituloSinModelo.textContent = MSG_AGENTE_SIN_MODELO;
+          avisoSinModelo.appendChild(tituloSinModelo);
+
+          if (answerTexto) {
+            const pSinModelo = document.createElement("p");
+            pSinModelo.className = "alert-message";
+            pSinModelo.textContent = answerTexto;
+            avisoSinModelo.appendChild(pSinModelo);
+          }
+
+          const pMetaSinModelo = document.createElement("p");
+          pMetaSinModelo.className = "alert-meta";
+          pMetaSinModelo.textContent =
+            "Modelo: - · Tiempo: " + duracionMs + " ms · Fragmentos leídos: " +
+            leidos + " de " + pedidos;
+          avisoSinModelo.appendChild(pMetaSinModelo);
+
+          agenteContenido.appendChild(avisoSinModelo);
+          return;
+        }
+
+        if (citasInventadas.length > 0) {
+          const alertaInventadas = document.createElement("div");
+          alertaInventadas.className = "alert alert-warn";
+          alertaInventadas.setAttribute("role", "alert");
+
+          const tituloAlerta = document.createElement("h3");
+          tituloAlerta.className = "alert-title";
+          tituloAlerta.textContent = "Advertencia: citas inventadas";
+          alertaInventadas.appendChild(tituloAlerta);
+
+          const numerosTexto = citasInventadas
+            .map(function (n) {
+              return "[" + n + "]";
+            })
+            .join(", ");
+          const mensajeAlerta = document.createElement("p");
+          mensajeAlerta.className = "alert-message";
+          mensajeAlerta.textContent =
+            "La respuesta cita fragmentos que no existen: " + numerosTexto;
+          alertaInventadas.appendChild(mensajeAlerta);
+
+          agenteContenido.appendChild(alertaInventadas);
+        }
+
+        const barraMeta = document.createElement("div");
+        barraMeta.className = "agent-meta-bar";
+
+        const spanModelo = document.createElement("span");
+        spanModelo.textContent = "Modelo: " + modelo;
+        barraMeta.appendChild(spanModelo);
+
+        const spanTiempo = document.createElement("span");
+        spanTiempo.textContent = "Tiempo: " + duracionMs + " ms";
+        barraMeta.appendChild(spanTiempo);
+
+        const spanFragmentos = document.createElement("span");
+        spanFragmentos.textContent = "Fragmentos leídos: " + leidos + " de " + pedidos;
+        barraMeta.appendChild(spanFragmentos);
+
+        agenteContenido.appendChild(barraMeta);
+
+        const cajaRespuesta = document.createElement("div");
+        cajaRespuesta.className = "agent-answer-box";
+
+        const tituloRespuesta = document.createElement("h3");
+        tituloRespuesta.className = "section-title";
+        tituloRespuesta.textContent = "Respuesta";
+        cajaRespuesta.appendChild(tituloRespuesta);
+
+        const parrafoRespuesta = document.createElement("p");
+        parrafoRespuesta.className = "agent-answer-text";
+        renderizarTextoRespuesta(parrafoRespuesta, answerTexto, setInventadas);
+        cajaRespuesta.appendChild(parrafoRespuesta);
+
+        agenteContenido.appendChild(cajaRespuesta);
+
+        const seccionCitas = document.createElement("div");
+        seccionCitas.className = "citations-section";
+
+        const tituloCitas = document.createElement("h3");
+        tituloCitas.className = "section-title";
+        tituloCitas.textContent = "Citas (" + citas.length + ")";
+        seccionCitas.appendChild(tituloCitas);
+
+        if (citas.length === 0) {
+          const sinCitas = document.createElement("div");
+          sinCitas.className = "empty-state";
+          sinCitas.textContent = "La respuesta no incluyó citas a fragmentos.";
+          seccionCitas.appendChild(sinCitas);
+        } else {
+          const listaCitas = document.createElement("ol");
+          listaCitas.className = "citations-list";
+
+          for (let i = 0; i < citas.length; i += 1) {
+            const cita = citas[i] || {};
+            const li = document.createElement("li");
+            li.className = "citation-item";
+
+            const badgeNum = document.createElement("span");
+            badgeNum.className = "citation-num";
+            const numeroCita =
+              cita.n !== null && cita.n !== undefined ? cita.n : (i + 1);
+            badgeNum.textContent = "[" + numeroCita + "]";
+            li.appendChild(badgeNum);
+
+            const origenCita = document.createElement("span");
+            origenCita.className = "citation-origin";
+            origenCita.textContent = formatearCita(cita);
+            li.appendChild(origenCita);
+
+            listaCitas.appendChild(li);
+          }
+
+          seccionCitas.appendChild(listaCitas);
+        }
+
+        agenteContenido.appendChild(seccionCitas);
+      }
+
+      async function consultarAgente(token, question, evidenceIds) {
+        mostrarEstadoCargandoAgente();
+
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(function () {
+          controller.abort();
+        }, TIMEOUT_AGENTE_MS);
+        const inicioAgente = performance.now();
+
+        try {
+          const respuesta = await fetch("/api/responder", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": "Bearer " + token
+            },
+            body: JSON.stringify({
+              question: question,
+              evidenceIds: evidenceIds
+            }),
+            signal: controller.signal
+          });
+
+          const duracionClienteMs = Math.round(performance.now() - inicioAgente);
+
+          let dataAgente = null;
+          try {
+            dataAgente = await respuesta.json();
+          } catch (_err) {
+            dataAgente = null;
+          }
+
+          if (respuesta.status === 200) {
+            if (!dataAgente || typeof dataAgente !== "object") {
+              mostrarErrorAgente(
+                "Error en el agente",
+                "El agente devolvió una respuesta inválida.",
+                null,
+                duracionClienteMs
+              );
+              return;
+            }
+            mostrarRespuestaAgente(dataAgente, duracionClienteMs);
+            return;
+          }
+
+          if (
+            dataAgente &&
+            typeof dataAgente === "object" &&
+            typeof dataAgente.error === "string" &&
+            typeof dataAgente.mensaje === "string"
+          ) {
+            const detalle = respuesta.status + " " + dataAgente.error + ": " + dataAgente.mensaje;
+            const pista = PISTAS_ERROR_AGENTE[dataAgente.error] || null;
+            mostrarErrorAgente("Error en el agente", detalle, pista, duracionClienteMs);
+            return;
+          }
+
+          mostrarErrorAgente(
+            "Error en el agente",
+            "El agente devolvió una respuesta inesperada (HTTP " + respuesta.status + ").",
+            null,
+            duracionClienteMs
+          );
+        } catch (err) {
+          const duracionClienteMs = Math.round(performance.now() - inicioAgente);
+          if (err && err.name === "AbortError") {
+            const segundos = Math.round(TIMEOUT_AGENTE_MS / 1000);
+            mostrarErrorAgente(
+              "Tiempo de espera agotado",
+              "El agente tardó más de " + segundos + " segundos en responder y se canceló la solicitud.",
+              "Probá de nuevo o revisá los logs del servicio agente.",
+              duracionClienteMs
+            );
+            return;
+          }
+          mostrarErrorAgente(
+            "No se pudo conectar con la API",
+            "No se pudo conectar con la API al pedir la respuesta. Revisá que la API siga levantada.",
+            null,
+            duracionClienteMs
+          );
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
       }
 
       function formatearOrigen(item) {
@@ -884,6 +1376,7 @@
         }
 
         resultsSection.classList.remove("hidden");
+        comparisonGrid.classList.remove("hidden");
       }
 
       async function ejecutarConsulta() {
@@ -942,6 +1435,8 @@
               return;
             }
             mostrarResultados(data, duracionMs);
+            const evidenceIds = Array.isArray(data.evidenceIds) ? data.evidenceIds : [];
+            await consultarAgente(token, question, evidenceIds);
             return;
           }
 

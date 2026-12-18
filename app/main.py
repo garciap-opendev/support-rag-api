@@ -16,6 +16,7 @@ from app.api.consulta import router as consulta_router
 from app.api.documentos_cliente import router as documentos_cliente_router
 from app.api.documents import router as documents_router
 from app.api.repos import router as repos_router
+from app.api.respuesta import router as respuesta_router
 from app.config import settings
 from app.database import SessionLocal, get_db, init_db
 from app.services.embeddings import precargar_modelo
@@ -35,6 +36,9 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# Evita que clientes HTTP registren URLs internas (como AGENTE_URL) en nivel INFO.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
@@ -111,6 +115,7 @@ app.include_router(documents_router)
 app.include_router(documentos_cliente_router)
 app.include_router(consulta_router)
 app.include_router(repos_router)
+app.include_router(respuesta_router)
 
 
 @app.get("/health")

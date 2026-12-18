@@ -1,14 +1,17 @@
 # Agente de respuesta
 
-Servicio HTTP independiente (`agente/`, puerto `8001`) que recibe una pregunta y la lista de `evidenceIds` devuelta por `POST /api/query`, recupera esos fragmentos a través del servidor MCP genérico de PostgreSQL en modo de solo lectura y redacta una respuesta formal con citas numeradas mediante una API compatible con OpenAI (`/chat/completions`).
+Servicio HTTP independiente (`agente/`, puerto interno `8001`) que recibe una pregunta y la lista de `evidenceIds` devuelta por `POST /api/query`, recupera esos fragmentos a través del servidor MCP genérico de PostgreSQL en modo de solo lectura y redacta una respuesta formal con citas numeradas mediante una API compatible con OpenAI (`/chat/completions`).
+
+La UI (`/ui`) y los clientes consumen el servicio a través de `POST /api/responder` en la API (`:8000`), que reenvía el pedido al agente por la red interna de Docker (`AGENTE_URL=http://agente:8001`). El puerto `8001` queda publicado en el host únicamente para pruebas directas (Postman o `curl`).
 
 ## Flujo de extremo a extremo
 
 ```mermaid
 flowchart LR
-    C["UI o Postman"] -->|"POST /api/query"| API["API (:8000)"]
+    C["UI o cliente"] -->|"POST /api/query"| API["API (:8000)"]
     API -->|"evidenceIds"| C
-    C -->|"POST /responder"| AG["Agente (:8001)"]
+    C -->|"POST /api/responder"| API
+    API -->|"POST /responder (red interna)"| AG["Agente (:8001)"]
     AG -->|"SSE execute_sql (solo lectura)"| MCP["mcp-postgres (:8000 interno)"]
     MCP -->|"SELECT con mcp_lector"| DB[("PostgreSQL")]
     AG -->|"POST /chat/completions"| LLM["Proveedor LLM"]
@@ -17,6 +20,7 @@ flowchart LR
 
 Decisiones de diseño y seguridad:
 
+- **Un solo punto de entrada (sin CORS en el agente):** la UI y los clientes hablan solo con la API (`:8000`), que reenvía `POST /api/responder` a `{AGENTE_URL}/responder` por la red interna de Docker Compose con `AGENTE_TIMEOUT_SEGUNDOS` (`90` s por defecto; ver [api.md](api.md#post-apiresponder) y [configuracion.md](configuracion.md#agente-de-respuesta)). El puerto `8001` queda publicado solo para pruebas directas desde Postman o `curl`.
 - **Sin SQL generado por el modelo:** el LLM no recibe herramientas ni escribe consultas SQL. El propio servicio `agente` invoca `execute_sql` en `crystaldba/postgres-mcp:0.3.0` (`--access-mode=restricted`) con una única consulta `SELECT` fija filtrada por `client_id` y por los UUID validados.
 - **Mismo JWT que la API:** el `clienteId` se extrae exclusivamente del header `Authorization: Bearer <token>` firmado en `HS256` con `JWT_SECRET` (nunca del cuerpo de la solicitud).
 - **Sin llamadas innecesarias al LLM:** si `evidenceIds` viene vacío o ningún ID pertenece al cliente autenticado, el agente responde de inmediato con `sufficientEvidence: false` sin consultar al proveedor de lenguaje.
@@ -81,9 +85,9 @@ Si modificás variables en `.env`, recreá los contenedores del perfil:
 docker compose --profile agente up -d --force-recreate mcp-postgres agente
 ```
 
-## Ejemplo de uso en PowerShell
+## Ejemplo de uso en PowerShell (prueba directa en `:8001`)
 
-Con un `$TOKEN` válido generado como en el [inicio rápido](../README.md#generar-un-token-de-prueba) y documentos ya indexados:
+Para clientes normales (y desde `/ui`), enviá el pedido a `POST http://localhost:8000/api/responder` (ver [api.md](api.md#post-apiresponder)). Si querés probar el contenedor `agente` directamente contra el puerto `8001` publicado, con un `$TOKEN` válido generado como en el [inicio rápido](../README.md#generar-un-token-de-prueba) y documentos ya indexados:
 
 1. **Consultar `POST /api/query` y obtener los `evidenceIds`:**
 
