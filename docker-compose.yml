@@ -29,5 +29,42 @@ services:
       db:
         condition: service_healthy
 
+  mcp-postgres:
+    profiles: ["agente"]
+    image: crystaldba/postgres-mcp:0.3.0
+    command: ["--access-mode=restricted", "--transport=sse"]
+    environment:
+      DATABASE_URI: ${MCP_DATABASE_URI:-}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  agente:
+    profiles: ["agente"]
+    build:
+      context: ./agente
+      dockerfile: Dockerfile
+      target: dev
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./agente:/app
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      FRAGMENTOS_BACKEND: ${FRAGMENTOS_BACKEND:-mcp}
+      MCP_URL: ${MCP_URL:-http://mcp-postgres:8000/sse}
+      MCP_TIMEOUT_SEGUNDOS: ${MCP_TIMEOUT_SEGUNDOS:-15}
+      AGENTE_MAX_IDS: ${AGENTE_MAX_IDS:-20}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openai}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_TIMEOUT_SEGUNDOS: ${LLM_TIMEOUT_SEGUNDOS:-60}
+      LLM_TEMPERATURA: ${LLM_TEMPERATURA:-0.2}
+      MAX_QUERY_CHARS: ${MAX_QUERY_CHARS:-1000}
+    depends_on:
+      - mcp-postgres
+
 volumes:
   postgres_data:

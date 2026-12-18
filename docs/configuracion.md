@@ -85,6 +85,30 @@ Ejemplo de `REPOS_POR_CLIENTE` combinando un repositorio de GitHub y uno de GitL
 REPOS_POR_CLIENTE='{"demo":[{"repo":"owner/nombre","rama":"main","carpeta":"docs"},{"repo":"grupo/subgrupo/manuales","proveedor":"gitlab","rama":"main","carpeta":"docs"}]}'
 ```
 
+### Agente de respuesta
+
+Variables usadas por los servicios opcionales `mcp-postgres` y `agente` (`docker compose --profile agente ...`, definidas en `agente/config.py` y `docker-compose.yml`). El agente también reutiliza `JWT_SECRET`, `JWT_ALGORITHM` y `MAX_QUERY_CHARS` con las mismas reglas que la API. Para más detalles operativos, ver [agente.md](agente.md).
+
+| Variable | Default | Rango / valores válidos | Para qué sirve |
+| --- | --- | --- | --- |
+| `MCP_DATABASE_URI` | *(vacío; obligatoria al levantar `mcp-postgres`)* | URI PostgreSQL (`postgresql://mcp_lector:<clave>@db:5432/rag_db`) | Conexión de solo lectura que Docker Compose inyecta como `DATABASE_URI` únicamente a `mcp-postgres`. |
+| `FRAGMENTOS_BACKEND` | `mcp` | `mcp` \| `fake` | Origen de fragmentos en el agente: servidor MCP por SSE o almacén en memoria para tests. |
+| `MCP_URL` | `http://mcp-postgres:8000/sse` | URL HTTP/HTTPS no vacía (con `FRAGMENTOS_BACKEND=mcp`) | Endpoint SSE del contenedor `mcp-postgres` dentro de la red de Compose. |
+| `MCP_TIMEOUT_SEGUNDOS` | `15` | Decimal `> 0` | Timeout máximo en segundos para abrir sesión SSE y ejecutar `execute_sql` en el MCP. |
+| `AGENTE_MAX_IDS` | `20` | Entero `>= 1` | Máximo de UUID únicos aceptados en `evidenceIds` de `POST /responder` (más que esto devuelve `400 TOO_MANY_EVIDENCE_IDS`). |
+| `LLM_PROVIDER` | `openai` | `openai` \| `fake` | Proveedor de generación: API HTTP compatible con OpenAI (`/chat/completions`) o respuesta fija en memoria (`fake`). |
+| `LLM_BASE_URL` | *(vacío)* | Obligatoria no vacía si `LLM_PROVIDER=openai` | URL base del proveedor compatible con OpenAI (por ejemplo `https://generativelanguage.googleapis.com/v1beta/openai/`). Si falta con `openai`, el agente no arranca. |
+| `LLM_MODEL` | *(vacío)* | Obligatoria no vacía si `LLM_PROVIDER=openai` | Nombre del modelo enviado en `/chat/completions` (por ejemplo `gemini-flash-lite-latest`). Si falta con `openai`, el agente no arranca. |
+| `LLM_API_KEY` | *(vacío)* | `SecretStr`; obligatoria no vacía si `LLM_PROVIDER=openai` | Clave Bearer del proveedor de LLM. Nunca se muestra en logs ni en mensajes de error. |
+| `LLM_TIMEOUT_SEGUNDOS` | `60` | Decimal `> 0` | Timeout HTTP en segundos al llamar a `/chat/completions`. |
+| `LLM_TEMPERATURA` | `0.2` | Decimal en `[0.0, 2.0]` | Temperatura enviada al modelo en `/chat/completions`. |
+
+Cada vez que modifiques variables del agente en `.env`, recreá los contenedores del perfil:
+
+```powershell
+docker compose --profile agente up -d --force-recreate mcp-postgres agente
+```
+
 ## Variables opcionales adicionales (no incluidas en `.env.example`)
 
 | Variable | Default | Dónde se usa | Para qué sirve |
