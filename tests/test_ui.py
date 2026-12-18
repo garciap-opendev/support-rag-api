@@ -189,7 +189,7 @@ def test_ui_formatear_origen_muestra_pagina_para_pdf_de_repos(
 def test_ui_contiene_columnas_lado_a_lado_y_flujo_agente(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """El HTML incluye las dos columnas, la URL del agente por defecto y el contrato de /responder."""
+    """El HTML incluye las dos columnas, llama a /api/responder y ya no pide URL del agente."""
     monkeypatch.setattr(settings, "ui_habilitada", True)
 
     respuesta = _cliente_sin_lifespan().get("/ui")
@@ -197,15 +197,16 @@ def test_ui_contiene_columnas_lado_a_lado_y_flujo_agente(
     assert respuesta.status_code == 200
     html = respuesta.text
 
-    assert "/responder" in html
+    assert "/api/responder" in html
     assert "evidenceIds" in html
     assert "inventedCitations" in html
     assert 'id="columna-api"' in html
     assert 'id="columna-agente"' in html
     assert "Modelo 1 (API)" in html
     assert "Sistema 2 (agente)" in html
-    assert 'id="agent-url"' in html
-    assert 'value="http://localhost:8001"' in html
+    assert 'id="agent-url"' not in html
+    assert "localhost:8001" not in html
+    assert "dura 30 minutos" not in html
     assert "No se llamó al modelo: la evidencia no alcanza." in html
     assert "Generando respuesta…" in html
     assert "AbortController" in html
@@ -214,7 +215,7 @@ def test_ui_contiene_columnas_lado_a_lado_y_flujo_agente(
 def test_ui_tiene_texto_legible_para_errores_del_agente(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Los códigos de error propios del agente tienen su texto legible mapeado en /ui."""
+    """Los códigos de error del agente y del proxy tienen su texto legible mapeado en /ui."""
     monkeypatch.setattr(settings, "ui_habilitada", True)
 
     respuesta = _cliente_sin_lifespan().get("/ui")
@@ -223,6 +224,9 @@ def test_ui_tiene_texto_legible_para_errores_del_agente(
     html = respuesta.text
 
     for codigo in (
+        "AGENT_UNAVAILABLE",
+        "AGENT_TIMEOUT",
+        "AGENT_INVALID_RESPONSE",
         "LLM_RATE_LIMITED",
         "LLM_UNAVAILABLE",
         "FRAGMENTS_UNAVAILABLE",

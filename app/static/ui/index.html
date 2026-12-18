@@ -99,17 +99,6 @@
       font-variant-numeric: tabular-nums;
     }
 
-    .config-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-      gap: 16px;
-      margin-bottom: 16px;
-    }
-
-    .config-grid .field {
-      margin-bottom: 0;
-    }
-
     .token-row {
       display: flex;
       gap: 8px;
@@ -562,12 +551,6 @@
       }
     }
 
-    @media (max-width: 768px) {
-      .config-grid {
-        grid-template-columns: 1fr;
-      }
-    }
-
     @media (max-width: 640px) {
       body {
         padding: 16px 12px 32px;
@@ -598,52 +581,34 @@
   <main>
     <header>
       <h1>Support RAG API · Consulta de prueba</h1>
-      <p class="subtitle">Página de prueba para comparar <code>POST /api/query</code> (Modelo 1) y <code>POST /responder</code> (Sistema 2) lado a lado desde el navegador.</p>
+      <p class="subtitle">Página de prueba para comparar <code>POST /api/query</code> (Modelo 1) y <code>POST /api/responder</code> (Sistema 2) lado a lado desde el navegador.</p>
     </header>
 
     <section class="card" aria-label="Formulario de consulta">
       <form id="query-form" novalidate>
-        <div class="config-grid">
-          <div class="field">
-            <label for="token">Token JWT (Bearer)</label>
-            <div class="token-row">
-              <input
-                id="token"
-                name="token"
-                type="password"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="Pegá el token JWT"
-              >
-              <button
-                id="toggle-token"
-                type="button"
-                class="btn-secondary"
-                aria-label="Mostrar u ocultar token"
-                aria-pressed="false"
-              >Mostrar</button>
-            </div>
-            <p class="help">
-              Generalo con el comando de la sección 'Generar un token de prueba' del README (dura 30 minutos).
-              El token no se guarda: vive solo en memoria mientras esta página esté abierta.
-            </p>
-          </div>
-
-          <div class="field">
-            <label for="agent-url">URL del agente</label>
+        <div class="field">
+          <label for="token">Token JWT (Bearer)</label>
+          <div class="token-row">
             <input
-              id="agent-url"
-              name="agent-url"
-              type="text"
+              id="token"
+              name="token"
+              type="password"
               autocomplete="off"
               spellcheck="false"
-              value="http://localhost:8001"
-              placeholder="http://localhost:8001"
+              placeholder="Pegá el token JWT"
             >
-            <p class="help">
-              Dirección base del servicio agente (sin barra final). Vive solo en memoria mientras esta página esté abierta.
-            </p>
+            <button
+              id="toggle-token"
+              type="button"
+              class="btn-secondary"
+              aria-label="Mostrar u ocultar token"
+              aria-pressed="false"
+            >Mostrar</button>
           </div>
+          <p class="help">
+            Generalo con el comando de la sección 'Generar un token de prueba' del README.
+            El token no se guarda: vive solo en memoria mientras esta página esté abierta.
+          </p>
         </div>
 
         <div class="field">
@@ -706,7 +671,7 @@
 
       const MAX_FRAGMENTO = 400;
       const MAX_QUESTION_CHARS = 1000;
-      const TIMEOUT_AGENTE_MS = 90000;
+      const TIMEOUT_AGENTE_MS = 100000;
 
       const MSG_EVIDENCIA_NO_ALCANZA =
         "No se envía evidencia al LLM porque la evidencia no alcanza.";
@@ -732,12 +697,16 @@
       };
 
       const PISTAS_ERROR_AGENTE = {
+        AGENT_UNAVAILABLE: "El agente no está levantado. Levantalo con: docker compose --profile agente up -d",
+        AGENT_TIMEOUT: "El agente tardó demasiado en responder. Probá de nuevo.",
+        AGENT_INVALID_RESPONSE: "El agente devolvió una respuesta inválida.",
         LLM_RATE_LIMITED: "Se agotó la cuota del modelo. Probá en unos minutos o cambiá de modelo.",
         LLM_UNAVAILABLE: "El modelo no respondió. Probá de nuevo.",
         FRAGMENTS_UNAVAILABLE: "El agente no pudo leer los fragmentos de la base.",
         TOKEN_EXPIRED: "El token venció: generá uno nuevo.",
         TOKEN_MISSING: "Revisá el token pegado.",
         TOKEN_INVALID: "Revisá el token pegado.",
+        UNKNOWN_CLIENT: "El clienteId del token no existe o está inactivo.",
         BAD_REQUEST: "La pregunta enviada al agente no es válida.",
         QUERY_TOO_LONG: "La pregunta supera el largo máximo permitido por el agente.",
         INVALID_EVIDENCE_IDS: "Los identificadores de evidencia enviados al agente no son válidos.",
@@ -747,7 +716,6 @@
       const form = document.getElementById("query-form");
       const tokenInput = document.getElementById("token");
       const toggleTokenBtn = document.getElementById("toggle-token");
-      const agentUrlInput = document.getElementById("agent-url");
       const questionInput = document.getElementById("question");
       const questionCounter = document.getElementById("question-counter");
       const kInput = document.getElementById("k");
@@ -790,10 +758,6 @@
           ejecutarConsulta();
         }
       });
-
-      function normalizarUrlAgente(valor) {
-        return valor.trim().replace(/\/+$/, "");
-      }
 
       function limpiarSalida() {
         formErrorEl.replaceChildren();
@@ -1071,7 +1035,7 @@
         agenteContenido.appendChild(seccionCitas);
       }
 
-      async function consultarAgente(urlAgente, token, question, evidenceIds) {
+      async function consultarAgente(token, question, evidenceIds) {
         mostrarEstadoCargandoAgente();
 
         const controller = new AbortController();
@@ -1081,7 +1045,7 @@
         const inicioAgente = performance.now();
 
         try {
-          const respuesta = await fetch(urlAgente + "/responder", {
+          const respuesta = await fetch("/api/responder", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
@@ -1148,9 +1112,8 @@
             return;
           }
           mostrarErrorAgente(
-            "No se pudo conectar con el agente",
-            "No se pudo conectar con el agente en " + urlAgente +
-              ". Revisá que esté levantado (docker compose --profile agente up -d).",
+            "No se pudo conectar con la API",
+            "No se pudo conectar con la API al pedir la respuesta. Revisá que la API siga levantada.",
             null,
             duracionClienteMs
           );
@@ -1418,7 +1381,6 @@
 
       async function ejecutarConsulta() {
         const token = tokenInput.value.trim();
-        const urlAgente = normalizarUrlAgente(agentUrlInput.value);
         const question = questionInput.value.trim();
         const kTexto = kInput.value.trim();
         const k = Number(kTexto);
@@ -1428,17 +1390,6 @@
           tokenInput.focus();
           return;
         }
-
-        if (!urlAgente || !/^https?:\/\/[^\s/]+/i.test(urlAgente)) {
-          mostrarError(
-            "URL del agente inválida",
-            "Ingresá una URL válida que empiece con http:// o https:// (por ejemplo, http://localhost:8001)."
-          );
-          agentUrlInput.focus();
-          return;
-        }
-
-        agentUrlInput.value = urlAgente;
 
         if (!question) {
           mostrarError("Falta la pregunta", "Escribí una pregunta antes de consultar.");
@@ -1485,7 +1436,7 @@
             }
             mostrarResultados(data, duracionMs);
             const evidenceIds = Array.isArray(data.evidenceIds) ? data.evidenceIds : [];
-            await consultarAgente(urlAgente, token, question, evidenceIds);
+            await consultarAgente(token, question, evidenceIds);
             return;
           }
 
