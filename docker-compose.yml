@@ -25,22 +25,67 @@ services:
       - "8000:8000"
     volumes:
       - .:/app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); r.read(); r.close(); assert r.status == 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     depends_on:
       db:
+        condition: service_healthy
+
+  # Servicio de una sola ejecución: crea o actualiza el rol de solo lectura `mcp_lector`.
+  # Depende de `db` y `api` (healthy) para garantizar que `init_db()` ya creó
+  # `public.documents` y `public.chunks` antes de otorgar `GRANT SELECT`.
+  mcp-init:
+    image: pgvector/pgvector:pg16
+    restart: "no"
+    volumes:
+      - ./agente/sql:/sql:ro
+    environment:
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-postgres}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      PGDATABASE: ${POSTGRES_DB:-rag_db}
+      MCP_LECTOR_CLAVE: ${MCP_LECTOR_CLAVE:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ -z "$$(printf '%s' "$$MCP_LECTOR_CLAVE" | tr -d '[:space:]')" ]; then
+          echo "ERROR: MCP_LECTOR_CLAVE está vacía. Definila en .env (solo letras y números) antes de levantar." >&2
+          exit 1
+        fi
+        case "$$MCP_LECTOR_CLAVE" in
+          *[!A-Za-z0-9._-]*)
+            echo "ERROR: MCP_LECTOR_CLAVE contiene caracteres inválidos para una URI. Usá solo letras y números." >&2
+            exit 1
+            ;;
+        esac
+        psql -v ON_ERROR_STOP=1 -v clave="$$MCP_LECTOR_CLAVE" -f /sql/crear_mcp_lector.sql >/dev/null
+        echo "Rol mcp_lector inicializado correctamente."
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
         condition: service_healthy
 
   mcp-postgres:
-    profiles: ["agente"]
     image: crystaldba/postgres-mcp:0.3.0
     command: ["--access-mode=restricted", "--transport=sse"]
     environment:
-      DATABASE_URI: ${MCP_DATABASE_URI:-}
+      DATABASE_URI: postgresql://mcp_lector:${MCP_LECTOR_CLAVE:-}@db:5432/${POSTGRES_DB:-rag_db}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s = socket.create_connection(('127.0.0.1', 8000), timeout=3); s.close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
     depends_on:
-      db:
-        condition: service_healthy
+      mcp-init:
+        condition: service_completed_successfully
 
   agente:
-    profiles: ["agente"]
     build:
       context: ./agente
       dockerfile: Dockerfile
@@ -63,8 +108,15 @@ services:
       LLM_TIMEOUT_SEGUNDOS: ${LLM_TIMEOUT_SEGUNDOS:-60}
       LLM_TEMPERATURA: ${LLM_TEMPERATURA:-0.2}
       MAX_QUERY_CHARS: ${MAX_QUERY_CHARS:-1000}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3); r.read(); r.close(); assert r.status == 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
     depends_on:
-      - mcp-postgres
+      mcp-postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:

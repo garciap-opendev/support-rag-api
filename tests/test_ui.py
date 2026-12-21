@@ -239,3 +239,6 @@ def test_ui_tiene_texto_legible_para_errores_del_agente(
         texto_legible = coincidencia.group(1).strip()
         assert texto_legible
         assert texto_legible != codigo
+
+    assert "--profile agente" not in html
+    assert "docker compose up -d" in html

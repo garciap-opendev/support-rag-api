@@ -62,7 +62,7 @@ Al iniciar la API (`init_db()` en `app/database.py`), el proceso ejecuta:
 
 1. `CREATE EXTENSION IF NOT EXISTS vector;`
 2. `Base.metadata.create_all(bind=engine)` (crea tablas e índices faltantes sin alterar tablas existentes).
-3. `cargar_clientes_iniciales`: inserta los clientes de `CLIENTES_INICIALES` (`omint`, activo) con `ON CONFLICT (id) DO NOTHING`.
+3. `cargar_clientes_iniciales`: inserta los clientes declarados en `CLIENTES` (`omint:OMINT` por defecto, activos) con `ON CONFLICT (id) DO NOTHING`, sin borrar ni desactivar otros clientes existentes.
 
 ## Verificar y recrear el esquema
 
@@ -95,7 +95,7 @@ docker compose down -v
 docker compose up --build -d
 ```
 
-- **En una base remota:** ejecutá el siguiente SQL con un cliente PostgreSQL y luego reiniciá la API para que `init_db()` recree tablas, índices y `CLIENTES_INICIALES`:
+- **En una base remota:** ejecutá el siguiente SQL con un cliente PostgreSQL y luego reiniciá la API para que `init_db()` recree tablas, índices y los clientes de `CLIENTES`:
 
 ```sql
 DROP TABLE IF EXISTS chunks, documents, clientes CASCADE;

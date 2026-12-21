@@ -25,9 +25,36 @@ EVIDENCIA_MAX_CARACTERES_MIN = 500
 PROVEEDORES_GIT_SOPORTADOS = frozenset({"github", "gitlab"})
 REPO_SLUG_REGEX = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 GITLAB_SEGMENTO_REGEX = re.compile(r"^[A-Za-z0-9_.-]+$")
+MAX_CLIENTE_ID_LEN = 100
+DEFAULT_CLIENTES: tuple[tuple[str, str], ...] = (("omint", "OMINT"),)
 # Rango del sync programado (0 = apagado). Sin GITHUB_TOKEN, GitHub permite 60 pedidos por hora.
 SYNC_INTERVALO_MIN = 5
 SYNC_INTERVALO_MAX = 1440
+
+
+def _tiene_caracteres_control(texto: str) -> bool:
+    """Indica si el texto contiene caracteres de control ASCII o C1."""
+    return any(ord(ch) < 32 or 0x7F <= ord(ch) <= 0x9F for ch in texto)
+
+
+def validar_cliente_id_config(valor: str) -> str:
+    """Valida un `clienteId` para `CLIENTES` con las mismas reglas que acepta el JWT."""
+    if not isinstance(valor, str):
+        raise ValueError("CLIENTES: el id de cliente debe ser texto.")
+    limpio = valor.strip(" ")
+    if _tiene_caracteres_control(limpio):
+        raise ValueError("CLIENTES: el id de cliente no puede contener caracteres de control.")
+    if not limpio:
+        raise ValueError("CLIENTES: el id de cliente no puede estar vacío.")
+    if len(limpio) > MAX_CLIENTE_ID_LEN:
+        raise ValueError(
+            f"CLIENTES: el id de cliente supera el máximo de {MAX_CLIENTE_ID_LEN} caracteres."
+        )
+    if any(ch.isspace() for ch in limpio):
+        raise ValueError(
+            f"CLIENTES: el id de cliente '{limpio}' no puede contener espacios."
+        )
+    return limpio
 
 
 def es_slug_gitlab_valido(value: str) -> bool:
@@ -172,6 +199,8 @@ class Settings(BaseSettings):
     )
 
     database_url: str
+    # Clientes iniciales cargados al arrancar (formato "id:Nombre" separado por comas).
+    clientes: Annotated[tuple[tuple[str, str], ...], NoDecode] = DEFAULT_CLIENTES
     embedding_provider: str = "sentence-transformers"
     embedding_model: str = "intfloat/multilingual-e5-small"
     embedding_dimension: int = 384
@@ -198,6 +227,74 @@ class Settings(BaseSettings):
     repos_por_cliente: Annotated[dict[str, list[RepoConfig]], NoDecode] = Field(
         default_factory=dict
     )
+
+    @field_validator("clientes", mode="before")
+    @classmethod
+    def parse_clientes(cls, value: object) -> object:
+        if isinstance(value, str):
+            if not value.strip():
+                raise ValueError(
+                    "CLIENTES no puede estar vacío. Usá el formato 'id:Nombre' separado por comas."
+                )
+            pares: list[tuple[str, str]] = []
+            for entrada in value.split(","):
+                if not entrada.strip():
+                    raise ValueError(
+                        "CLIENTES contiene una entrada vacía (revisá comas sobrantes)."
+                    )
+                if ":" not in entrada:
+                    raise ValueError(
+                        f"CLIENTES: entrada inválida '{entrada.strip()}', debe tener el formato 'id:Nombre'."
+                    )
+                raw_id, raw_nombre = entrada.split(":", 1)
+                pares.append((raw_id, raw_nombre))
+            return tuple(pares)
+        if isinstance(value, (list, tuple)):
+            if not value:
+                raise ValueError("CLIENTES no puede estar vacío.")
+            pares_seq: list[tuple[str, str]] = []
+            for item in value:
+                if (
+                    not isinstance(item, (list, tuple))
+                    or len(item) != 2
+                    or not isinstance(item[0], str)
+                    or not isinstance(item[1], str)
+                ):
+                    raise ValueError(
+                        "CLIENTES debe ser una lista de pares (id, nombre) o una cadena 'id:Nombre' separada por comas."
+                    )
+                pares_seq.append((item[0], item[1]))
+            return tuple(pares_seq)
+        raise ValueError(
+            "CLIENTES debe ser una cadena 'id:Nombre' separada por comas."
+        )
+
+    @field_validator("clientes")
+    @classmethod
+    def validate_clientes(
+        cls, value: tuple[tuple[str, str], ...]
+    ) -> tuple[tuple[str, str], ...]:
+        if not value:
+            raise ValueError("CLIENTES no puede estar vacío.")
+        vistos: dict[str, str] = {}
+        limpios: list[tuple[str, str]] = []
+        for raw_id, raw_nombre in value:
+            cliente_id = validar_cliente_id_config(raw_id)
+            nombre = raw_nombre.strip(" ")
+            if _tiene_caracteres_control(nombre):
+                raise ValueError(
+                    f"CLIENTES: el nombre del cliente '{cliente_id}' no puede contener caracteres de control."
+                )
+            if not nombre:
+                raise ValueError(
+                    f"CLIENTES: el nombre del cliente '{cliente_id}' no puede estar vacío."
+                )
+            clave = cliente_id.lower()
+            if clave in vistos:
+                raise ValueError(f"CLIENTES: cliente duplicado '{cliente_id}'.")
+            vistos[clave] = cliente_id
+            limpios.append((cliente_id, nombre))
+        return tuple(limpios)
 
     @field_validator("repos_por_cliente", mode="before")
     @classmethod

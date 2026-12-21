@@ -26,7 +26,7 @@ Authorization: Bearer <token>
 - **Aislamiento:** el `clienteId` sale únicamente del token (`app/api/cliente_actual.py`), ignorando cualquier `clienteId` en form, body o query. La API verifica que exista y esté activo en la tabla `clientes`; si no, responde `400 UNKNOWN_CLIENT`.
 - **Orden de validación:** primero se valida el token y el cliente activo (`Depends(cliente_id_actual)`), y recién después el archivo o los campos del body. Así, un archivo de 13 MB o un JSON con campos inválidos sin token responde `401 TOKEN_MISSING`. Excepción: un body que no es JSON válido en endpoints JSON responde `422 VALIDATION_ERROR` incluso sin token, porque FastAPI parsea el cuerpo antes de ejecutar dependencias.
 
-Para generar un token de prueba local de 30 minutos, ver [Generar un token de prueba](../README.md#generar-un-token-de-prueba).
+Para generar un token de prueba local, ver el paso 5 del [Inicio rápido](../README.md#inicio-rápido).
 
 ### Probar el token en JWT.io
 
@@ -48,8 +48,8 @@ Endpoint público (sin autenticación). Ejecuta `SELECT 1` contra PostgreSQL y d
 Página HTML simple para probar `POST /api/query` y `POST /api/responder` lado a lado desde el navegador sin Postman (excluida del esquema OpenAPI). Habla únicamente con la API en el mismo origen, sin configuración de URL del agente ni CORS.
 
 - **Deshabilitada por defecto:** con `UI_HABILITADA=false`, responde `404 NOT_FOUND`. Con `UI_HABILITADA=true`, responde `200 OK` con `Content-Type: text/html; charset=utf-8` sin requerir token para cargar el HTML. No habilitarla en producción.
-- **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`. Para obtener la respuesta redactada en la columna derecha, el servicio del agente tiene que estar levantado en la red interna (`docker compose --profile agente up -d`).
-- **Uso:** pegá un token generado como en [Generar un token de prueba](../README.md#generar-un-token-de-prueba), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta.
+- **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`. Para obtener la respuesta redactada en la columna derecha, el servicio del agente tiene que estar levantado en la red interna (`docker compose up -d`).
+- **Uso:** pegá un token generado como en el paso 5 del [Inicio rápido](../README.md#inicio-rápido), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta.
 - **Flujo lado a lado (`POST /api/query` → `POST /api/responder`):** al pulsar **Consultar**, la página llama primero a `POST /api/query`. Si `/api/query` falla, muestra el error y no llama a `/api/responder`. Si responde `200 OK`, muestra de inmediato la columna izquierda y llama a `POST /api/responder` (en el mismo origen) con la misma pregunta, el mismo token `Bearer` y los `evidenceIds` devueltos por la API (incluso si `evidenceIds` viene vacío, caso en el que el agente responde sin invocar al LLM). La solicitud desde el navegador usa un timeout de 100 segundos (algo mayor que `AGENTE_TIMEOUT_SEGUNDOS=90` en la API); si `/api/responder` responde error (por ejemplo `503 AGENT_UNAVAILABLE` si el agente está apagado, `504 AGENT_TIMEOUT` o un error propagado del agente) o la API no responde, el error aparece solo en la columna derecha y la izquierda queda intacta.
 - **Qué muestra:** dos columnas lado a lado (en pantallas angostas se apilan una debajo de la otra):
   - **Modelo 1 (API):** aviso de **Evidencia suficiente** o **Falta evidencia**, mejor score contra el umbral, motivo legible, sección de evidencia seleccionada (`evidence`, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (`.pdf`, tanto en uploads como en repos de GitHub o GitLab) o sección (`.md`), marcando con **En evidencia** las que entraron a `evidence`.
@@ -416,7 +416,7 @@ Los errores `{error, mensaje}` devueltos por el agente se propagan con el mismo 
 | `502` | `LLM_UNAVAILABLE` | Agente (propagado) | Error HTTP distinto de `429`, timeout o respuesta inválida del proveedor del LLM. |
 | `502` | `AGENT_INVALID_RESPONSE` | API | El agente devolvió una respuesta que no es JSON o no respeta el formato esperado. |
 | `503` | `LLM_RATE_LIMITED` | Agente (propagado) | El proveedor del LLM devolvió `429` (límite de cuota o tasa alcanzado). |
-| `503` | `AGENT_UNAVAILABLE` | API | No se pudo conectar con el servicio agente (por ejemplo, perfil `agente` apagado). |
+| `503` | `AGENT_UNAVAILABLE` | API | No se pudo conectar con el servicio agente (por ejemplo, contenedor `agente` apagado o caído). |
 | `504` | `AGENT_TIMEOUT` | API | El servicio agente superó `AGENTE_TIMEOUT_SEGUNDOS`. |
 
 #### Log de respuesta
@@ -564,9 +564,9 @@ Además, `POST /api/responder` propaga sin cambios los códigos propios del serv
 
 ## Clientes
 
-No hay endpoints HTTP para administrar clientes. Al iniciar la API se crea la tabla `clientes` y se carga el cliente inicial `omint` activo de forma idempotente (`app/database.py`).
+No hay endpoints HTTP para administrar clientes. Al iniciar la API se crea la tabla `clientes` y se cargan activos de forma idempotente los clientes declarados en la variable `CLIENTES` (`omint:OMINT` por defecto; ver [configuracion.md](configuracion.md#base-de-datos-y-docker-compose)).
 
-Para dar de alta un cliente nuevo en local:
+Para dar de alta un cliente nuevo sin tocar SQL, agregalo a `CLIENTES` en `.env` (por ejemplo `CLIENTES=omint:OMINT,demo:Demo`) y recreá `api`, o insertalo directamente en local:
 
 ```powershell
 docker compose exec db psql -U postgres -d rag_db -c "INSERT INTO clientes (id, nombre) VALUES ('nuevo-cliente', 'Nuevo Cliente');"

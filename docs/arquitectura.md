@@ -10,7 +10,7 @@ El sistema se divide en tres flujos desacoplados:
 
 - **Ingesta:** incorpora documentación desde subidas directas o desde repositorios de GitHub o GitLab (`.pdf` y `.md`), extrae el texto, genera fragmentos y calcula embeddings vectoriales.
 - **Consulta:** vectoriza una pregunta, recupera los fragmentos más cercanos del cliente, evalúa si la evidencia alcanza y entrega un subconjunto filtrado de evidencia junto con sus `evidenceIds`.
-- **Respuesta final (perfil `agente`):** la API expone `POST /api/responder` y reenvía el pedido por la red interna de Docker al servicio independiente `agente/` (`:8001`), que lee los fragmentos del cliente a través de `mcp-postgres` en modo restringido de solo lectura y solicita a un LLM compatible con OpenAI una respuesta formal con citas numeradas.
+- **Respuesta final:** la API expone `POST /api/responder` y reenvía el pedido por la red interna de Docker al servicio independiente `agente/` (`:8001`), que lee los fragmentos del cliente a través de `mcp-postgres` en modo restringido de solo lectura y solicita a un LLM compatible con OpenAI una respuesta formal con citas numeradas.
 
 ## Ingesta y fragmentación
 
@@ -53,7 +53,7 @@ Detalle completo en [busqueda-y-evidencia.md](busqueda-y-evidencia.md).
 
 ## Generación de respuesta final con citas (`agente` + MCP)
 
-El paso de redacción corre en un contenedor liviano aparte (`agente/`, sin dependencias de embeddings ni acceso directo con credenciales de escritura a PostgreSQL), habilitado mediante `docker compose --profile agente`:
+El paso de redacción corre en un contenedor liviano aparte (`agente/`, sin dependencias de embeddings ni acceso directo con credenciales de escritura a PostgreSQL), levantado por defecto junto con `mcp-init` y `mcp-postgres` en `docker-compose.yml`:
 
 ```mermaid
 flowchart LR
