@@ -73,7 +73,7 @@ git clone https://github.com/garciap-opendev/support-rag-api.git
 cd support-rag-api
 ```
 
-2. **Copiar `.env.example` a `.env` y completar/revisar el bloque inicial:** completá `JWT_SECRET`, `MCP_LECTOR_CLAVE` (solo letras y números) y `LLM_API_KEY` (o `LLM_PROVIDER=fake` para probar sin proveedor externo), y conviene configurar `REPOS_POR_CLIENTE` para indexar documentación desde GitHub o GitLab (nunca commitees `.env`):
+2. **Copiar `.env.example` a `.env` y completar/revisar el bloque inicial:** completá `JWT_SECRET`, `MCP_LECTOR_CLAVE` y `LLM_API_KEY` (o `LLM_PROVIDER=fake` para probar sin proveedor externo), y conviene configurar `REPOS_POR_CLIENTE` para indexar documentación desde GitHub o GitLab (nunca commitees `.env`):
 
 ```powershell
 Copy-Item .env.example .env
@@ -81,6 +81,9 @@ Copy-Item .env.example .env
 $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
 [Convert]::ToBase64String($b) -replace '\+','-' -replace '/','_' -replace '=',''
 ```
+
+- `MCP_LECTOR_CLAVE` es una contraseña que inventás (solo letras y números) para el usuario de solo lectura con el que el agente lee la base.
+- Si los repos de `REPOS_POR_CLIENTE` son privados, completá `GITHUB_TOKEN` o `GITLAB_TOKEN`.
 
 3. **Levantar todo el stack** (`db`, `api`, `mcp-init`, `mcp-postgres` y `agente`):
 
@@ -119,7 +122,9 @@ Como alternativa, podés subir un archivo `.pdf` o `.md` puntual con `POST /api/
 curl.exe -s -H "Authorization: Bearer $env:RAG_TOKEN" -F "file=@postman/archivos/chico.pdf" http://localhost:8000/api/documents
 ```
 
-7. **Consultar:** abrí directamente `http://localhost:8000/ui` (`UI_HABILITADA=true` ya viene activada en `.env.example`), pegá `$env:RAG_TOKEN` y compará `/api/query` y `/api/responder` lado a lado; o consultá desde PowerShell:
+7. **Consultar:** abrí directamente `http://localhost:8000/ui` (`UI_HABILITADA=true` ya viene activada en `.env.example`) y compará `/api/query` y `/api/responder` lado a lado.
+
+Copiá el token con `$env:RAG_TOKEN | Set-Clipboard` y pegalo en el campo Token de la UI; o consultá desde PowerShell:
 
 ```powershell
 [IO.File]::WriteAllText("$PWD\consulta.json", '{"question": "¿Cómo reinicio el equipo?"}')
