@@ -98,13 +98,15 @@ docker compose ps
 
 Esperado: `db`, `api`, `mcp-postgres` y `agente` en estado `Up` (`healthy`).
 
+Si `agente` no está `healthy`, revisá `LLM_API_KEY` (o usá `LLM_PROVIDER=fake`) y mirá `docker compose logs agente`. La API, la búsqueda y la UI funcionan igual sin el agente.
+
 5. **Generar un token** (ver [Generar un token de prueba](#generar-un-token-de-prueba)):
 
 ```powershell
 $env:RAG_TOKEN = docker compose exec -T api python -m app.scripts.generar_token --cliente omint
 ```
 
-6. **Cargar documentos:** con `REPOS_POR_CLIENTE` configurado en `.env`, la API sincroniza los repos automáticamente al arrancar (`SYNC_AL_ARRANCAR=true` y `SYNC_INTERVALO_MINUTOS=60` en `.env.example`; ver [docs/sync-repos.md](docs/sync-repos.md)). También podés disparar un sync manual con `POST /api/repos/sync`:
+6. **Cargar documentos:** con `REPOS_POR_CLIENTE` configurado en `.env`, la API sincroniza los repos automáticamente al arrancar (`SYNC_AL_ARRANCAR=true` y `SYNC_INTERVALO_MINUTOS=5` en `.env.example`; ver [docs/sync-repos.md](docs/sync-repos.md)). También podés disparar un sync manual con `POST /api/repos/sync`:
 
 ```powershell
 [IO.File]::WriteAllText("$PWD\sync.json", '{"repo": "owner/nombre"}')
