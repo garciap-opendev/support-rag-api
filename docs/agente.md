@@ -89,7 +89,7 @@ docker compose up -d --force-recreate mcp-init mcp-postgres agente
 
 ## Ejemplo de uso en PowerShell (prueba directa en `:8001`)
 
-Para clientes normales (y desde `/ui`), enviá el pedido a `POST http://localhost:8000/api/responder` (ver [api.md](api.md#post-apiresponder)). Si querés probar el contenedor `agente` directamente contra el puerto `8001` publicado, con un `$TOKEN` válido generado como en el [inicio rápido](../README.md#generar-un-token-de-prueba) y documentos ya indexados:
+Para clientes normales (y desde `/ui`), enviá el pedido a `POST http://localhost:8000/api/responder` (ver [api.md](api.md#post-apiresponder)). Si querés probar el contenedor `agente` directamente contra el puerto `8001` publicado, con un `$TOKEN` válido generado como en el paso 5 del [inicio rápido](../README.md#inicio-rápido) y documentos ya indexados:
 
 1. **Consultar `POST /api/query` y obtener los `evidenceIds`:**
 

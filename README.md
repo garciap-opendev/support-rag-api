@@ -4,19 +4,19 @@
 
 `support-rag-api` es una API de recuperación documental multicliente para equipos de soporte. Para cada cliente indexa su documentación —archivos `.pdf` y `.md` subidos manualmente o sincronizados desde repositorios de GitHub o GitLab— y la deja lista para búsquedas semánticas aisladas por cliente.
 
-Ante una pregunta, la API devuelve los fragmentos más relevantes de esa documentación, evalúa si hay evidencia suficiente para responder o si conviene derivar la consulta a una persona, y entrega un subconjunto filtrado de evidencia listo para un futuro paso de generación de respuestas.
+Ante una pregunta, la API devuelve los fragmentos más relevantes de esa documentación, evalúa si hay evidencia suficiente para responder o si conviene derivar la consulta a una persona (`sufficientEvidence`), y entrega un subconjunto filtrado de evidencia (`evidenceIds`).
 
-Hoy la API **no redacta respuestas**: devuelve fuentes con su puntaje de similitud, la evidencia seleccionada y una decisión (`sufficientEvidence`).
+Con esa evidencia, un agente lee los fragmentos por un MCP de PostgreSQL de solo lectura y un LLM redacta la respuesta con citas (`POST /api/responder`).
 
 ## Estado del proyecto
 
-El proyecto se construye en tres etapas; hoy la API completa la consulta con selección de evidencia.
+El proyecto se organiza en tres etapas; el flujo completo (ingesta, consulta con selección de evidencia y respuesta con citas) ya está implementado y la última etapa está en pruebas.
 
 | Etapa | Qué agrega | Estado |
 | --- | --- | --- |
 | MVP1: ingesta | Subir PDF/MD, fragmentar, vectorizar, guardar | ✅ Hecho |
-| MVP2: consulta y evidencia | Búsqueda, sync de repos, evidencia suficiente, selección de evidencia, borrador con referencias | ✅ Hecho |
-| MVP3: respuesta final | Un LLM revisa el borrador y redacta la respuesta con citas | ⏳ Pendiente |
+| MVP2: consulta y evidencia | Búsqueda, sync de repos, evidencia suficiente, selección de evidencia | ✅ Hecho |
+| MVP3: respuesta final | Un agente lee la evidencia por MCP y un LLM redacta la respuesta con citas | 🔄 En pruebas |
 
 ## Cómo funciona
 
@@ -36,23 +36,20 @@ flowchart LR
         S --> EV{"¿Evidencia suficiente?<br/>(umbral 0.865)"}
         EV -- "No" --> N["Derivar a una persona"]
         EV -- "Sí" --> F["Selección de evidencia"]
-        F --> BR["Borrador con referencias"]
+        F --> IDS["evidenceIds"]
     end
 
     subgraph RES["Respuesta final (MVP3)"]
-        BR --> LLM["LLM revisa el borrador<br/>y redacta la respuesta"]
-        LLM --> R["Respuesta final con citas"]
+        IDS --> AG["Agente"]
+        AG --> MCP["MCP (solo lectura)"]
+        MCP --> LLM["LLM"]
+        LLM --> R["Respuesta con citas"]
     end
-
-    classDef pendiente stroke-dasharray: 5 5,color:#888
-    class LLM,R pendiente
 ```
-
-Los pasos con borde punteado todavía no están implementados.
 
 - **Ingesta:** extrae el texto de cada PDF (por página) o Markdown (por sección `##`), lo divide en fragmentos con solapamiento sin cortar palabras, calcula un vector por fragmento y guarda todo en PostgreSQL con `pgvector`.
 - **Consulta:** vectoriza la pregunta, busca los fragmentos más parecidos del cliente, compara el mejor puntaje contra el umbral (`0.865` por defecto) para decidir si alcanza y filtra la evidencia (sin duplicados, por score mínimo y topes configurables).
-- **Respuesta final (pendiente):** con la evidencia seleccionada se genera un borrador con referencias y un LLM redacta la respuesta final con citas.
+- **Respuesta final:** el agente recibe la pregunta y los `evidenceIds`, lee esos fragmentos vía MCP de PostgreSQL en modo solo lectura y un LLM redacta la respuesta con citas numeradas.
 
 ## Tecnologías
 
@@ -60,7 +57,9 @@ Los pasos con borde punteado todavía no están implementados.
 - **FastAPI + Uvicorn**: API HTTP, validación de esquemas y servidor ASGI.
 - **PostgreSQL 16 + pgvector**: almacenamiento relacional y búsqueda vectorial con índice HNSW.
 - **sentence-transformers (`intfloat/multilingual-e5-small`)**: embeddings multilingües de 384 dimensiones en CPU, precargados en la imagen.
-- **Docker Compose**: entorno local reproducible con base de datos y API.
+- **MCP de PostgreSQL (`crystaldba/postgres-mcp`)**: acceso de solo lectura para que el agente consulte fragmentos.
+- **LLM compatible con OpenAI**: redacción de respuestas con citas desde el agente (Gemini Flash-Lite por defecto).
+- **Docker Compose**: entorno local reproducible que levanta base, API, MCP y agente.
 
 ## Inicio rápido
 
@@ -96,14 +95,14 @@ Al arrancar, la API crea tablas y carga los clientes de `CLIENTES` (`omint` por 
 4. **Verificar que todos los servicios estén arriba:**
 
 ```powershell
-docker compose ps
+docker compose ps -a
 ```
 
-Esperado: `db`, `api`, `mcp-postgres` y `agente` en estado `Up` (`healthy`).
+Esperado: `db`, `api`, `mcp-postgres` y `agente` en estado `Up` (`healthy`), y `mcp-init` en `Exited (0)` (es normal: configura el rol y termina).
 
 Si `agente` no está `healthy`, revisá `LLM_API_KEY` (o usá `LLM_PROVIDER=fake`) y mirá `docker compose logs agente`. La API, la búsqueda y la UI funcionan igual sin el agente.
 
-5. **Generar un token** (ver [Generar un token de prueba](#generar-un-token-de-prueba)):
+5. **Generar un token de prueba** para un cliente activo (`--horas` opcional: default `8`, máximo `168`):
 
 ```powershell
 $env:RAG_TOKEN = docker compose exec -T api python -m app.scripts.generar_token --cliente omint
@@ -133,14 +132,6 @@ $q = curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-T
 curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-Type: application/json" --data-binary "@responder.json" http://localhost:8000/api/responder
 ```
 
-### Generar un token de prueba
-
-Con la API levantada, generá un JWT para un cliente activo en la base (`--horas` opcional: default `8`, máximo `168`):
-
-```powershell
-$env:RAG_TOKEN = docker compose exec -T api python -m app.scripts.generar_token --cliente omint
-```
-
 ## Configuración
 
 Variables principales para arrancar. La lista completa con defaults y rangos está en [docs/configuracion.md](docs/configuracion.md).
@@ -153,6 +144,8 @@ Variables principales para arrancar. La lista completa con defaults y rangos est
 | `GITHUB_TOKEN` | *(vacío)* | Token de solo lectura de GitHub (obligatorio para repos privados; sube el límite de 60 a 5000 pedidos/h). |
 | `GITLAB_TOKEN` | *(vacío)* | Token de solo lectura (`read_api`) de GitLab (obligatorio para repos privados). |
 | `REPOS_POR_CLIENTE` | `{}` | JSON en una línea que mapea cada `clienteId` a sus repos de GitHub o GitLab. |
+| `SYNC_INTERVALO_MINUTOS` | `0` *(`5` en `.env.example`)* | Minutos entre rondas de sync automático (`0` lo apaga; mínimo `5`). |
+| `SYNC_AL_ARRANCAR` | `false` *(`true` en `.env.example`)* | Corre una ronda de sync en segundo plano al iniciar la API (si el intervalo es `> 0`). |
 | `PRECARGAR_MODELO` | `true` | Carga el modelo al arrancar; poner en `false` para iterar más rápido con `--reload`. |
 | `UI_HABILITADA` | `false` *(`true` en `.env.example`)* | Habilita la página de prueba `GET /ui` (poné `false` si queda expuesta). |
 | `MCP_LECTOR_CLAVE` | *(obligatoria para MCP)* | Contraseña del rol de solo lectura `mcp_lector` (solo letras y números); `mcp-init` y `mcp-postgres` la comparten. |
@@ -211,7 +204,7 @@ tests/    Tests unitarios y suite de integración con PostgreSQL + pgvector
 
 | Archivo | Contenido |
 | --- | --- |
-| [docs/arquitectura.md](docs/arquitectura.md) | Flujo interno: ingesta, chunking, embeddings, búsqueda, evidencia y sync. |
+| [docs/arquitectura.md](docs/arquitectura.md) | Flujo interno: ingesta, chunking, embeddings, búsqueda, evidencia, sync y agente. |
 | [docs/configuracion.md](docs/configuracion.md) | Todas las variables de entorno, defaults, rangos y recarga en Docker. |
 | [docs/api.md](docs/api.md) | Contrato de endpoints, ejemplos, códigos de error, logs, JWT y clientes. |
 | [docs/agente.md](docs/agente.md) | Servicio de respuesta (`POST /responder`), rol `mcp_lector`, MCP de PostgreSQL y configuración del LLM. |
