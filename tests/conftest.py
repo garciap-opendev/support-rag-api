@@ -18,7 +18,7 @@ from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
-from app.config import settings  # noqa: E402
+from app.config import DEFAULT_CLIENTES, settings  # noqa: E402
 from app.database import (  # noqa: E402
     Base,
     cargar_clientes_iniciales,
@@ -38,7 +38,7 @@ def _limpiar_tablas_integracion(engine: Engine) -> None:
     """Vacía los datos de negocio y restaura los clientes iniciales entre tests."""
     with engine.begin() as conn:
         conn.execute(text("TRUNCATE TABLE chunks, documents, clientes CASCADE"))
-        cargar_clientes_iniciales(conn)
+        cargar_clientes_iniciales(conn, DEFAULT_CLIENTES)
 
 
 @pytest.fixture(autouse=True)
