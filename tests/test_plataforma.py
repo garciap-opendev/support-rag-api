@@ -103,8 +103,7 @@ def test_plataforma_incluye_vistas_login_chat_simulado_y_manejo_de_sesion(
     assert 'id="chat-view" class="chat-view hidden"' in html
     assert "/api/login" in html
     assert "/api/chat" in html
-    assert "USAR_API_CHAT = false" in html
-    assert "function responderSimulado(message, history)" in html
+    assert "USAR_API_CHAT = true" in html
     assert "Nueva conversación" in html
     assert "Cerrar sesión" in html
     assert "escribiendo…" in html
