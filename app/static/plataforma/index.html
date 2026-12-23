@@ -550,6 +550,7 @@
 
       let ingresando = false;
       let enviandoMensaje = false;
+      let envioActual = 0;
       let timerVencimientoId = null;
 
       function decodificarPayloadJwt(token) {
@@ -743,7 +744,15 @@
         window.sessionStorage.removeItem(STORAGE_CONVERSACION);
       }
 
+      function descartarEnvioPendiente() {
+        envioActual += 1;
+        enviandoMensaje = false;
+        chatSendBtn.disabled = false;
+        btnNuevaConversacion.disabled = false;
+      }
+
       function cerrarSesion(avisoLogin, tipoAviso) {
+        descartarEnvioPendiente();
         cancelarTimerVencimiento();
         borrarStorageSesion();
         limpiarVistaChat();
@@ -1125,12 +1134,17 @@
         chatInput.value = "";
         desplazarAlFinal();
 
+        envioActual += 1;
+        const idEnvio = envioActual;
         enviandoMensaje = true;
         chatSendBtn.disabled = true;
         btnNuevaConversacion.disabled = true;
 
         try {
           const resultado = await pedirRespuestaChat(sesion.token, texto, historyEnvio);
+          if (idEnvio !== envioActual) {
+            return;
+          }
           indicador.remove();
 
           if (resultado.tipo === "sesion_vencida") {
@@ -1165,6 +1179,9 @@
           chatMessagesInner.appendChild(crearElementoMensaje(turnoAsistente));
           desplazarAlFinal();
         } catch (_err) {
+          if (idEnvio !== envioActual) {
+            return;
+          }
           indicador.remove();
           nodoUsuario.remove();
           if (turnosPrevios.length === 0) {
@@ -1173,11 +1190,13 @@
           chatInput.value = texto;
           mostrarErrorChat("No se pudo conectar con la API.");
         } finally {
-          enviandoMensaje = false;
-          chatSendBtn.disabled = false;
-          btnNuevaConversacion.disabled = false;
-          if (!chatView.classList.contains("hidden")) {
-            chatInput.focus();
+          if (idEnvio === envioActual) {
+            enviandoMensaje = false;
+            chatSendBtn.disabled = false;
+            btnNuevaConversacion.disabled = false;
+            if (!chatView.classList.contains("hidden")) {
+              chatInput.focus();
+            }
           }
         }
       }

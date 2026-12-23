@@ -112,3 +112,17 @@ def test_plataforma_incluye_vistas_login_chat_simulado_y_manejo_de_sesion(
     assert "TOKEN_EXPIRED" in html
     assert "TOKEN_INVALID" in html
     assert "TOKEN_MISSING" in html
+
+
+def test_plataforma_descarta_respuestas_pendientes_al_cerrar_sesion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica que al cerrar sesión se invalide cualquier envío pendiente."""
+    monkeypatch.setattr(settings, "plataforma_habilitada", True)
+
+    respuesta = _cliente_sin_lifespan().get("/plataforma")
+    assert respuesta.status_code == 200
+    html = respuesta.text
+
+    assert "descartarEnvioPendiente" in html
+    assert "idEnvio !== envioActual" in html
