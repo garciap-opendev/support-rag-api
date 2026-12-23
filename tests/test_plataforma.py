@@ -89,10 +89,10 @@ def test_plataforma_sin_recursos_externos_ni_inner_html(
     assert "sessionStorage" in html
 
 
-def test_plataforma_incluye_vistas_login_chat_simulado_y_manejo_de_sesion(
+def test_plataforma_incluye_vistas_login_chat_y_manejo_de_sesion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verifica vistas de login y chat, contrato de historial, simulación y expiración de sesión."""
+    """Verifica vistas de login y chat, llamada a `/api/chat` y expiración de sesión."""
     monkeypatch.setattr(settings, "plataforma_habilitada", True)
 
     respuesta = _cliente_sin_lifespan().get("/plataforma")
@@ -103,8 +103,8 @@ def test_plataforma_incluye_vistas_login_chat_simulado_y_manejo_de_sesion(
     assert 'id="chat-view" class="chat-view hidden"' in html
     assert "/api/login" in html
     assert "/api/chat" in html
-    assert "USAR_API_CHAT = false" in html
-    assert "function responderSimulado(message, history)" in html
+    assert "USAR_API_CHAT" not in html
+    assert "responderSimulado" not in html
     assert "Nueva conversación" in html
     assert "Cerrar sesión" in html
     assert "escribiendo…" in html
@@ -113,3 +113,17 @@ def test_plataforma_incluye_vistas_login_chat_simulado_y_manejo_de_sesion(
     assert "TOKEN_EXPIRED" in html
     assert "TOKEN_INVALID" in html
     assert "TOKEN_MISSING" in html
+
+
+def test_plataforma_descarta_respuestas_pendientes_al_cerrar_sesion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verifica que al cerrar sesión se invalide cualquier envío pendiente."""
+    monkeypatch.setattr(settings, "plataforma_habilitada", True)
+
+    respuesta = _cliente_sin_lifespan().get("/plataforma")
+    assert respuesta.status_code == 200
+    html = respuesta.text
+
+    assert "descartarEnvioPendiente" in html
+    assert "idEnvio !== envioActual" in html

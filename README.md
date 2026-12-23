@@ -170,6 +170,7 @@ Detalle de requests, respuestas, errores y logs en [docs/api.md](docs/api.md).
 | `DELETE` | `/api/documents/{id}` | Elimina un documento del cliente y sus fragmentos. |
 | `POST` | `/api/query` | Busca fragmentos similares, evalúa evidencia suficiente y devuelve `results` y `evidence`. |
 | `POST` | `/api/responder` | Reenvía la pregunta y `evidenceIds` al servicio agente por red interna y devuelve la respuesta con citas. |
+| `POST` | `/api/chat` | Conversación con historial: reescribe la pregunta para buscar evidencia y devuelve la respuesta del agente con citas. |
 | `GET` | `/api/repos` | Lista los repositorios de GitHub o GitLab configurados para el cliente y su estado. |
 | `POST` | `/api/repos/sync` | Dispara la sincronización manual de un repositorio configurado del cliente. |
 | `POST` | `/responder` *(puerto `8001`, pruebas directas)* | Servicio agente directo: lee `evidenceIds` vía MCP de solo lectura y redacta la respuesta con citas (ver [docs/agente.md](docs/agente.md)). |

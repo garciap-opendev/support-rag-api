@@ -162,3 +162,69 @@ def test_cliente_openai_errores_y_timeout_no_filtran_detalle(modo: str) -> None:
 
     assert "sk-secreto-interno" not in str(exc_info.value)
     assert "api.proveedor.test" not in str(exc_info.value)
+
+
+def test_cliente_openai_sin_historial_mantiene_payload_identico() -> None:
+    capturados: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        capturados.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Respuesta [1]."}}]},
+        )
+
+    cliente = ClienteLLMOpenAI(
+        base_url="https://api.proveedor.test/v1",
+        api_key="sk-prueba",
+        modelo="modelo-prueba",
+        temperatura=0.2,
+        transport=httpx.MockTransport(handler),
+    )
+
+    asyncio.run(cliente.generar("Sistema", "Usuario"))
+    asyncio.run(cliente.generar("Sistema", "Usuario", historial=[]))
+
+    esperado = {
+        "model": "modelo-prueba",
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": "Sistema"},
+            {"role": "user", "content": "Usuario"},
+        ],
+    }
+    assert capturados == [esperado, esperado]
+
+
+def test_cliente_openai_con_historial_respeta_orden_system_historial_user() -> None:
+    capturado: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        capturado["body"] = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Respuesta [1]."}}]},
+        )
+
+    cliente = ClienteLLMOpenAI(
+        base_url="https://api.proveedor.test/v1",
+        api_key="sk-prueba",
+        modelo="modelo-prueba",
+        temperatura=0.2,
+        transport=httpx.MockTransport(handler),
+    )
+    historial = [
+        {"role": "user", "content": "¿Cómo registro un débito?"},
+        {"role": "assistant", "content": "Ingrese a la pestaña Débitos."},
+    ]
+
+    asyncio.run(cliente.generar("Sistema", "Consulta actual", historial=historial))
+
+    body = capturado["body"]
+    assert isinstance(body, dict)
+    assert body["messages"] == [
+        {"role": "system", "content": "Sistema"},
+        {"role": "user", "content": "¿Cómo registro un débito?"},
+        {"role": "assistant", "content": "Ingrese a la pestaña Débitos."},
+        {"role": "user", "content": "Consulta actual"},
+    ]

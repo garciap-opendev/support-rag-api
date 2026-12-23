@@ -1,7 +1,8 @@
 """Cliente de modelo de lenguaje: backends compatible con OpenAI (`/chat/completions`) y `fake`."""
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 import httpx
 
@@ -37,8 +38,13 @@ class LLMNoDisponibleError(Exception):
 class ClienteLLM(Protocol):
     """Contrato para solicitar una respuesta redactada a partir de prompt y fragmentos."""
 
-    async def generar(self, system_prompt: str, user_message: str) -> RespuestaLLM:
-        """Envía los mensajes `system` y `user` y devuelve la respuesta generada."""
+    async def generar(
+        self,
+        system_prompt: str,
+        user_message: str,
+        historial: Sequence[Mapping[str, str]] | None = None,
+    ) -> RespuestaLLM:
+        """Envía los mensajes `system`, `historial` (opcional) y `user`, y devuelve la respuesta."""
 
 
 def formatear_encabezado_fragmento(numero: int, fragmento: Fragmento) -> str:
@@ -107,18 +113,30 @@ class ClienteLLMOpenAI:
         self._timeout_segundos = timeout_segundos
         self._transport = transport
 
-    async def generar(self, system_prompt: str, user_message: str) -> RespuestaLLM:
+    async def generar(
+        self,
+        system_prompt: str,
+        user_message: str,
+        historial: Sequence[Mapping[str, str]] | None = None,
+    ) -> RespuestaLLM:
         headers = {
             "Authorization": f"Bearer {self._api_key}",
             "Content-Type": "application/json",
         }
+        mensajes: list[dict[str, str]] = [
+            {"role": "system", "content": system_prompt}
+        ]
+        if historial:
+            mensajes.extend(
+                {"role": item["role"], "content": item["content"]}
+                for item in historial
+            )
+        mensajes.append({"role": "user", "content": user_message})
+
         payload = {
             "model": self._modelo,
             "temperature": self._temperatura,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message},
-            ],
+            "messages": mensajes,
         }
 
         try:
@@ -157,10 +175,22 @@ class ClienteLLMFake:
     ) -> None:
         self.respuesta = respuesta
         self.modelo = modelo
-        self.llamadas: list[dict[str, str]] = []
+        self.llamadas: list[dict[str, Any]] = []
 
-    async def generar(self, system_prompt: str, user_message: str) -> RespuestaLLM:
+    async def generar(
+        self,
+        system_prompt: str,
+        user_message: str,
+        historial: Sequence[Mapping[str, str]] | None = None,
+    ) -> RespuestaLLM:
         self.llamadas.append(
-            {"system_prompt": system_prompt, "user_message": user_message}
+            {
+                "system_prompt": system_prompt,
+                "user_message": user_message,
+                "historial": [
+                    {"role": item["role"], "content": item["content"]}
+                    for item in (historial or ())
+                ],
+            }
         )
         return RespuestaLLM(texto=self.respuesta, modelo=self.modelo)

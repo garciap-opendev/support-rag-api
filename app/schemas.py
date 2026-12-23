@@ -224,3 +224,36 @@ class LoginResponse(BaseModel):
     expiraEn: int
     usuario: str
     clienteId: str
+
+
+MAX_CHAT_HISTORY_MESSAGES = 200
+MAX_CHAT_MESSAGE_CHARS = 8000
+
+
+class MensajeChat(BaseModel):
+    """Mensaje previo en el historial de POST /api/chat."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: StrictStr = Field(max_length=MAX_CHAT_MESSAGE_CHARS)
+
+
+class ChatRequest(BaseModel):
+    """Body JSON de POST /api/chat."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: StrictStr
+    history: list[MensajeChat] = Field(
+        default_factory=list, max_length=MAX_CHAT_HISTORY_MESSAGES
+    )
+
+
+class ChatResponse(BaseModel):
+    """Respuesta 200 OK de POST /api/chat."""
+
+    answer: str
+    citations: list[CitaRespuesta]
+    sufficientEvidence: bool
+    searchQuestion: str | None

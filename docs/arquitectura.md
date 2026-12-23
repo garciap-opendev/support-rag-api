@@ -10,7 +10,7 @@ El sistema se divide en tres flujos desacoplados:
 
 - **Ingesta:** incorpora documentación desde subidas directas o desde repositorios de GitHub o GitLab (`.pdf` y `.md`), extrae el texto, genera fragmentos y calcula embeddings vectoriales.
 - **Consulta:** vectoriza una pregunta, recupera los fragmentos más cercanos del cliente, evalúa si la evidencia alcanza y entrega un subconjunto filtrado de evidencia junto con sus `evidenceIds`.
-- **Respuesta final:** la API expone `POST /api/responder` y reenvía el pedido por la red interna de Docker al servicio independiente `agente/` (`:8001`), que lee los fragmentos del cliente a través de `mcp-postgres` en modo restringido de solo lectura y solicita a un LLM compatible con OpenAI una respuesta formal con citas numeradas.
+- **Respuesta final y chat conversacional:** la API expone `POST /api/responder` (proxy directo de un turno) y `POST /api/chat` (conversación con historial), comunicándose por la red interna de Docker con el servicio independiente `agente/` (`:8001`), que reescribe preguntas de seguimiento cuando hay historial, lee los fragmentos del cliente a través de `mcp-postgres` en modo restringido de solo lectura y solicita a un LLM compatible con OpenAI una respuesta formal con citas numeradas.
 
 ## Ingesta y fragmentación
 
@@ -72,6 +72,39 @@ flowchart LR
 4. **Redacción y verificación de citas (`agente/llm.py` y `agente/citas.py`):** envía el prompt de soporte (`agente/prompts/agente_soporte.md`) y los fragmentos numerados (`[1]`, `[2]`, …) a un endpoint `/chat/completions` compatible con OpenAI, extrae en `citations` solo los fragmentos efectivamente citados en orden de aparición y reporta en `inventedCitations` cualquier número fuera de rango.
 
 Detalle completo en [agente.md](agente.md).
+
+## Flujo conversacional (`POST /api/chat`)
+
+El endpoint `POST /api/chat` (`app/api/chat.py`) orquesta una conversación multiturno con citas en una sola llamada HTTP. Se implementa como endpoint síncrono (`def`) con `httpx.Client` síncrono porque la búsqueda vectorial y el cálculo de embeddings son operaciones bloqueantes. El `clienteId` sale siempre del JWT validado (`cliente_id_actual`) y el header `Authorization` se reenvía al servicio `agente`.
+
+```mermaid
+flowchart TD
+    IN["Mensaje + historial opcional"] --> VAL{"¿Mensaje válido?"}
+    VAL -- "No" --> ERR["400 BAD_REQUEST / QUERY_TOO_LONG"]
+    VAL -- "Sí" --> COR{"¿Solo saludo, agradecimiento o despedida?"}
+    COR -- "Sí" --> F1["Texto fijo cordial (searchQuestion: null, sin búsqueda ni LLM)"]
+    COR -- "No" --> HIS{"¿Tiene historial?"}
+    HIS -- "No" --> BUS["Búsqueda y selección de evidencia (k=20)"]
+    HIS -- "Sí" --> REW["POST /reescribir en agente"]
+    REW -- "OK válido" --> BUS
+    REW -- "Error, vacío o largo" --> FB["Warning + usar mensaje original"] --> BUS
+    BUS --> EV{"¿Evidencia suficiente y no vacía?"}
+    EV -- "No" --> F2["Texto fijo sin evidencia (no llama a /responder)"]
+    EV -- "Sí" --> RES["POST /responder con mensaje original, evidenceIds e historial"]
+    RES --> OUT["Respuesta con citas + searchQuestion"]
+```
+
+1. **Validación inicial:** recorta `message` con `strip()` (si está vacío responde `400 BAD_REQUEST`; si supera `MAX_QUERY_CHARS`, `400 QUERY_TOO_LONG`). El campo opcional `history` admite hasta `200` mensajes (`role` `"user"` o `"assistant"`) de hasta `8000` caracteres cada uno.
+2. **Atajo de cortesía:** si el mensaje completo es solo un saludo, agradecimiento o despedida (normalizado sin tildes, mayúsculas ni signos), responde un texto fijo y cordial de usted con `citations: []`, `sufficientEvidence: false` y `searchQuestion: null`, sin buscar en la base ni llamar al agente. Un mensaje que combina saludo y pregunta continúa el flujo normal.
+3. **Reescritura para búsqueda (solo con historial):**
+   - **Sin historial:** no llama a `POST /reescribir`; busca directamente con el mensaje original (`searchQuestion`).
+   - **Con historial:** llama a `POST {AGENTE_URL}/reescribir` para obtener una pregunta autocontenida que se usa únicamente para buscar (`searchQuestion`).
+   - **Fallo de reescritura:** ante timeout, error HTTP, status distinto de `200`, JSON inválido, respuesta vacía o mayor a `MAX_QUERY_CHARS`, registra un `WARNING` (sin datos sensibles) y continúa la búsqueda con el mensaje original.
+4. **Búsqueda y selección de evidencia:** reutiliza `buscar_y_seleccionar_evidencia` (`app/api/consulta.py`) con `k=20`, aplicando exactamente la misma búsqueda vectorial, evaluación de umbral/filtros y selección de evidencia que `POST /api/query`.
+5. **Sin evidencia suficiente:** si la evaluación determina que la evidencia no alcanza o no queda ningún fragmento seleccionado, devuelve un texto fijo de información insuficiente (`citations: []`, `sufficientEvidence: false`, `searchQuestion` con la pregunta buscada) sin invocar a `POST /responder`.
+6. **Generación con historial y citas:** si hay evidencia, llama a `POST {AGENTE_URL}/responder` enviando el mensaje **original**, los `evidenceIds` y el `history`. El agente limpia el historial (últimos `20` mensajes, sin citas viejas en `"assistant"`, sin empezar en `"assistant"`), lee los fragmentos por MCP y redacta la respuesta con citas. Los errores del agente o de transporte se devuelven con el mismo formato `{error, mensaje}` y los mismos códigos HTTP que `POST /api/responder`.
+
+Detalle de contrato y logs en [api.md](api.md#post-apichat) y [agente.md](agente.md).
 
 ## Sincronización con GitHub o GitLab
 
