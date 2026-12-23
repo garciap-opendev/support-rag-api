@@ -1,5 +1,6 @@
 """Endpoint de consulta vectorial con evaluación de evidencia y filtro por repos (`POST /api/query`, M2-06 / M2-10 / M2-19)."""
 
+from dataclasses import dataclass
 import logging
 import time
 
@@ -12,7 +13,11 @@ from app.database import get_db
 from app.errors import ApiError, ErrorCode
 from app.schemas import ConsultaRequest, ConsultaResponse, ResultadoConsulta
 from app.services.busqueda import ResultadoBusqueda, buscar_fragmentos
-from app.services.evidencia import MotivoEvidencia, get_evaluador_evidencia
+from app.services.evidencia import (
+    DecisionEvidencia,
+    MotivoEvidencia,
+    get_evaluador_evidencia,
+)
 from app.services.repositorios import RepoDesconocidoError, obtener_repo_del_cliente
 from app.services.seleccion_evidencia import seleccionar_evidencia_con_config
 
@@ -42,6 +47,48 @@ _MENSAJES_POR_MOTIVO: dict[MotivoEvidencia, str] = {
 }
 
 router = APIRouter(prefix="/api", tags=["query"])
+
+
+@dataclass(frozen=True)
+class BusquedaConEvidencia:
+    """Resultado de buscar fragmentos, evaluar si alcanza la evidencia y filtrarla."""
+
+    fragmentos: list[ResultadoBusqueda]
+    decision: DecisionEvidencia
+    evidencia: list[ResultadoBusqueda]
+    desc_duplicado: int
+    desc_score: int
+    desc_tope: int
+
+
+def buscar_y_seleccionar_evidencia(
+    db: Session,
+    cliente_id: str,
+    pregunta: str,
+    k: int = 20,
+    repos: list[str] | None = None,
+) -> BusquedaConEvidencia:
+    """Busca fragmentos vectoriales, evalúa evidencia suficiente y aplica la selección."""
+    fragmentos = buscar_fragmentos(db, cliente_id, pregunta, k, repos=repos)
+    decision = get_evaluador_evidencia().evaluar(pregunta, fragmentos)
+    if decision.suficiente:
+        seleccion = seleccionar_evidencia_con_config(fragmentos)
+        return BusquedaConEvidencia(
+            fragmentos=fragmentos,
+            decision=decision,
+            evidencia=seleccion.evidencia,
+            desc_duplicado=seleccion.descartados_duplicado,
+            desc_score=seleccion.descartados_score,
+            desc_tope=seleccion.descartados_tope,
+        )
+    return BusquedaConEvidencia(
+        fragmentos=fragmentos,
+        decision=decision,
+        evidencia=[],
+        desc_duplicado=0,
+        desc_score=0,
+        desc_tope=0,
+    )
 
 
 def _sanitizar_valor_log(valor: str | None) -> str:
@@ -195,28 +242,21 @@ def consultar(
                 MENSAJE_REPO_DESCONOCIDO,
             ) from exc
 
-    fragmentos = buscar_fragmentos(
+    busqueda = buscar_y_seleccionar_evidencia(
         db, cliente_id, pregunta, cuerpo.k, repos=repos_resueltos
     )
-    decision = get_evaluador_evidencia().evaluar(pregunta, fragmentos)
+    fragmentos = busqueda.fragmentos
+    decision = busqueda.decision
     mejor_score = (
         round(decision.mejor_score, 4) if decision.mejor_score is not None else None
     )
     mensaje = _MENSAJES_POR_MOTIVO[decision.motivo]
 
     resultados = [_a_resultado_consulta(item) for item in fragmentos]
-
-    if decision.suficiente:
-        seleccion = seleccionar_evidencia_con_config(fragmentos)
-        evidencia = [_a_resultado_consulta(item) for item in seleccion.evidencia]
-        desc_duplicado = seleccion.descartados_duplicado
-        desc_score = seleccion.descartados_score
-        desc_tope = seleccion.descartados_tope
-    else:
-        evidencia = []
-        desc_duplicado = 0
-        desc_score = 0
-        desc_tope = 0
+    evidencia = [_a_resultado_consulta(item) for item in busqueda.evidencia]
+    desc_duplicado = busqueda.desc_duplicado
+    desc_score = busqueda.desc_score
+    desc_tope = busqueda.desc_tope
 
     duracion_ms = (time.perf_counter() - inicio) * 1000
     _log_consulta(

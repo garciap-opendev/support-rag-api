@@ -9,6 +9,7 @@ Contrato completo de los endpoints HTTP, autenticación, códigos de error, logs
 - [Documentos](#documentos)
 - [Consulta](#consulta)
 - [Respuesta](#respuesta)
+- [Chat](#chat)
 - [Repositorios](#repositorios)
 - [Códigos de error](#códigos-de-error)
 - [Clientes](#clientes)
@@ -512,6 +513,81 @@ Cada solicitud procesada (`200` en `INFO`; errores en `WARNING`) emite una líne
 Respuesta POST /api/responder clienteId=omint largo_pregunta=25 evidence_ids=1 codigo=200 error=- duracion_ms=1432.50
 ```
 
+## Chat
+
+### `POST /api/chat`
+
+Recibe un mensaje y el historial opcional de la conversación para responder con citas de la documentación del cliente autenticado. El `clienteId` sale únicamente del token JWT (que se reenvía al servicio agente en `Authorization`).
+
+Flujo interno por solicitud:
+
+1. Si el mensaje completo es solo un saludo, agradecimiento o despedida (sin distinguir tildes, mayúsculas ni signos), responde un texto fijo y cordial sin buscar ni llamar al agente (`citations: []`, `sufficientEvidence: false`, `searchQuestion: null`). Un mensaje que combina saludo y pregunta (por ejemplo `"Hola, ¿cómo registro un débito?"`) continúa el flujo normal.
+2. Si `history` tiene mensajes, llama a `POST {AGENTE_URL}/reescribir` para obtener una pregunta autocontenida que se usa solo para buscar evidencia. Si la reescritura falla, devuelve vacío o supera `MAX_QUERY_CHARS`, registra un `WARNING` y busca con el mensaje original. Sin historial, no llama a `/reescribir`.
+3. Busca evidencia con esa pregunta usando la misma lógica de búsqueda, evaluación y selección que `POST /api/query` con `k=20`.
+4. Si no hay evidencia suficiente, responde un texto fijo de información insuficiente sin llamar a `/responder` (`citations: []`, `sufficientEvidence: false`, `searchQuestion` con la pregunta buscada).
+5. Si hay evidencia, llama a `POST {AGENTE_URL}/responder` enviando el mensaje **original**, los `evidenceIds` y el `history`. El agente limpia el historial (conserva hasta los últimos 20 mensajes, descarta un primer mensaje `assistant` y quita citas viejas `[n]`).
+
+#### Request
+
+```json
+{
+  "message": "¿Y si la orden está cerrada?",
+  "history": [
+    {"role": "user", "content": "¿Cómo registro un débito?"},
+    {"role": "assistant", "content": "Para registrar un débito ingrese a la pestaña Débitos [1]."}
+  ]
+}
+```
+
+- `message` *(obligatorio, string)*: se recorta con `strip()`. Vacío o solo espacios → `400 BAD_REQUEST`. Largo mayor a `MAX_QUERY_CHARS` (`1000` por defecto) → `400 QUERY_TOO_LONG`.
+- `history` *(opcional, lista de `{role, content}`, vacía por defecto)*: hasta `200` mensajes; `role` admite `"user"` o `"assistant"` y `content` hasta `8000` caracteres.
+- Campos extra o tipos incompatibles → `422 VALIDATION_ERROR` (`extra="forbid"`).
+
+Ejemplo en PowerShell (UTF-8 sin BOM, con el token en `$env:RAG_TOKEN`):
+
+```powershell
+[IO.File]::WriteAllText("$PWD\chat.json", '{"message": "¿Cómo reinicio el equipo?", "history": []}')
+curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-Type: application/json" --data-binary "@chat.json" http://localhost:8000/api/chat
+```
+
+#### Response (`200 OK`)
+
+```json
+{
+  "answer": "Para reiniciar el equipo, mantenga presionado el botón de encendido durante diez segundos [1].",
+  "citations": [
+    {
+      "n": 1,
+      "chunkId": "7f526df8-df1d-4c85-8a49-61f0aa287d63",
+      "filename": "chico.pdf",
+      "source": "upload",
+      "repo": null,
+      "path": null,
+      "page": 1
+    }
+  ],
+  "sufficientEvidence": true,
+  "searchQuestion": "¿Cómo reinicio el equipo?"
+}
+```
+
+- `answer` (`string`): texto de la respuesta redactada o respuesta fija (cortesía / falta de evidencia).
+- `citations` (`list`): lista de citas numeradas (mismo formato que en `POST /api/responder`).
+- `sufficientEvidence` (`bool`): indica si hubo evidencia suficiente para responder con documentación.
+- `searchQuestion` (`string | null`): pregunta con la que se buscó evidencia (reescrita u original), o `null` si no hubo búsqueda.
+
+#### Errores posibles
+
+Usa el mismo formato `{error, mensaje}` y los mismos códigos que [`POST /api/responder`](#post-apiresponder): `401` (`TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`), `400` (`UNKNOWN_CLIENT`, `BAD_REQUEST`, `QUERY_TOO_LONG`), `422` (`VALIDATION_ERROR`), `405` (`METHOD_NOT_ALLOWED`), errores propagados del agente en `/responder` (`502 FRAGMENTS_UNAVAILABLE`, `502 LLM_UNAVAILABLE`, `503 LLM_RATE_LIMITED`, etc.), y fallos de comunicación (`502 AGENT_INVALID_RESPONSE`, `503 AGENT_UNAVAILABLE`, `504 AGENT_TIMEOUT`).
+
+#### Log de chat
+
+Cada solicitud procesada (`200` en `INFO`; errores en `WARNING`) emite una línea en `app.api.chat` sin registrar el mensaje, el historial, `searchQuestion`, la respuesta, el token ni `AGENTE_URL`:
+
+```text
+Chat POST /api/chat clienteId=omint mensajes=3 reescrita=true evidencia=2 codigo=200 duracion_ms=1510.40
+```
+
 ## Repositorios
 
 ### `GET /api/repos`
@@ -617,7 +693,7 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 
 | Código | Status | Cuándo pasa |
 | --- | ---: | --- |
-| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents` o `PUT /api/documents/{id}`, o `question` vacía en `POST /api/responder`. |
+| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents` o `PUT /api/documents/{id}`, `question` vacía en `POST /api/responder`, o `message` vacío en `POST /api/chat`. |
 | `EMPTY_FILE` | 400 | El archivo enviado está vacío (o el `.md` solo contiene espacios/saltos de línea). |
 | `UNSUPPORTED_FILE_TYPE` | 400 | El archivo no tiene extensión `.pdf` ni `.md`. |
 | `INVALID_PDF` | 400 | El `.pdf` no empieza con `%PDF-` o está corrupto. |
@@ -625,7 +701,7 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 | `PDF_WITHOUT_TEXT` | 400 | El PDF es válido pero no tiene texto extraíble (por ejemplo, escaneado sin OCR). |
 | `UNKNOWN_CLIENT` | 400 | El `clienteId` del token no existe en `clientes` o está inactivo. |
 | `UNKNOWN_REPO` | 400 | `POST /api/query`: alguno de los repos de `repos` no está configurado o está inactivo para el cliente. |
-| `QUERY_TOO_LONG` | 400 | `POST /api/query` o `POST /api/responder`: `question` (tras `strip()`) supera `MAX_QUERY_CHARS`. |
+| `QUERY_TOO_LONG` | 400 | `POST /api/query`, `POST /api/responder` o `POST /api/chat`: el texto enviado (tras `strip()`) supera `MAX_QUERY_CHARS`. |
 | `TOKEN_MISSING` | 401 | Falta `Authorization: Bearer <token>` o está vacío (incluye `WWW-Authenticate: Bearer`). |
 | `TOKEN_INVALID` | 401 | Token mal formado, algoritmo distinto de `HS256` (incluido `alg: none`), firma inválida, falta `exp` o `clienteId` inválido. |
 | `TOKEN_EXPIRED` | 401 | Token con firma válida pero vencido según `exp`. |
@@ -642,11 +718,11 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 | `VALIDATION_ERROR` | 422 | Error de validación de FastAPI/Pydantic; el mensaje indica qué campo falló. |
 | `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
 | `GITHUB_UNAVAILABLE` | 502 | `POST /api/repos/sync`: fallo al consultar la API de GitHub o GitLab. |
-| `AGENT_INVALID_RESPONSE` | 502 | `POST /api/responder`: el servicio agente devolvió una respuesta no JSON o con formato inesperado. |
-| `AGENT_UNAVAILABLE` | 503 | `POST /api/responder`: no se pudo conectar con el servicio agente. |
-| `AGENT_TIMEOUT` | 504 | `POST /api/responder`: el servicio agente superó `AGENTE_TIMEOUT_SEGUNDOS`. |
+| `AGENT_INVALID_RESPONSE` | 502 | `POST /api/responder` o `POST /api/chat`: el servicio agente devolvió una respuesta no JSON o con formato inesperado. |
+| `AGENT_UNAVAILABLE` | 503 | `POST /api/responder` o `POST /api/chat`: no se pudo conectar con el servicio agente. |
+| `AGENT_TIMEOUT` | 504 | `POST /api/responder` o `POST /api/chat`: el servicio agente superó `AGENTE_TIMEOUT_SEGUNDOS`. |
 
-Además, `POST /api/responder` propaga sin cambios los códigos propios del servicio agente (`INVALID_EVIDENCE_IDS`, `TOO_MANY_EVIDENCE_IDS`, `FRAGMENTS_UNAVAILABLE`, `LLM_UNAVAILABLE`, `LLM_RATE_LIMITED`; ver [`POST /api/responder`](#post-apiresponder)).
+Además, `POST /api/responder` y `POST /api/chat` propagan sin cambios los códigos propios del servicio agente (`INVALID_EVIDENCE_IDS`, `TOO_MANY_EVIDENCE_IDS`, `FRAGMENTS_UNAVAILABLE`, `LLM_UNAVAILABLE`, `LLM_RATE_LIMITED`; ver [`POST /api/responder`](#post-apiresponder)).
 
 ## Clientes
 
