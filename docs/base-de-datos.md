@@ -17,6 +17,19 @@ Catálogo de clientes habilitados (`id` corresponde al claim `clienteId` del JWT
 | `activo` | `BOOLEAN` | Default `true`. Un cliente inactivo recibe `400 UNKNOWN_CLIENT`. |
 | `created_at` | `TIMESTAMPTZ` | Fecha de alta (`now()`). |
 
+### `usuarios`
+
+Usuarios con credenciales para iniciar sesión en `POST /api/login`, asociados a un cliente de `clientes`.
+
+| Columna | Tipo | Detalle |
+| --- | --- | --- |
+| `id` | `INTEGER` (PK) | Identificador autoincremental. |
+| `usuario` | `VARCHAR` (`UNIQUE`) | Nombre de usuario único (`NOT NULL`), guardado en minúsculas y sin espacios. |
+| `password_hash` | `VARCHAR` | Hash `PBKDF2-SHA256` con sal aleatoria de 16 bytes (`pbkdf2_sha256$<iteraciones>$<sal_b64>$<hash_b64>`, `NOT NULL`). |
+| `cliente_id` | `VARCHAR` (FK → `clientes.id`) | Indexado (`NOT NULL`). Cliente al que pertenece el usuario. |
+| `activo` | `BOOLEAN` | Default `true`. Un usuario inactivo recibe `401 LOGIN_INVALID`. |
+| `created_at` | `TIMESTAMPTZ` | Fecha de alta (`now()`). |
+
 ### `documents`
 
 Metadatos y texto completo de cada documento indexado.
@@ -86,7 +99,7 @@ CREATE UNIQUE INDEX uq_documents_client_hash
 
 ### Cómo recrear la base
 
-> **Atención:** recrear el esquema borra todos los documentos, fragmentos y clientes cargados a mano.
+> **Atención:** recrear el esquema borra todos los documentos, fragmentos, usuarios y clientes cargados a mano.
 
 - **En local (Docker Compose):**
 
@@ -98,7 +111,7 @@ docker compose up --build -d
 - **En una base remota:** ejecutá el siguiente SQL con un cliente PostgreSQL y luego reiniciá la API para que `init_db()` recree tablas, índices y los clientes de `CLIENTES`:
 
 ```sql
-DROP TABLE IF EXISTS chunks, documents, clientes CASCADE;
+DROP TABLE IF EXISTS chunks, documents, usuarios, clientes CASCADE;
 ```
 
 ## Consultas útiles (local)
@@ -106,6 +119,9 @@ DROP TABLE IF EXISTS chunks, documents, clientes CASCADE;
 ```powershell
 # Ver clientes cargados
 docker compose exec db psql -U postgres -d rag_db -c "SELECT id, nombre, activo, created_at FROM clientes ORDER BY id;"
+
+# Listar usuarios sin mostrar el hash de contraseña
+docker compose exec db psql -U postgres -d rag_db -c "SELECT id, usuario, cliente_id, activo, created_at FROM usuarios ORDER BY id;"
 
 # Verificar total de chunks y dimensión de embeddings
 docker compose exec db psql -U postgres -d rag_db -c "SELECT count(*) AS total, count(embedding) AS con_vector, min(vector_dims(embedding)) AS dims FROM chunks;"
