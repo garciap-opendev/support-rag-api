@@ -197,3 +197,63 @@ class ResponderResponse(BaseModel):
     fragmentsRead: int
     model: str | None
     durationMs: int
+
+
+class LoginRequest(BaseModel):
+    """Body JSON de POST /api/login."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    usuario: StrictStr = Field(min_length=1, max_length=100)
+    password: StrictStr = Field(min_length=1, max_length=200)
+
+    @field_validator("usuario")
+    @classmethod
+    def validar_usuario_no_vacio(cls, valor: str) -> str:
+        limpio = valor.strip()
+        if not limpio:
+            raise ValueError("El usuario no puede estar vacío.")
+        return limpio
+
+
+class LoginResponse(BaseModel):
+    """Respuesta 200 OK de POST /api/login."""
+
+    token: str
+    tipo: Literal["Bearer"] = "Bearer"
+    expiraEn: int
+    usuario: str
+    clienteId: str
+
+
+MAX_CHAT_HISTORY_MESSAGES = 200
+MAX_CHAT_MESSAGE_CHARS = 8000
+
+
+class MensajeChat(BaseModel):
+    """Mensaje previo en el historial de POST /api/chat."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: StrictStr = Field(max_length=MAX_CHAT_MESSAGE_CHARS)
+
+
+class ChatRequest(BaseModel):
+    """Body JSON de POST /api/chat."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: StrictStr
+    history: list[MensajeChat] = Field(
+        default_factory=list, max_length=MAX_CHAT_HISTORY_MESSAGES
+    )
+
+
+class ChatResponse(BaseModel):
+    """Respuesta 200 OK de POST /api/chat."""
+
+    answer: str
+    citations: list[CitaRespuesta]
+    sufficientEvidence: bool
+    searchQuestion: str | None

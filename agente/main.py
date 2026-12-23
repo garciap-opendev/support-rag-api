@@ -1,16 +1,16 @@
-"""Servicio FastAPI del agente de respuesta (`GET /health` y `POST /responder`)."""
+"""Servicio FastAPI del agente de respuesta (`GET /health`, `POST /responder` y `POST /reescribir`)."""
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from auth import TokenInvalidoError, WWW_AUTHENTICATE_BEARER, cliente_id_actual
@@ -30,6 +30,7 @@ from fragmentos import (
     LectorFragmentosFake,
     LectorFragmentosMCP,
 )
+from historial import armar_mensaje_reescritura, limpiar_historial
 from llm import (
     ClienteLLM,
     ClienteLLMFake,
@@ -51,12 +52,17 @@ logging.getLogger("mcp").setLevel(logging.WARNING)
 logger = logging.getLogger("agente")
 
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "agente_soporte.md"
+_PROMPT_HISTORIAL_PATH = Path(__file__).parent / "prompts" / "historial.md"
+_PROMPT_REESCRITURA_PATH = Path(__file__).parent / "prompts" / "reescribir_pregunta.md"
 _MAX_LOG_FIELD_LEN = 120
+MAX_HISTORIAL_ENTRADA = 200
+MAX_MENSAJE_HISTORIAL_CHARS = 8000
 
 RESPUESTA_SIN_EVIDENCIA = (
     "No encontramos información suficiente en la documentación para responder esta consulta."
 )
 MENSAJE_PREGUNTA_VACIA = "La pregunta no puede estar vacía."
+MENSAJE_MENSAJE_VACIO = "El mensaje no puede estar vacío."
 MENSAJE_FRAGMENTOS_NO_DISPONIBLES = (
     "No se pudieron obtener los fragmentos de documentación."
 )
@@ -66,12 +72,17 @@ MENSAJE_LLM_CUOTA = (
 MENSAJE_LLM_NO_DISPONIBLE = "No se pudo obtener respuesta del proveedor de lenguaje."
 
 
-def cargar_prompt_soporte(ruta: Path = _PROMPT_PATH) -> str:
-    """Lee el prompt del sistema desde disco y verifica que tenga contenido."""
+def cargar_prompt(ruta: Path) -> str:
+    """Lee un archivo de prompt desde disco y verifica que tenga contenido."""
     texto = ruta.read_text(encoding="utf-8").strip()
     if not texto:
         raise RuntimeError(f"El archivo de prompt está vacío: {ruta}")
     return texto
+
+
+def cargar_prompt_soporte(ruta: Path = _PROMPT_PATH) -> str:
+    """Lee el prompt del sistema desde disco y verifica que tenga contenido."""
+    return cargar_prompt(ruta)
 
 
 def _sanitizar_valor_log(valor: str | None) -> str:
@@ -88,6 +99,15 @@ def _sanitizar_valor_log(valor: str | None) -> str:
     return limpio
 
 
+class MensajeHistorial(BaseModel):
+    """Mensaje previo de la conversación (`user` o `assistant`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: StrictStr = Field(max_length=MAX_MENSAJE_HISTORIAL_CHARS)
+
+
 class ResponderRequest(BaseModel):
     """Cuerpo de `POST /responder`."""
 
@@ -95,6 +115,26 @@ class ResponderRequest(BaseModel):
 
     question: StrictStr
     evidenceIds: list[Any]
+    history: list[MensajeHistorial] = Field(
+        default_factory=list, max_length=MAX_HISTORIAL_ENTRADA
+    )
+
+
+class ReescribirRequest(BaseModel):
+    """Cuerpo de `POST /reescribir`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    message: StrictStr
+    history: list[MensajeHistorial] = Field(
+        default_factory=list, max_length=MAX_HISTORIAL_ENTRADA
+    )
+
+
+class ReescribirResponse(BaseModel):
+    """Respuesta `200 OK` de `POST /reescribir`."""
+
+    question: str
 
 
 class CitaResponse(BaseModel):
@@ -145,8 +185,10 @@ def _construir_llm_por_defecto() -> ClienteLLM:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
-    """Carga el prompt del sistema e inicializa los backends configurados al arrancar."""
+    """Carga los prompts e inicializa los backends configurados al arrancar."""
     _app.state.prompt_soporte = cargar_prompt_soporte()
+    _app.state.prompt_historial = cargar_prompt(_PROMPT_HISTORIAL_PATH)
+    _app.state.prompt_reescritura = cargar_prompt(_PROMPT_REESCRITURA_PATH)
     _app.state.lector_fragmentos = _construir_lector_por_defecto()
     _app.state.cliente_llm = _construir_llm_por_defecto()
     yield
@@ -166,6 +208,24 @@ def obtener_prompt_soporte(request: Request) -> str:
     if prompt is None:
         prompt = cargar_prompt_soporte()
         request.app.state.prompt_soporte = prompt
+    return prompt
+
+
+def obtener_prompt_historial(request: Request) -> str:
+    """Obtiene el anexo de historial cargado al inicio (o bajo demanda)."""
+    prompt = getattr(request.app.state, "prompt_historial", None)
+    if prompt is None:
+        prompt = cargar_prompt(_PROMPT_HISTORIAL_PATH)
+        request.app.state.prompt_historial = prompt
+    return prompt
+
+
+def obtener_prompt_reescritura(request: Request) -> str:
+    """Obtiene el prompt de reescritura cargado al inicio (o bajo demanda)."""
+    prompt = getattr(request.app.state, "prompt_reescritura", None)
+    if prompt is None:
+        prompt = cargar_prompt(_PROMPT_REESCRITURA_PATH)
+        request.app.state.prompt_reescritura = prompt
     return prompt
 
 
@@ -249,6 +309,7 @@ async def responder(
     lector: LectorFragmentos = Depends(obtener_lector_fragmentos),
     cliente_llm: ClienteLLM = Depends(obtener_cliente_llm),
     prompt_soporte: str = Depends(obtener_prompt_soporte),
+    prompt_historial: str = Depends(obtener_prompt_historial),
 ) -> ResponderResponse:
     """Lee los fragmentos de evidencia del cliente vía MCP y genera una respuesta con citas."""
     inicio = time.perf_counter()
@@ -316,9 +377,22 @@ async def responder(
             durationMs=duracion_ms,
         )
 
+    historial_limpio = limpiar_historial(
+        [{"role": item.role, "content": item.content} for item in cuerpo.history]
+    )
+    prompt_sistema = (
+        f"{prompt_soporte}\n\n{prompt_historial}"
+        if historial_limpio
+        else prompt_soporte
+    )
     mensaje_usuario = armar_mensaje_usuario(pregunta, fragmentos)
     try:
-        respuesta_llm = await cliente_llm.generar(prompt_soporte, mensaje_usuario)
+        if historial_limpio:
+            respuesta_llm = await cliente_llm.generar(
+                prompt_sistema, mensaje_usuario, historial=historial_limpio
+            )
+        else:
+            respuesta_llm = await cliente_llm.generar(prompt_sistema, mensaje_usuario)
     except LLMRateLimitedError as exc:
         logger.warning(
             "Agente error cliente=%s codigo=503 error=%s excepcion=%s",
@@ -381,3 +455,80 @@ async def responder(
         model=respuesta_llm.modelo,
         durationMs=duracion_ms,
     )
+
+
+@app.post("/reescribir", response_model=ReescribirResponse)
+async def reescribir(
+    cuerpo: ReescribirRequest,
+    cliente_id: str = Depends(cliente_id_actual),
+    cliente_llm: ClienteLLM = Depends(obtener_cliente_llm),
+    prompt_reescritura: str = Depends(obtener_prompt_reescritura),
+) -> ReescribirResponse:
+    """Reescribe el último mensaje con el historial para mejorar la búsqueda documental."""
+    inicio = time.perf_counter()
+    cliente_log = _sanitizar_valor_log(cliente_id)
+
+    mensaje = cuerpo.message.strip()
+    if not mensaje:
+        raise ApiError(
+            status.HTTP_400_BAD_REQUEST,
+            ErrorCode.BAD_REQUEST,
+            MENSAJE_MENSAJE_VACIO,
+        )
+    if len(mensaje) > settings.max_query_chars:
+        raise ApiError(
+            status.HTTP_400_BAD_REQUEST,
+            ErrorCode.QUERY_TOO_LONG,
+            f"El mensaje supera el máximo de {settings.max_query_chars} caracteres.",
+        )
+
+    historial_limpio = limpiar_historial(
+        [{"role": item.role, "content": item.content} for item in cuerpo.history]
+    )
+    if not historial_limpio:
+        duracion_ms = round((time.perf_counter() - inicio) * 1000)
+        logger.info(
+            "Agente reescribir cliente=%s historial=0 llamo_llm=false modelo=- duracion_ms=%d",
+            cliente_log,
+            duracion_ms,
+        )
+        return ReescribirResponse(question=mensaje)
+
+    mensaje_usuario = armar_mensaje_reescritura(mensaje, historial_limpio)
+    try:
+        respuesta_llm = await cliente_llm.generar(prompt_reescritura, mensaje_usuario)
+    except LLMRateLimitedError as exc:
+        logger.warning(
+            "Agente error cliente=%s codigo=503 error=%s excepcion=%s",
+            cliente_log,
+            ErrorCode.LLM_RATE_LIMITED.value,
+            exc.tipo_causa,
+        )
+        raise ApiError(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            ErrorCode.LLM_RATE_LIMITED,
+            MENSAJE_LLM_CUOTA,
+        ) from None
+    except LLMNoDisponibleError as exc:
+        logger.error(
+            "Agente error cliente=%s codigo=502 error=%s excepcion=%s",
+            cliente_log,
+            ErrorCode.LLM_UNAVAILABLE.value,
+            exc.tipo_causa,
+        )
+        raise ApiError(
+            status.HTTP_502_BAD_GATEWAY,
+            ErrorCode.LLM_UNAVAILABLE,
+            MENSAJE_LLM_NO_DISPONIBLE,
+        ) from None
+
+    pregunta_reescrita = " ".join(respuesta_llm.texto.splitlines()).strip()
+    duracion_ms = round((time.perf_counter() - inicio) * 1000)
+    logger.info(
+        "Agente reescribir cliente=%s historial=%d llamo_llm=true modelo=%s duracion_ms=%d",
+        cliente_log,
+        len(historial_limpio),
+        _sanitizar_valor_log(respuesta_llm.modelo),
+        duracion_ms,
+    )
+    return ReescribirResponse(question=pregunta_reescrita)

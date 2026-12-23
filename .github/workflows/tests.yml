@@ -3,9 +3,9 @@ name: Tests
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-    branches: [dev, main]
+    branches: [dev, main, poc/plataforma-chat]
   push:
-    branches: [main, dev]
+    branches: [main, dev, poc/plataforma-chat]
 
 permissions:
   contents: read

@@ -9,13 +9,14 @@ Contrato completo de los endpoints HTTP, autenticación, códigos de error, logs
 - [Documentos](#documentos)
 - [Consulta](#consulta)
 - [Respuesta](#respuesta)
+- [Chat](#chat)
 - [Repositorios](#repositorios)
 - [Códigos de error](#códigos-de-error)
 - [Clientes](#clientes)
 
 ## Autenticación
 
-Todos los endpoints bajo `/api/*` requieren un JWT en el header `Authorization`:
+Todos los endpoints bajo `/api/*` —salvo [`POST /api/login`](#post-apilogin), que es público porque emite el token— requieren un JWT en el header `Authorization`:
 
 ```http
 Authorization: Bearer <token>
@@ -33,6 +34,80 @@ Para generar un token de prueba local, ver el paso 5 del [Inicio rápido](../REA
 1. Abrí [jwt.io](https://jwt.io/), pegá `$TOKEN` en **Encoded** y el valor de `JWT_SECRET` de `.env` en **Verify Signature** → debe mostrar **"Signature Verified"** y en **Payload** se ven `clienteId` y `exp`.
 2. Modificá un carácter de la firma (tercer bloque después del segundo `.`) y enviá el token alterado en `Authorization: Bearer <token_alterado>` → responde `401 TOKEN_INVALID` con header `WWW-Authenticate: Bearer`.
 
+### `POST /api/login`
+
+Endpoint público (no requiere header `Authorization`). Valida usuario y contraseña contra la tabla `usuarios`, verifica que tanto el usuario como su cliente asociado en `clientes` estén activos, y emite el mismo JWT `HS256` (`{clienteId, exp}`) con vigencia `LOGIN_HORAS` (`8` horas por defecto).
+
+#### Alta y administración de usuarios (CLI)
+
+Los usuarios se administran desde consola con `app.scripts.crear_usuario` (pide la contraseña dos veces sin mostrarla en pantalla, exige al menos 8 caracteres y nunca imprime la clave ni el hash):
+
+```powershell
+# Crear un usuario nuevo asociado a un cliente activo
+docker compose exec api python -m app.scripts.crear_usuario --usuario ana --cliente omint
+
+# Cambiar la contraseña de un usuario existente y reactivarlo
+docker compose exec api python -m app.scripts.crear_usuario --usuario ana --cliente omint --actualizar
+
+# Desactivar un usuario existente (no pide contraseña)
+docker compose exec api python -m app.scripts.crear_usuario --usuario ana --desactivar
+```
+
+#### Request
+
+```json
+{
+  "usuario": "ana",
+  "password": "<contraseña>"
+}
+```
+
+- `usuario` *(obligatorio, string de 1 a 100 caracteres)*: se recorta con `strip()` y se busca en minúsculas.
+- `password` *(obligatorio, string de 1 a 200 caracteres)*: contraseña del usuario (nunca se guarda en texto plano ni se registra en logs).
+- Campos extra o tipos incompatibles → `422 VALIDATION_ERROR` (`extra="forbid"`).
+
+Ejemplo en PowerShell:
+
+```powershell
+[IO.File]::WriteAllText("$PWD\login.json", '{"usuario": "ana", "password": "<contraseña>"}')
+curl.exe -s -X POST -H "Content-Type: application/json" --data-binary "@login.json" http://localhost:8000/api/login
+```
+
+#### Response (`200 OK`)
+
+```json
+{
+  "token": "<jwt>",
+  "tipo": "Bearer",
+  "expiraEn": 28800,
+  "usuario": "ana",
+  "clienteId": "omint"
+}
+```
+
+- `token` (`string`): JWT `HS256` listo para enviar en `Authorization: Bearer <token>`.
+- `tipo` (`"Bearer"`): esquema de autenticación.
+- `expiraEn` (`int`): vigencia del token en segundos (`LOGIN_HORAS * 3600`).
+- `usuario` (`string`): nombre de usuario normalizado en minúsculas.
+- `clienteId` (`string`): identificador del cliente asociado al usuario.
+
+#### Errores posibles
+
+| Status | Código | Cuándo pasa |
+| ---: | --- | --- |
+| `401` | `LOGIN_INVALID` | Usuario inexistente, contraseña incorrecta, usuario inactivo o cliente inactivo. Devuelve siempre `"Usuario o contraseña incorrectos."` y verifica contra un hash señuelo si el usuario no existe para no filtrar existencia por tiempo de respuesta. |
+| `405` | `METHOD_NOT_ALLOWED` | Método HTTP distinto de `POST`. |
+| `422` | `VALIDATION_ERROR` | JSON mal formado, campos faltantes o vacíos, tipos inválidos, largos mayores a 100/200 caracteres o campos extra. |
+| `500` | `INTERNAL_ERROR` | Error inesperado del servidor (sin detalle sensible al cliente). |
+
+#### Log de login
+
+Cada intento (`200` en `INFO`; `401` en `WARNING`) registra una sola línea en `app.api.login` con el nombre de usuario normalizado y recortado, sin incluir nunca la contraseña, el cuerpo de la solicitud ni el token:
+
+```text
+Login usuario=ana resultado=ok duracion_ms=142.35
+```
+
 ## Salud y página de prueba
 
 ### `GET /health`
@@ -49,11 +124,22 @@ Página HTML simple para probar `POST /api/query` y `POST /api/responder` lado a
 
 - **Deshabilitada por defecto:** con `UI_HABILITADA=false`, responde `404 NOT_FOUND`. Con `UI_HABILITADA=true`, responde `200 OK` con `Content-Type: text/html; charset=utf-8` sin requerir token para cargar el HTML. No habilitarla en producción.
 - **Cómo habilitarla:** configurar `UI_HABILITADA=true` en `.env` y recrear el contenedor (`docker compose up -d --force-recreate api`); luego abrir `http://localhost:8000/ui`. Para obtener la respuesta redactada en la columna derecha, el servicio del agente tiene que estar levantado en la red interna (`docker compose up -d`).
-- **Uso:** pegá un token generado como en el paso 5 del [Inicio rápido](../README.md#inicio-rápido), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta.
+- **Uso:** pegá un token generado como en el paso 5 del [Inicio rápido](../README.md#inicio-rápido), escribí la pregunta y elegí `k` (`20` por defecto, rango `1..20`). El token no se guarda en `localStorage`, `sessionStorage` ni cookies: vive solo en memoria mientras la página está abierta. En la parte superior izquierda incluye un botón para ir directamente a [`/plataforma`](#get-plataforma).
 - **Flujo lado a lado (`POST /api/query` → `POST /api/responder`):** al pulsar **Consultar**, la página llama primero a `POST /api/query`. Si `/api/query` falla, muestra el error y no llama a `/api/responder`. Si responde `200 OK`, muestra de inmediato la columna izquierda y llama a `POST /api/responder` (en el mismo origen) con la misma pregunta, el mismo token `Bearer` y los `evidenceIds` devueltos por la API (incluso si `evidenceIds` viene vacío, caso en el que el agente responde sin invocar al LLM). La solicitud desde el navegador usa un timeout de 100 segundos (algo mayor que `AGENTE_TIMEOUT_SEGUNDOS=90` en la API); si `/api/responder` responde error (por ejemplo `503 AGENT_UNAVAILABLE` si el agente está apagado, `504 AGENT_TIMEOUT` o un error propagado del agente) o la API no responde, el error aparece solo en la columna derecha y la izquierda queda intacta.
 - **Qué muestra:** dos columnas lado a lado (en pantallas angostas se apilan una debajo de la otra):
   - **Modelo 1 (API):** aviso de **Evidencia suficiente** o **Falta evidencia**, mejor score contra el umbral, motivo legible, sección de evidencia seleccionada (`evidence`, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (`.pdf`, tanto en uploads como en repos de GitHub o GitLab) o sección (`.md`), marcando con **En evidencia** las que entraron a `evidence`.
   - **Sistema 2 (agente):** estado **Generando respuesta…** mientras espera; luego el texto de `answer`, la lista numerada de citas (`[n]` con archivo, página o ruta y repositorio), modelo, duración (`durationMs`) y fragmentos leídos sobre solicitados (`fragmentsRead` de `fragmentsRequested`). Cuando no se llama al modelo porque la evidencia no alcanza muestra *"No se llamó al modelo: la evidencia no alcanza."* Si `inventedCitations` trae números inexistentes, muestra una advertencia visible y los marca dentro del texto.
+
+### `GET /plataforma`
+
+Pantalla HTML de una sola página (HTML, CSS y JS puro sin frameworks ni CDNs externos, excluida del esquema OpenAPI) que simula la plataforma de soporte de un cliente con login y chat a pantalla completa.
+
+- **Deshabilitada por defecto:** con `PLATAFORMA_HABILITADA=false`, responde `404 NOT_FOUND`. Con `PLATAFORMA_HABILITADA=true`, responde `200 OK` con `Content-Type: text/html; charset=utf-8`. No habilitarla en producción.
+- **Cómo habilitarla:** configurar `PLATAFORMA_HABILITADA=true` en `.env`, recrear `api` (`docker compose up -d --force-recreate api`), crear al menos un usuario con `python -m app.scripts.crear_usuario` y abrir `http://localhost:8000/plataforma`.
+- **Vista de login:** solicita usuario y contraseña contra [`POST /api/login`](#post-apilogin), muestra el mensaje devuelto por la API ante error sin indicar qué campo falló y guarda la sesión en `sessionStorage` (se elimina al cerrar la pestaña). Sin sesión válida no se muestra la vista de chat.
+- **Vista de chat a pantalla completa:** muestra en el encabezado el usuario autenticado, el `clienteId` y los botones **Nueva conversación** y **Cerrar sesión**; alinea los mensajes del usuario a la derecha y las respuestas a la izquierda con indicador *escribiendo…*; y debajo de cada respuesta lista las **Fuentes** (archivo o `repo/path` y página o sección, sin puntajes ni fragmentos). Todo dato proveniente del usuario o del servidor se renderiza con `textContent`.
+- **Historial y envío de mensajes:** guarda la conversación en `sessionStorage` y en cada turno llama a [`POST /api/chat`](#post-apichat) enviando `Authorization: Bearer <token>` y `{message, history: [{role, content}, ...]}`.
+- **Vencimiento de sesión:** si el claim `exp` del JWT ya venció en el navegador o una llamada HTTP responde `401` (`TOKEN_EXPIRED`, `TOKEN_INVALID` o `TOKEN_MISSING`), borra `sessionStorage` y vuelve al login mostrando *"Su sesión venció. Vuelva a ingresar."*
 
 ## Documentos
 
@@ -427,6 +513,81 @@ Cada solicitud procesada (`200` en `INFO`; errores en `WARNING`) emite una líne
 Respuesta POST /api/responder clienteId=omint largo_pregunta=25 evidence_ids=1 codigo=200 error=- duracion_ms=1432.50
 ```
 
+## Chat
+
+### `POST /api/chat`
+
+Recibe un mensaje y el historial opcional de la conversación para responder con citas de la documentación del cliente autenticado. El `clienteId` sale únicamente del token JWT (que se reenvía al servicio agente en `Authorization`).
+
+Flujo interno por solicitud:
+
+1. Si el mensaje completo es solo un saludo, agradecimiento o despedida (sin distinguir tildes, mayúsculas ni signos), responde un texto fijo y cordial sin buscar ni llamar al agente (`citations: []`, `sufficientEvidence: false`, `searchQuestion: null`). Un mensaje que combina saludo y pregunta (por ejemplo `"Hola, ¿cómo registro un débito?"`) continúa el flujo normal.
+2. Si `history` tiene mensajes, llama a `POST {AGENTE_URL}/reescribir` para obtener una pregunta autocontenida que se usa solo para buscar evidencia. Si la reescritura falla, devuelve vacío o supera `MAX_QUERY_CHARS`, registra un `WARNING` y busca con el mensaje original. Sin historial, no llama a `/reescribir`.
+3. Busca evidencia con esa pregunta usando la misma lógica de búsqueda, evaluación y selección que `POST /api/query` con `k=20`.
+4. Si no hay evidencia suficiente, responde un texto fijo de información insuficiente sin llamar a `/responder` (`citations: []`, `sufficientEvidence: false`, `searchQuestion` con la pregunta buscada).
+5. Si hay evidencia, llama a `POST {AGENTE_URL}/responder` enviando el mensaje **original**, los `evidenceIds` y el `history`. El agente limpia el historial (conserva hasta los últimos 20 mensajes, descarta un primer mensaje `assistant` y quita citas viejas `[n]`).
+
+#### Request
+
+```json
+{
+  "message": "¿Y si la orden está cerrada?",
+  "history": [
+    {"role": "user", "content": "¿Cómo registro un débito?"},
+    {"role": "assistant", "content": "Para registrar un débito ingrese a la pestaña Débitos [1]."}
+  ]
+}
+```
+
+- `message` *(obligatorio, string)*: se recorta con `strip()`. Vacío o solo espacios → `400 BAD_REQUEST`. Largo mayor a `MAX_QUERY_CHARS` (`1000` por defecto) → `400 QUERY_TOO_LONG`.
+- `history` *(opcional, lista de `{role, content}`, vacía por defecto)*: hasta `200` mensajes; `role` admite `"user"` o `"assistant"` y `content` hasta `8000` caracteres.
+- Campos extra o tipos incompatibles → `422 VALIDATION_ERROR` (`extra="forbid"`).
+
+Ejemplo en PowerShell (UTF-8 sin BOM, con el token en `$env:RAG_TOKEN`):
+
+```powershell
+[IO.File]::WriteAllText("$PWD\chat.json", '{"message": "¿Cómo reinicio el equipo?", "history": []}')
+curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-Type: application/json" --data-binary "@chat.json" http://localhost:8000/api/chat
+```
+
+#### Response (`200 OK`)
+
+```json
+{
+  "answer": "Para reiniciar el equipo, mantenga presionado el botón de encendido durante diez segundos [1].",
+  "citations": [
+    {
+      "n": 1,
+      "chunkId": "7f526df8-df1d-4c85-8a49-61f0aa287d63",
+      "filename": "chico.pdf",
+      "source": "upload",
+      "repo": null,
+      "path": null,
+      "page": 1
+    }
+  ],
+  "sufficientEvidence": true,
+  "searchQuestion": "¿Cómo reinicio el equipo?"
+}
+```
+
+- `answer` (`string`): texto de la respuesta redactada o respuesta fija (cortesía / falta de evidencia).
+- `citations` (`list`): lista de citas numeradas (mismo formato que en `POST /api/responder`).
+- `sufficientEvidence` (`bool`): indica si hubo evidencia suficiente para responder con documentación.
+- `searchQuestion` (`string | null`): pregunta con la que se buscó evidencia (reescrita u original), o `null` si no hubo búsqueda.
+
+#### Errores posibles
+
+Usa el mismo formato `{error, mensaje}` y los mismos códigos que [`POST /api/responder`](#post-apiresponder): `401` (`TOKEN_MISSING` / `TOKEN_INVALID` / `TOKEN_EXPIRED`), `400` (`UNKNOWN_CLIENT`, `BAD_REQUEST`, `QUERY_TOO_LONG`), `422` (`VALIDATION_ERROR`), `405` (`METHOD_NOT_ALLOWED`), errores propagados del agente en `/responder` (`502 FRAGMENTS_UNAVAILABLE`, `502 LLM_UNAVAILABLE`, `503 LLM_RATE_LIMITED`, etc.), y fallos de comunicación (`502 AGENT_INVALID_RESPONSE`, `503 AGENT_UNAVAILABLE`, `504 AGENT_TIMEOUT`).
+
+#### Log de chat
+
+Cada solicitud procesada (`200` en `INFO`; errores en `WARNING`) emite una línea en `app.api.chat` sin registrar el mensaje, el historial, `searchQuestion`, la respuesta, el token ni `AGENTE_URL`:
+
+```text
+Chat POST /api/chat clienteId=omint mensajes=3 reescrita=true evidencia=2 codigo=200 duracion_ms=1510.40
+```
+
 ## Repositorios
 
 ### `GET /api/repos`
@@ -532,7 +693,7 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 
 | Código | Status | Cuándo pasa |
 | --- | ---: | --- |
-| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents` o `PUT /api/documents/{id}`, o `question` vacía en `POST /api/responder`. |
+| `BAD_REQUEST` | 400 | Falta el archivo `file` en `POST /api/documents` o `PUT /api/documents/{id}`, `question` vacía en `POST /api/responder`, o `message` vacío en `POST /api/chat`. |
 | `EMPTY_FILE` | 400 | El archivo enviado está vacío (o el `.md` solo contiene espacios/saltos de línea). |
 | `UNSUPPORTED_FILE_TYPE` | 400 | El archivo no tiene extensión `.pdf` ni `.md`. |
 | `INVALID_PDF` | 400 | El `.pdf` no empieza con `%PDF-` o está corrupto. |
@@ -540,13 +701,14 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 | `PDF_WITHOUT_TEXT` | 400 | El PDF es válido pero no tiene texto extraíble (por ejemplo, escaneado sin OCR). |
 | `UNKNOWN_CLIENT` | 400 | El `clienteId` del token no existe en `clientes` o está inactivo. |
 | `UNKNOWN_REPO` | 400 | `POST /api/query`: alguno de los repos de `repos` no está configurado o está inactivo para el cliente. |
-| `QUERY_TOO_LONG` | 400 | `POST /api/query` o `POST /api/responder`: `question` (tras `strip()`) supera `MAX_QUERY_CHARS`. |
+| `QUERY_TOO_LONG` | 400 | `POST /api/query`, `POST /api/responder` o `POST /api/chat`: el texto enviado (tras `strip()`) supera `MAX_QUERY_CHARS`. |
 | `TOKEN_MISSING` | 401 | Falta `Authorization: Bearer <token>` o está vacío (incluye `WWW-Authenticate: Bearer`). |
 | `TOKEN_INVALID` | 401 | Token mal formado, algoritmo distinto de `HS256` (incluido `alg: none`), firma inválida, falta `exp` o `clienteId` inválido. |
 | `TOKEN_EXPIRED` | 401 | Token con firma válida pero vencido según `exp`. |
+| `LOGIN_INVALID` | 401 | `POST /api/login`: usuario inexistente, contraseña incorrecta, usuario inactivo o cliente inactivo (`"Usuario o contraseña incorrectos."`). |
 | `UNAUTHORIZED` | 401 | Error genérico de autenticación (`HTTPException` 401). |
 | `FORBIDDEN` | 403 | Reservado para permisos sobre recursos. |
-| `NOT_FOUND` | 404 | La ruta no existe (o `GET /ui` con `UI_HABILITADA=false`). |
+| `NOT_FOUND` | 404 | La ruta no existe (o `GET /ui` / `GET /plataforma` con su variable de habilitación en `false`). |
 | `DOCUMENT_NOT_FOUND` | 404 | `PUT` o `DELETE /api/documents/{id}`: el documento no existe o es de otro cliente. |
 | `REPO_NOT_FOUND` | 404 | `POST /api/repos/sync`: el repo no está configurado o está inactivo para el cliente. |
 | `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |
@@ -556,11 +718,11 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 | `VALIDATION_ERROR` | 422 | Error de validación de FastAPI/Pydantic; el mensaje indica qué campo falló. |
 | `INTERNAL_ERROR` | 500 | Error inesperado del servidor (base de datos, embeddings, etc.). |
 | `GITHUB_UNAVAILABLE` | 502 | `POST /api/repos/sync`: fallo al consultar la API de GitHub o GitLab. |
-| `AGENT_INVALID_RESPONSE` | 502 | `POST /api/responder`: el servicio agente devolvió una respuesta no JSON o con formato inesperado. |
-| `AGENT_UNAVAILABLE` | 503 | `POST /api/responder`: no se pudo conectar con el servicio agente. |
-| `AGENT_TIMEOUT` | 504 | `POST /api/responder`: el servicio agente superó `AGENTE_TIMEOUT_SEGUNDOS`. |
+| `AGENT_INVALID_RESPONSE` | 502 | `POST /api/responder` o `POST /api/chat`: el servicio agente devolvió una respuesta no JSON o con formato inesperado. |
+| `AGENT_UNAVAILABLE` | 503 | `POST /api/responder` o `POST /api/chat`: no se pudo conectar con el servicio agente. |
+| `AGENT_TIMEOUT` | 504 | `POST /api/responder` o `POST /api/chat`: el servicio agente superó `AGENTE_TIMEOUT_SEGUNDOS`. |
 
-Además, `POST /api/responder` propaga sin cambios los códigos propios del servicio agente (`INVALID_EVIDENCE_IDS`, `TOO_MANY_EVIDENCE_IDS`, `FRAGMENTS_UNAVAILABLE`, `LLM_UNAVAILABLE`, `LLM_RATE_LIMITED`; ver [`POST /api/responder`](#post-apiresponder)).
+Además, `POST /api/responder` y `POST /api/chat` propagan sin cambios los códigos propios del servicio agente (`INVALID_EVIDENCE_IDS`, `TOO_MANY_EVIDENCE_IDS`, `FRAGMENTS_UNAVAILABLE`, `LLM_UNAVAILABLE`, `LLM_RATE_LIMITED`; ver [`POST /api/responder`](#post-apiresponder)).
 
 ## Clientes
 

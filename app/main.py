@@ -12,9 +12,11 @@ from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app import models  # noqa: F401
+from app.api.chat import router as chat_router
 from app.api.consulta import router as consulta_router
 from app.api.documentos_cliente import router as documentos_cliente_router
 from app.api.documents import router as documents_router
+from app.api.login import router as login_router
 from app.api.repos import router as repos_router
 from app.api.respuesta import router as respuesta_router
 from app.config import settings
@@ -111,11 +113,13 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 # Una línea `Metricas DB ...` por request; se apaga con METRICAS_DB=false.
 app.add_middleware(MiddlewareMetricasDB, habilitado=lambda: settings.metricas_db)
 
+app.include_router(login_router)
 app.include_router(documents_router)
 app.include_router(documentos_cliente_router)
 app.include_router(consulta_router)
 app.include_router(repos_router)
 app.include_router(respuesta_router)
+app.include_router(chat_router)
 
 
 @app.get("/health")
@@ -126,6 +130,7 @@ def health(db: Session = Depends(get_db)) -> dict[str, str]:
 
 
 _UI_INDEX_PATH = Path(__file__).parent / "static" / "ui" / "index.html"
+_PLATAFORMA_INDEX_PATH = Path(__file__).parent / "static" / "plataforma" / "index.html"
 
 
 @app.get("/ui", include_in_schema=False)
@@ -134,3 +139,11 @@ def ui_consulta() -> FileResponse:
     if not settings.ui_habilitada:
         raise StarletteHTTPException(status_code=404)
     return FileResponse(_UI_INDEX_PATH, media_type="text/html; charset=utf-8")
+
+
+@app.get("/plataforma", include_in_schema=False)
+def plataforma_chat() -> FileResponse:
+    """Sirve la pantalla HTML de login y chat cuando PLATAFORMA_HABILITADA=true."""
+    if not settings.plataforma_habilitada:
+        raise StarletteHTTPException(status_code=404)
+    return FileResponse(_PLATAFORMA_INDEX_PATH, media_type="text/html; charset=utf-8")

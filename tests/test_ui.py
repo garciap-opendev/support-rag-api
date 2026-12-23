@@ -242,3 +242,17 @@ def test_ui_tiene_texto_legible_para_errores_del_agente(
 
     assert "--profile agente" not in html
     assert "docker compose up -d" in html
+
+
+def test_ui_incluye_boton_acceso_a_plataforma(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GET /ui incluye arriba a la izquierda el botón de enlace a /plataforma."""
+    monkeypatch.setattr(settings, "ui_habilitada", True)
+
+    respuesta = _cliente_sin_lifespan().get("/ui")
+
+    assert respuesta.status_code == 200
+    html = respuesta.text
+    assert 'id="btn-plataforma"' in html
+    assert 'href="/plataforma"' in html

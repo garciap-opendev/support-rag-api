@@ -141,6 +141,7 @@ Variables principales para arrancar. La lista completa con defaults y rangos est
 | `DATABASE_URL` | `postgresql+psycopg://postgres:postgres@db:5432/rag_db` | Conexión a PostgreSQL + `pgvector`. |
 | `CLIENTES` | `omint:OMINT` | Lista `id:Nombre` separada por comas de clientes iniciales creados al arrancar. |
 | `JWT_SECRET` | *(obligatoria)* | Clave simétrica `HS256` (mínimo 32 caracteres/bytes). |
+| `LOGIN_HORAS` | `8` | Vigencia en horas del token JWT emitido por `POST /api/login` (`1..168`). |
 | `GITHUB_TOKEN` | *(vacío)* | Token de solo lectura de GitHub (obligatorio para repos privados; sube el límite de 60 a 5000 pedidos/h). |
 | `GITLAB_TOKEN` | *(vacío)* | Token de solo lectura (`read_api`) de GitLab (obligatorio para repos privados). |
 | `REPOS_POR_CLIENTE` | `{}` | JSON en una línea que mapea cada `clienteId` a sus repos de GitHub o GitLab. |
@@ -148,6 +149,7 @@ Variables principales para arrancar. La lista completa con defaults y rangos est
 | `SYNC_AL_ARRANCAR` | `false` *(`true` en `.env.example`)* | Corre una ronda de sync en segundo plano al iniciar la API (si el intervalo es `> 0`). |
 | `PRECARGAR_MODELO` | `true` | Carga el modelo al arrancar; poner en `false` para iterar más rápido con `--reload`. |
 | `UI_HABILITADA` | `false` *(`true` en `.env.example`)* | Habilita la página de prueba `GET /ui` (poné `false` si queda expuesta). |
+| `PLATAFORMA_HABILITADA` | `false` | Habilita la pantalla de login y chat `GET /plataforma` (poné `false` si queda expuesta). |
 | `MCP_LECTOR_CLAVE` | *(obligatoria para MCP)* | Contraseña del rol de solo lectura `mcp_lector` (solo letras y números); `mcp-init` y `mcp-postgres` la comparten. |
 | `LLM_PROVIDER` | `openai` | Proveedor del agente (`openai` compatible con `/chat/completions` o `fake`). |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Gemini Flash-Lite / *(vacío)* | Endpoint, modelo y clave del LLM cuando `LLM_PROVIDER=openai` (ver [docs/agente.md](docs/agente.md)). |
@@ -160,12 +162,15 @@ Detalle de requests, respuestas, errores y logs en [docs/api.md](docs/api.md).
 | --- | --- | --- |
 | `GET` | `/health` | Verifica disponibilidad de la API y conexión a la base (público). |
 | `GET` | `/ui` | Sirve la página HTML de prueba lado a lado (`/api/query` y `/api/responder`) si `UI_HABILITADA=true`. |
+| `GET` | `/plataforma` | Sirve la pantalla HTML de login y chat a pantalla completa si `PLATAFORMA_HABILITADA=true`. |
+| `POST` | `/api/login` | Autentica usuario y contraseña y emite un JWT `Bearer` para su cliente (público). |
 | `POST` | `/api/documents` | Sube e indexa un `.pdf` o `.md` de forma idempotente por hash. |
 | `GET` | `/api/documents` | Lista los documentos del cliente autenticado. |
 | `PUT` | `/api/documents/{id}` | Reemplaza contenido, fragmentos y embeddings de un documento existente. |
 | `DELETE` | `/api/documents/{id}` | Elimina un documento del cliente y sus fragmentos. |
 | `POST` | `/api/query` | Busca fragmentos similares, evalúa evidencia suficiente y devuelve `results` y `evidence`. |
 | `POST` | `/api/responder` | Reenvía la pregunta y `evidenceIds` al servicio agente por red interna y devuelve la respuesta con citas. |
+| `POST` | `/api/chat` | Conversación con historial: reescribe la pregunta para buscar evidencia y devuelve la respuesta del agente con citas. |
 | `GET` | `/api/repos` | Lista los repositorios de GitHub o GitLab configurados para el cliente y su estado. |
 | `POST` | `/api/repos/sync` | Dispara la sincronización manual de un repositorio configurado del cliente. |
 | `POST` | `/responder` *(puerto `8001`, pruebas directas)* | Servicio agente directo: lee `evidenceIds` vía MCP de solo lectura y redacta la respuesta con citas (ver [docs/agente.md](docs/agente.md)). |
