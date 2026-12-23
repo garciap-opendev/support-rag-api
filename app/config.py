@@ -221,6 +221,8 @@ class Settings(BaseSettings):
     evidencia_max_caracteres: int = 0
     jwt_secret: SecretStr
     jwt_algorithm: str = "HS256"
+    # Vigencia en horas del token emitido por POST /api/login (entre 1 y 168).
+    login_horas: int = Field(8, ge=1, le=168)
     # Una línea de log por request con consultas, tráfico en MB y MB/s a la base (app/metricas_db.py).
     metricas_db: bool = True
     # Mapa clienteId -> lista de repositorios de GitHub o GitLab configurados (JSON en REPOS_POR_CLIENTE).
@@ -359,6 +361,8 @@ class Settings(BaseSettings):
     precargar_modelo: bool = True
     # Habilita la página HTML de prueba GET /ui (no habilitar en producción).
     ui_habilitada: bool = False
+    # Habilita la pantalla HTML de login y chat GET /plataforma (no habilitar en producción).
+    plataforma_habilitada: bool = False
     # URL interna del servicio agente en Docker Compose (no usar localhost dentro del contenedor api).
     agente_url: str = "http://agente:8001"
     # Timeout HTTP hacia el agente; debe superar LLM_TIMEOUT_SEGUNDOS (60 s) del agente.

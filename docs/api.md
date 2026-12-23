@@ -15,7 +15,7 @@ Contrato completo de los endpoints HTTP, autenticación, códigos de error, logs
 
 ## Autenticación
 
-Todos los endpoints bajo `/api/*` requieren un JWT en el header `Authorization`:
+Todos los endpoints bajo `/api/*` —salvo [`POST /api/login`](#post-apilogin), que es público porque emite el token— requieren un JWT en el header `Authorization`:
 
 ```http
 Authorization: Bearer <token>
@@ -32,6 +32,80 @@ Para generar un token de prueba local, ver el paso 5 del [Inicio rápido](../REA
 
 1. Abrí [jwt.io](https://jwt.io/), pegá `$TOKEN` en **Encoded** y el valor de `JWT_SECRET` de `.env` en **Verify Signature** → debe mostrar **"Signature Verified"** y en **Payload** se ven `clienteId` y `exp`.
 2. Modificá un carácter de la firma (tercer bloque después del segundo `.`) y enviá el token alterado en `Authorization: Bearer <token_alterado>` → responde `401 TOKEN_INVALID` con header `WWW-Authenticate: Bearer`.
+
+### `POST /api/login`
+
+Endpoint público (no requiere header `Authorization`). Valida usuario y contraseña contra la tabla `usuarios`, verifica que tanto el usuario como su cliente asociado en `clientes` estén activos, y emite el mismo JWT `HS256` (`{clienteId, exp}`) con vigencia `LOGIN_HORAS` (`8` horas por defecto).
+
+#### Alta y administración de usuarios (CLI)
+
+Los usuarios se administran desde consola con `app.scripts.crear_usuario` (pide la contraseña dos veces sin mostrarla en pantalla, exige al menos 8 caracteres y nunca imprime la clave ni el hash):
+
+```powershell
+# Crear un usuario nuevo asociado a un cliente activo
+docker compose exec api python -m app.scripts.crear_usuario --usuario ana --cliente omint
+
+# Cambiar la contraseña de un usuario existente y reactivarlo
+docker compose exec api python -m app.scripts.crear_usuario --usuario ana --cliente omint --actualizar
+
+# Desactivar un usuario existente (no pide contraseña)
+docker compose exec api python -m app.scripts.crear_usuario --usuario ana --desactivar
+```
+
+#### Request
+
+```json
+{
+  "usuario": "ana",
+  "password": "<contraseña>"
+}
+```
+
+- `usuario` *(obligatorio, string de 1 a 100 caracteres)*: se recorta con `strip()` y se busca en minúsculas.
+- `password` *(obligatorio, string de 1 a 200 caracteres)*: contraseña del usuario (nunca se guarda en texto plano ni se registra en logs).
+- Campos extra o tipos incompatibles → `422 VALIDATION_ERROR` (`extra="forbid"`).
+
+Ejemplo en PowerShell:
+
+```powershell
+[IO.File]::WriteAllText("$PWD\login.json", '{"usuario": "ana", "password": "<contraseña>"}')
+curl.exe -s -X POST -H "Content-Type: application/json" --data-binary "@login.json" http://localhost:8000/api/login
+```
+
+#### Response (`200 OK`)
+
+```json
+{
+  "token": "<jwt>",
+  "tipo": "Bearer",
+  "expiraEn": 28800,
+  "usuario": "ana",
+  "clienteId": "omint"
+}
+```
+
+- `token` (`string`): JWT `HS256` listo para enviar en `Authorization: Bearer <token>`.
+- `tipo` (`"Bearer"`): esquema de autenticación.
+- `expiraEn` (`int`): vigencia del token en segundos (`LOGIN_HORAS * 3600`).
+- `usuario` (`string`): nombre de usuario normalizado en minúsculas.
+- `clienteId` (`string`): identificador del cliente asociado al usuario.
+
+#### Errores posibles
+
+| Status | Código | Cuándo pasa |
+| ---: | --- | --- |
+| `401` | `LOGIN_INVALID` | Usuario inexistente, contraseña incorrecta, usuario inactivo o cliente inactivo. Devuelve siempre `"Usuario o contraseña incorrectos."` y verifica contra un hash señuelo si el usuario no existe para no filtrar existencia por tiempo de respuesta. |
+| `405` | `METHOD_NOT_ALLOWED` | Método HTTP distinto de `POST`. |
+| `422` | `VALIDATION_ERROR` | JSON mal formado, campos faltantes o vacíos, tipos inválidos, largos mayores a 100/200 caracteres o campos extra. |
+| `500` | `INTERNAL_ERROR` | Error inesperado del servidor (sin detalle sensible al cliente). |
+
+#### Log de login
+
+Cada intento (`200` en `INFO`; `401` en `WARNING`) registra una sola línea en `app.api.login` con el nombre de usuario normalizado y recortado, sin incluir nunca la contraseña, el cuerpo de la solicitud ni el token:
+
+```text
+Login usuario=ana resultado=ok duracion_ms=142.35
+```
 
 ## Salud y página de prueba
 
@@ -54,6 +128,17 @@ Página HTML simple para probar `POST /api/query` y `POST /api/responder` lado a
 - **Qué muestra:** dos columnas lado a lado (en pantallas angostas se apilan una debajo de la otra):
   - **Modelo 1 (API):** aviso de **Evidencia suficiente** o **Falta evidencia**, mejor score contra el umbral, motivo legible, sección de evidencia seleccionada (`evidence`, con cantidad de fragmentos y total de caracteres, o el motivo si queda vacía), tiempo en milisegundos y todas las fuentes revisadas (`results`) con página (`.pdf`, tanto en uploads como en repos de GitHub o GitLab) o sección (`.md`), marcando con **En evidencia** las que entraron a `evidence`.
   - **Sistema 2 (agente):** estado **Generando respuesta…** mientras espera; luego el texto de `answer`, la lista numerada de citas (`[n]` con archivo, página o ruta y repositorio), modelo, duración (`durationMs`) y fragmentos leídos sobre solicitados (`fragmentsRead` de `fragmentsRequested`). Cuando no se llama al modelo porque la evidencia no alcanza muestra *"No se llamó al modelo: la evidencia no alcanza."* Si `inventedCitations` trae números inexistentes, muestra una advertencia visible y los marca dentro del texto.
+
+### `GET /plataforma`
+
+Pantalla HTML de una sola página (HTML, CSS y JS puro sin frameworks ni CDNs externos, excluida del esquema OpenAPI) que simula la plataforma de soporte de un cliente con login y chat a pantalla completa.
+
+- **Deshabilitada por defecto:** con `PLATAFORMA_HABILITADA=false`, responde `404 NOT_FOUND`. Con `PLATAFORMA_HABILITADA=true`, responde `200 OK` con `Content-Type: text/html; charset=utf-8`. No habilitarla en producción.
+- **Cómo habilitarla:** configurar `PLATAFORMA_HABILITADA=true` en `.env`, recrear `api` (`docker compose up -d --force-recreate api`), crear al menos un usuario con `python -m app.scripts.crear_usuario` y abrir `http://localhost:8000/plataforma`.
+- **Vista de login:** solicita usuario y contraseña contra [`POST /api/login`](#post-apilogin), muestra el mensaje devuelto por la API ante error sin indicar qué campo falló y guarda la sesión en `sessionStorage` (se elimina al cerrar la pestaña). Sin sesión válida no se muestra la vista de chat.
+- **Vista de chat a pantalla completa:** muestra en el encabezado el usuario autenticado, el `clienteId` y los botones **Nueva conversación** y **Cerrar sesión**; alinea los mensajes del usuario a la derecha y las respuestas a la izquierda con indicador *escribiendo…*; y debajo de cada respuesta lista las **Fuentes** (archivo o `repo/path` y página o sección, sin puntajes ni fragmentos). Todo dato proveniente del usuario o del servidor se renderiza con `textContent`.
+- **Historial y envío de mensajes:** guarda la conversación en `sessionStorage` y en cada turno envía `{message, history: [{role, content}, ...]}`. Con la constante interna `USAR_API_CHAT = false` responde en el navegador con una respuesta simulada y una fuente de ejemplo indicando cuántos mensajes de historial recibió; en `true` llama a `POST /api/chat` enviando `Authorization: Bearer <token>`.
+- **Vencimiento de sesión:** si el claim `exp` del JWT ya venció en el navegador o una llamada HTTP responde `401` (`TOKEN_EXPIRED`, `TOKEN_INVALID` o `TOKEN_MISSING`), borra `sessionStorage` y vuelve al login mostrando *"Su sesión venció. Vuelva a ingresar."*
 
 ## Documentos
 
@@ -544,9 +629,10 @@ Los `500` nunca exponen detalle interno: devuelven un mensaje genérico y el tra
 | `TOKEN_MISSING` | 401 | Falta `Authorization: Bearer <token>` o está vacío (incluye `WWW-Authenticate: Bearer`). |
 | `TOKEN_INVALID` | 401 | Token mal formado, algoritmo distinto de `HS256` (incluido `alg: none`), firma inválida, falta `exp` o `clienteId` inválido. |
 | `TOKEN_EXPIRED` | 401 | Token con firma válida pero vencido según `exp`. |
+| `LOGIN_INVALID` | 401 | `POST /api/login`: usuario inexistente, contraseña incorrecta, usuario inactivo o cliente inactivo (`"Usuario o contraseña incorrectos."`). |
 | `UNAUTHORIZED` | 401 | Error genérico de autenticación (`HTTPException` 401). |
 | `FORBIDDEN` | 403 | Reservado para permisos sobre recursos. |
-| `NOT_FOUND` | 404 | La ruta no existe (o `GET /ui` con `UI_HABILITADA=false`). |
+| `NOT_FOUND` | 404 | La ruta no existe (o `GET /ui` / `GET /plataforma` con su variable de habilitación en `false`). |
 | `DOCUMENT_NOT_FOUND` | 404 | `PUT` o `DELETE /api/documents/{id}`: el documento no existe o es de otro cliente. |
 | `REPO_NOT_FOUND` | 404 | `POST /api/repos/sync`: el repo no está configurado o está inactivo para el cliente. |
 | `METHOD_NOT_ALLOWED` | 405 | Método HTTP no soportado en esa ruta. |

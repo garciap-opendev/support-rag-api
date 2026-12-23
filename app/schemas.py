@@ -197,3 +197,30 @@ class ResponderResponse(BaseModel):
     fragmentsRead: int
     model: str | None
     durationMs: int
+
+
+class LoginRequest(BaseModel):
+    """Body JSON de POST /api/login."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+    usuario: StrictStr = Field(min_length=1, max_length=100)
+    password: StrictStr = Field(min_length=1, max_length=200)
+
+    @field_validator("usuario")
+    @classmethod
+    def validar_usuario_no_vacio(cls, valor: str) -> str:
+        limpio = valor.strip()
+        if not limpio:
+            raise ValueError("El usuario no puede estar vacío.")
+        return limpio
+
+
+class LoginResponse(BaseModel):
+    """Respuesta 200 OK de POST /api/login."""
+
+    token: str
+    tipo: Literal["Bearer"] = "Bearer"
+    expiraEn: int
+    usuario: str
+    clienteId: str

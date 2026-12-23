@@ -73,6 +73,7 @@ CLIENTES=omint:OMINT,demo:Demo
 | --- | --- | --- | --- |
 | `JWT_SECRET` | *(sin default, obligatoria)* | Mínimo 32 caracteres y 32 bytes UTF-8 | Clave secreta simétrica para firmar y validar tokens `HS256`. Si falta o es corta, la API no arranca. |
 | `JWT_ALGORITHM` | `HS256` | `HS256` | Algoritmo simétrico permitido para JWT (cualquier otro valor frena el arranque). |
+| `LOGIN_HORAS` | `8` | Entero `1..168` | Vigencia en horas del token JWT emitido por `POST /api/login` (`expiraEn` se devuelve en segundos). Fuera de rango frena el arranque. |
 
 ### Sincronización de repositorios y página de prueba
 
@@ -85,6 +86,7 @@ CLIENTES=omint:OMINT,demo:Demo
 | `SYNC_INTERVALO_MINUTOS` | `0` *(código)* / `5` *(`.env.example`)* | `0` (apagado) o entero `5..1440` | Cada cuántos minutos corre una ronda automática de sync para los repos activos (otro valor frena el arranque). El default en `app/config.py` sigue siendo `0`; `.env.example` usa `5` (sin efecto si `REPOS_POR_CLIENTE` está vacío). Cada revisión sin cambios usa 1 o 2 pedidos a GitHub/GitLab. Con 5 minutos conviene configurar `GITHUB_TOKEN` (sin token GitHub permite 60 pedidos por hora en total). El mínimo permitido es 5. |
 | `SYNC_AL_ARRANCAR` | `false` *(código)* / `true` *(`.env.example`)* | `true` \| `false` | Si `SYNC_INTERVALO_MINUTOS > 0` y hay repos en `REPOS_POR_CLIENTE`, ejecuta una ronda apenas arranca la API en segundo plano sin bloquear el arranque. El default en `app/config.py` sigue siendo `false`; `.env.example` usa `true`. |
 | `UI_HABILITADA` | `false` *(código)* / `true` *(`.env.example`)* | `true` \| `false` | Habilita `GET /ui` para consultas desde el navegador. El default en `app/config.py` sigue siendo `false`; `.env.example` usa `true` para probar y para la demo (poné `false` si la API queda expuesta a otros usuarios). |
+| `PLATAFORMA_HABILITADA` | `false` *(comentada en `.env.example`)* | `true` \| `false` | Habilita `GET /plataforma` (pantalla de login y chat a pantalla completa). Deshabilitada por defecto; descomentá `PLATAFORMA_HABILITADA=true` en `.env` solo para pruebas locales y dejala en `false` si la API queda expuesta. |
 
 Ejemplo de `REPOS_POR_CLIENTE` combinando un repositorio de GitHub y uno de GitLab en subgrupo:
 

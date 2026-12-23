@@ -37,7 +37,7 @@ def _url_base_integracion() -> str:
 def _limpiar_tablas_integracion(engine: Engine) -> None:
     """Vacía los datos de negocio y restaura los clientes iniciales entre tests."""
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE TABLE chunks, documents, clientes CASCADE"))
+        conn.execute(text("TRUNCATE TABLE chunks, documents, usuarios, clientes CASCADE"))
         cargar_clientes_iniciales(conn, DEFAULT_CLIENTES)
 
 
