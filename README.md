@@ -187,7 +187,7 @@ Detalle de requests, respuestas, errores y logs en [docs/api.md](docs/api.md).
 
 ## Autenticación
 
-Todos los endpoints `/api/*` requieren `Authorization: Bearer <token>` con un JWT firmado en `HS256` usando `JWT_SECRET` (se rechaza `alg: none` y cualquier otro algoritmo). El payload debe incluir `clienteId` y `exp`. La API toma el `clienteId` únicamente del token, verifica que exista y esté activo en la tabla `clientes`, y aísla todos los datos por cliente. `GET /health` es público.
+Todos los endpoints `/api/*`, salvo `POST /api/login`, requieren `Authorization: Bearer <token>` con un JWT firmado en `HS256` usando `JWT_SECRET` (se rechaza `alg: none` y cualquier otro algoritmo). El payload debe incluir `clienteId` y `exp`. La API toma el `clienteId` únicamente del token, verifica que exista y esté activo en la tabla `clientes`, y aísla todos los datos por cliente. `GET /health` y `POST /api/login` son públicos; el login entrega un token para el cliente del usuario.
 
 ## Tests
 
@@ -208,7 +208,7 @@ Más detalles (CI, `act`, Postman, `newman` y casos de oro) en [docs/pruebas.md]
 
 ```text
 agente/   Servicio de respuesta con citas vía MCP de PostgreSQL y LLM compatible con OpenAI
-app/      API FastAPI, modelos SQLAlchemy, servicios (ingesta, búsqueda, evidencia, sync) y /ui
+app/      API FastAPI, modelos SQLAlchemy, servicios (ingesta, búsqueda, evidencia, sync) y pantallas /ui y /plataforma
 eval/     Scripts y sets de preguntas para evaluar recuperación, umbral y casos de oro
 docs/     Documentación técnica ordenada por tema y reportes de evaluación
 postman/  Colección v2.1, environment local y archivos de prueba
@@ -222,7 +222,7 @@ tests/    Tests unitarios y suite de integración con PostgreSQL + pgvector
 | [docs/arquitectura.md](docs/arquitectura.md) | Flujo interno: ingesta, chunking, embeddings, búsqueda, evidencia, sync y agente. |
 | [docs/configuracion.md](docs/configuracion.md) | Todas las variables de entorno, defaults, rangos y recarga en Docker. |
 | [docs/api.md](docs/api.md) | Contrato de endpoints, ejemplos, códigos de error, logs, JWT y clientes. |
-| [docs/agente.md](docs/agente.md) | Servicio de respuesta (`POST /responder`), rol `mcp_lector`, MCP de PostgreSQL y configuración del LLM. |
+| [docs/agente.md](docs/agente.md) | Servicio de respuesta (`POST /responder` y `POST /reescribir`), rol `mcp_lector`, MCP de PostgreSQL y configuración del LLM. |
 | [docs/busqueda-y-evidencia.md](docs/busqueda-y-evidencia.md) | Búsqueda vectorial, umbral de evidencia, selección de `evidence` y métricas `hit@k`/MRR. |
 | [docs/sync-repos.md](docs/sync-repos.md) | `REPOS_POR_CLIENTE`, GitHub y GitLab, modos de sync, CLI, sync programado y extensión a nuevos proveedores. |
 | [docs/base-de-datos.md](docs/base-de-datos.md) | Esquema de tablas e índices, recreación y consultas SQL útiles. |
