@@ -10,13 +10,13 @@ Con esa evidencia, un agente lee los fragmentos por un MCP de PostgreSQL de solo
 
 ## Estado del proyecto
 
-El proyecto se organiza en tres etapas; el flujo completo (ingesta, consulta con selección de evidencia y respuesta con citas) ya está implementado y la última etapa está en pruebas.
+El proyecto se organiza en tres etapas; el flujo completo (ingesta, consulta con selección de evidencia, respuesta con citas y plataforma con login y chat con historial) ya está implementado.
 
 | Etapa | Qué agrega | Estado |
 | --- | --- | --- |
 | MVP1: ingesta | Subir PDF/MD, fragmentar, vectorizar, guardar | ✅ Hecho |
 | MVP2: consulta y evidencia | Búsqueda, sync de repos, evidencia suficiente, selección de evidencia | ✅ Hecho |
-| MVP3: respuesta final | Un agente lee la evidencia por MCP y un LLM redacta la respuesta con citas | 🔄 En pruebas |
+| MVP3: respuesta final | Respuesta con citas (agente vía MCP y LLM) y plataforma con login y chat con historial | ✅ Hecho |
 
 ## Cómo funciona
 
@@ -50,6 +50,7 @@ flowchart LR
 - **Ingesta:** extrae el texto de cada PDF (por página) o Markdown (por sección `##`), lo divide en fragmentos con solapamiento sin cortar palabras, calcula un vector por fragmento y guarda todo en PostgreSQL con `pgvector`.
 - **Consulta:** vectoriza la pregunta, busca los fragmentos más parecidos del cliente, compara el mejor puntaje contra el umbral (`0.865` por defecto) para decidir si alcanza y filtra la evidencia (sin duplicados, por score mínimo y topes configurables).
 - **Respuesta final:** el agente recibe la pregunta y los `evidenceIds`, lee esos fragmentos vía MCP de PostgreSQL en modo solo lectura y un LLM redacta la respuesta con citas numeradas.
+- **Plataforma:** el usuario inicia sesión con su cuenta de cliente y conversa en el chat; cada pregunta usa el historial para buscar evidencia y responder con citas.
 
 ## Tecnologías
 
@@ -131,6 +132,15 @@ $q = curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-T
 [IO.File]::WriteAllText("$PWD\responder.json", (@{ question = "¿Cómo reinicio el equipo?"; evidenceIds = @($q.evidenceIds) } | ConvertTo-Json -Compress))
 curl.exe -s -X POST -H "Authorization: Bearer $env:RAG_TOKEN" -H "Content-Type: application/json" --data-binary "@responder.json" http://localhost:8000/api/responder
 ```
+
+8. **Usar la plataforma:** poné `PLATAFORMA_HABILITADA=true` en `.env` (descomentando la línea), recreá la API y creá un usuario para un cliente activo (pide la contraseña dos veces sin mostrarla):
+
+```powershell
+docker compose up -d --force-recreate api
+docker compose exec api python -m app.scripts.crear_usuario --usuario ana --cliente omint
+```
+
+Después abrí `http://localhost:8000/plataforma` e ingresá con ese usuario. Para el detalle de login, administración de usuarios, `/plataforma` y `/api/chat`, ver [docs/api.md](docs/api.md).
 
 ## Configuración
 
