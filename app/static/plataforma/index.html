@@ -517,8 +517,6 @@
     (function () {
       "use strict";
 
-      const USAR_API_CHAT = true;
-
       const STORAGE_SESION = "plataforma_sesion";
       const STORAGE_CONVERSACION = "plataforma_conversacion";
 
@@ -930,43 +928,7 @@
         return sesion;
       }
 
-      function responderSimulado(message, history) {
-        const cantidadHistorial = Array.isArray(history) ? history.length : 0;
-        const detalleHistorial =
-          cantidadHistorial === 1
-            ? "1 mensaje de historial recibido"
-            : cantidadHistorial + " mensajes de historial recibidos";
-
-        return new Promise(function (resolve) {
-          window.setTimeout(function () {
-            resolve({
-              answer:
-                "Respuesta simulada para: \"" +
-                message +
-                "\" (" +
-                detalleHistorial +
-                ") [1].",
-              citations: [
-                {
-                  n: 1,
-                  filename: "manual_soporte.pdf",
-                  source: "upload",
-                  repo: null,
-                  path: null,
-                  page: 4
-                }
-              ],
-              sufficientEvidence: true
-            });
-          }, 350);
-        });
-      }
-
       async function pedirRespuestaChat(token, message, history) {
-        if (!USAR_API_CHAT) {
-          return { tipo: "ok", data: await responderSimulado(message, history) };
-        }
-
         const respuesta = await fetch("/api/chat", {
           method: "POST",
           headers: {
