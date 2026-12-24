@@ -1,0 +1,3 @@
+# Los PDF de prueba son ASCII: sin esto autocrlf les cambiaria los finales de linea.
+*.pdf binary
+eval/*.jsonl text eol=lf

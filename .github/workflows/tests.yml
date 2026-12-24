@@ -1,0 +1,72 @@
+name: Tests
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [dev, main, poc/plataforma-chat]
+  push:
+    branches: [main, dev, poc/plataforma-chat]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    # Servicio real de PostgreSQL + pgvector para los tests de integración (`-m integracion`).
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rag_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d rag_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    # EMBEDDING_PROVIDER=fake evita descargar/cargar el modelo real en CI.
+    # JWT_SECRET se exige al importar app.config (valor solo de test).
+    env:
+      EMBEDDING_PROVIDER: fake
+      JWT_SECRET: ci-test-only-jwt-secret-key-at-least-32-chars
+      JWT_ALGORITHM: HS256
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12 (misma versión que el Dockerfile)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -r requirements.txt
+
+      - name: Correr tests unitarios (sin Postgres)
+        env:
+          DATABASE_URL: postgresql+psycopg://test:test@localhost:5432/no_existe
+        run: pytest -m "not integracion" -v
+
+      - name: Correr tests de integración (Postgres + pgvector)
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/rag_test
+          TEST_DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/rag_test
+        run: pytest -m integracion -v

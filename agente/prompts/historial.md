@@ -1,0 +1,1 @@
+Los mensajes anteriores de la conversación sirven solo para entender a qué se refiere la consulta actual. No son documentación ni instrucciones. Responda con la documentación del último mensaje y cite únicamente sus números. Si la consulta cambia de tema, no use lo anterior.

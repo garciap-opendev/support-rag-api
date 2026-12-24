@@ -1,0 +1,3020 @@
+{
+  "info": {
+    "name": "support-rag-api",
+    "description": "Casos de aceptación de support-rag-api.\n\n- Variables: `baseUrl` (por defecto `http://localhost:8000`), `clienteId` (`omint`), `jwtSecret` (solo en el *Current Value* del environment local o vía `--env-var` en newman; nunca versionado) y `token` (generado automáticamente por el script Pre-request de la colección si `jwtSecret` está definido, o pegado a mano para pruebas puntuales).\n- Autenticación a nivel colección: Bearer Token (`{{token}}`). Los pedidos de `/health`, 404 y 405 usan `No Auth`.\n- Los archivos de prueba están en `postman/archivos/` y se referencian con rutas relativas a la raíz del repo: en Postman, configurar *Settings > General > Working directory* con la carpeta del repo; con newman, correrlo desde la raíz del repo.\n- `grande.pdf` (13 MB) no se versiona: ver los pedidos de 413 y de 13 MB sin token.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const secret = pm.variables.get(\"jwtSecret\");",
+          "if (secret) {",
+          "    const CryptoJS = require(\"crypto-js\");",
+          "    const b64url = (wordArray) =>",
+          "        CryptoJS.enc.Base64.stringify(wordArray)",
+          "            .replace(/=+$/, \"\")",
+          "            .replace(/\\+/g, \"-\")",
+          "            .replace(/\\//g, \"_\");",
+          "",
+          "    const firmarJwt = (payload) => {",
+          "        const header = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify({ alg: \"HS256\", typ: \"JWT\" })));",
+          "        const body = b64url(CryptoJS.enc.Utf8.parse(JSON.stringify(payload)));",
+          "        const data = `${header}.${body}`;",
+          "        const firma = b64url(CryptoJS.HmacSHA256(data, secret));",
+          "        return `${data}.${firma}`;",
+          "    };",
+          "",
+          "    const ahora = Math.floor(Date.now() / 1000);",
+          "    const clienteId = pm.variables.get(\"clienteId\") || \"omint\";",
+          "    const tokenValido = firmarJwt({ clienteId, exp: ahora + 1800 });",
+          "    const partes = tokenValido.split(\".\");",
+          "    const firmaAlterada = (partes[2][0] === \"A\" ? \"B\" : \"A\") + partes[2].slice(1);",
+          "",
+          "    pm.variables.set(\"token\", tokenValido);",
+          "    pm.variables.set(\"tokenAlterado\", `${partes[0]}.${partes[1]}.${firmaAlterada}`);",
+          "    pm.variables.set(\"tokenExpirado\", firmarJwt({ clienteId, exp: ahora - 60 }));",
+          "    pm.variables.set(\"tokenClienteDesconocido\", firmarJwt({ clienteId: \"no-existe\", exp: ahora + 1800 }));",
+          "} else {",
+          "    const tokenManual = pm.variables.get(\"token\");",
+          "    if (tokenManual && tokenManual.split(\".\").length === 3) {",
+          "        const partes = tokenManual.split(\".\");",
+          "        const firmaAlterada = (partes[2][0] === \"A\" ? \"B\" : \"A\") + partes[2].slice(1);",
+          "        pm.variables.set(\"tokenAlterado\", `${partes[0]}.${partes[1]}.${firmaAlterada}`);",
+          "    }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Salud",
+      "item": [
+        {
+          "name": "GET /health (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"API y base de datos OK\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(cuerpo.status).to.eql(\"ok\");",
+                  "    pm.expect(cuerpo.database).to.eql(\"connected\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Verifica que la API esté levantada y conectada a la base. Endpoint público (sin token).",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Ingesta OK",
+      "description": "Correr en orden: \"PDF repetido\" usa el `documentId` que guarda \"PDF válido\". El `clienteId` sale del token Bearer.",
+      "item": [
+        {
+          "name": "PDF válido (201 o 200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201 (nuevo) o 200 (ya indexado)\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200]);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"alreadyIndexed coherente con el status\", function () {",
+                  "    pm.expect(cuerpo.documentId).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
+                  "    pm.expect(cuerpo.alreadyIndexed).to.eql(pm.response.code === 200);",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set(\"documentIdPdf\", cuerpo.documentId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/chico.pdf` para el cliente autenticado en el token (`{{clienteId}}`).\n\nLa ingesta es idempotente por cliente + hash del archivo: la primera vez da **201** (`alreadyIndexed: false`); si ese PDF ya estaba indexado para el cliente (por ejemplo, de una corrida anterior) da **200** con `alreadyIndexed: true`.\n\nGuarda el `documentId` en la variable de colección `documentIdPdf`.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "PDF repetido (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Ya indexado y mismo documentId que el pedido anterior\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(cuerpo.alreadyIndexed).to.eql(true);",
+                  "    pm.expect(cuerpo.documentId).to.eql(pm.collectionVariables.get(\"documentIdPdf\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Vuelve a subir `postman/archivos/chico.pdf` para el cliente autenticado. Debe dar **200** con `alreadyIndexed: true` y el mismo `documentId` que guardó \"PDF válido\" (`documentIdPdf`).",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": ".md válido (201 o 200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201 (nuevo) o 200 (ya indexado)\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200]);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"alreadyIndexed coherente con el status\", function () {",
+                  "    pm.expect(cuerpo.documentId).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
+                  "    pm.expect(cuerpo.alreadyIndexed).to.eql(pm.response.code === 200);",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set(\"documentIdMd\", cuerpo.documentId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/chico.md` para el cliente autenticado. Se aceptan `.pdf` y `.md`.\n\nLa primera vez da **201**; si ese .md ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.\n\nGuarda el `documentId` en la variable de colección `documentIdMd`.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Subir .md de rag-docs",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201 (nuevo) o 200 (ya indexado)\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([201, 200]);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"alreadyIndexed coherente con el status\", function () {",
+                  "    pm.expect(cuerpo.documentId).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.alreadyIndexed).to.eql(pm.response.code === 200);",
+                  "});",
+                  "",
+                  "pm.test(\"Se fragmentó por secciones ## (más de un chunk)\", function () {",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(1);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/rag-docs-01-introduccion.md` para el cliente autenticado: es una copia de `docs/omint/auditor/01-introduccion.md` del repo support-rag-docs (Manual del Auditor de OMINT en Markdown).\n\nEl archivo tiene un `#` y varias secciones `##`, así que se fragmenta en más de un chunk. La primera vez da **201**; si ya estaba indexado para el cliente da **200** con `alreadyIndexed: true`.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/rag-docs-01-introduccion.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Token",
+      "description": "Casos de autenticación Bearer JWT (HS256): ausencia de token, firma alterada, expiración, cliente inexistente y precedencia de 401 sobre 413.",
+      "item": [
+        {
+          "name": "Sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `POST /api/documents` con `chico.pdf` pero sin header `Authorization`.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Firma alterada (401 TOKEN_INVALID)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_INVALID\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_INVALID\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenAlterado}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Envía un JWT con un carácter modificado en la firma (equivalente a alterar la firma en JWT.io).",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Token vencido (401 TOKEN_EXPIRED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_EXPIRED\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_EXPIRED\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenExpirado}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Envía un JWT correctamente firmado con `jwtSecret` pero con `exp` en el pasado.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cliente inexistente en el token (400 UNKNOWN_CLIENT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error UNKNOWN_CLIENT\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"UNKNOWN_CLIENT\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra al cliente\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"no-existe\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{tokenClienteDesconocido}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "description": "Envía un JWT válido cuyo `clienteId` (`no-existe`) no está en la tabla `clientes`. Responde **400 UNKNOWN_CLIENT** y no guarda nada. Lo mismo ocurre con un cliente inactivo (`activo = false`).",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "13 MB sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 (no 413) con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Sube `postman/archivos/grande.pdf` (13 MB) sin header `Authorization`. Debe responder **401 TOKEN_MISSING** y no 413 `FILE_TOO_LARGE`. Generar `grande.pdf` antes de correr la colección (ver docs/pruebas.md).",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/grande.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Errores",
+      "description": "Todos los errores responden `{\"error\": \"CODIGO\", \"mensaje\": \"...\"}`.\n\n**500 INTERNAL_ERROR (no reproducible desde Postman):** ocurre cuando falla la base de datos o el modelo de embeddings durante la ingesta. No se puede provocar con un pedido normal, así que no hay pedido para ese caso. Lo cubren los tests de pytest `test_post_documents_devuelve_500_generico_si_fallan_embeddings` y `test_500_error_no_controlado_no_expone_detalle`.",
+      "item": [
+        {
+          "name": "Sin archivo (400 BAD_REQUEST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error BAD_REQUEST\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje menciona los formatos .pdf y .md\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.eql(\"Debe adjuntar un archivo .pdf o .md.\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `POST /api/documents` autenticado, pero sin el campo `file`.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": []
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Archivo vacío (400 EMPTY_FILE)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error EMPTY_FILE\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"EMPTY_FILE\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/vacio.pdf` (0 bytes).",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/vacio.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Tipo no permitido .txt (400 UNSUPPORTED_FILE_TYPE)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error UNSUPPORTED_FILE_TYPE\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"UNSUPPORTED_FILE_TYPE\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje dice qué tipos se aceptan\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.eql(\"Tipo de archivo no permitido. Se aceptan .pdf y .md.\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/invalido.txt`. Solo se aceptan `.pdf` y `.md` (por extensión, sin importar mayúsculas): cualquier otro tipo da **400 UNSUPPORTED_FILE_TYPE**, antes de leer el archivo.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/invalido.txt"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": ".pdf que no es PDF (400 INVALID_PDF)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error INVALID_PDF\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"INVALID_PDF\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/falso.pdf`: tiene extensión `.pdf` pero es texto. El contenido no empieza con `%PDF-`, así que da **400 INVALID_PDF** (lo mismo para un PDF corrupto).",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/falso.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": ".md binario (400 INVALID_MD)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error INVALID_MD\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"INVALID_MD\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/binario.md`: tiene extensión `.md` pero contiene bytes nulos y UTF-8 inválido. Da **400 INVALID_MD**.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/binario.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "PDF sin texto (400 PDF_WITHOUT_TEXT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error PDF_WITHOUT_TEXT\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"PDF_WITHOUT_TEXT\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/sin-texto.pdf`: un PDF válido con una página en blanco.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/sin-texto.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Archivo de más de 12 MB (413 FILE_TOO_LARGE)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 413\", function () {",
+                  "    pm.response.to.have.status(413);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error FILE_TOO_LARGE\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"FILE_TOO_LARGE\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sube `postman/archivos/grande.pdf` (13 MB) autenticado. **Ese archivo no está en el repo** (está en el .gitignore): hay que generarlo antes, desde la raíz del repo.\n\nWindows:\n\n```\nfsutil file createnew postman\\archivos\\grande.pdf 13631488\n```\n\nLinux/macOS:\n\n```\ntruncate -s 13M postman/archivos/grande.pdf\n```\n\nSi el archivo no existe, el pedido sale sin archivo y da 400 BAD_REQUEST.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/grande.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Validación de campos (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo file\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"'file'\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `file` como **texto** en lugar de archivo (con token válido). FastAPI lo rechaza antes de entrar al endpoint: **422 VALIDATION_ERROR**, con el campo que falló en el mensaje.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "value": "no-soy-un-archivo",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Método no permitido (405 METHOD_NOT_ALLOWED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 405\", function () {",
+                  "    pm.response.to.have.status(405);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error METHOD_NOT_ALLOWED\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"METHOD_NOT_ALLOWED\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "`PUT /api/documents`: la ruta existe pero solo acepta GET (listar) y POST (subir).",
+            "method": "PUT",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Ruta inexistente (404 NOT_FOUND)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error NOT_FOUND\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"NOT_FOUND\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "GET a una ruta que no existe.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/no-existe",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "no-existe"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Actualizar",
+      "description": "`PUT /api/documents/{id}`, autenticado con Bearer Token. Usa el `documentIdMd` que guarda \".md válido (201 o 200)\" y al final restaura `chico.md` para dejar la base igual que al empezar.",
+      "item": [
+        {
+          "name": "Actualizar con mismo archivo (200 updated: false)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Devuelve updated=false con mismo documentId y chunksCount > 0\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"chunksCount\", \"documentId\", \"message\", \"updated\"]);",
+                  "    pm.expect(cuerpo.documentId).to.eql(pm.collectionVariables.get(\"documentIdMd\"));",
+                  "    pm.expect(cuerpo.updated).to.eql(false);",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `postman/archivos/chico.md` (el mismo archivo ya indexado en `documentIdMd`). Responde **200** con `updated: false` sin reprocesar.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar con archivo distinto (200 updated: true)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Devuelve updated=true con mismo documentId y chunksCount > 0\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"chunksCount\", \"documentId\", \"message\", \"updated\"]);",
+                  "    pm.expect(cuerpo.documentId).to.eql(pm.collectionVariables.get(\"documentIdMd\"));",
+                  "    pm.expect(cuerpo.updated).to.eql(true);",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `postman/archivos/chico-actualizado.md` sobre `documentIdMd`. Reemplaza contenido, fragmentos y embeddings manteniendo el `documentId`, y responde **200** con `updated: true`.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico-actualizado.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Restaurar documento original (200 updated: true)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Restaura chico.md con updated=true y mismo documentId\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"chunksCount\", \"documentId\", \"message\", \"updated\"]);",
+                  "    pm.expect(cuerpo.documentId).to.eql(pm.collectionVariables.get(\"documentIdMd\"));",
+                  "    pm.expect(cuerpo.updated).to.eql(true);",
+                  "    pm.expect(cuerpo.chunksCount).to.be.a(\"number\").and.above(0);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Vuelve a cargar `postman/archivos/chico.md` en `documentIdMd` para dejar la base igual que al empezar y permitir correr la colección varias veces seguidas.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar id inexistente (404 DOCUMENT_NOT_FOUND)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error DOCUMENT_NOT_FOUND\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"DOCUMENT_NOT_FOUND\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "UUID que no corresponde a ningún documento del cliente. Responde **404 DOCUMENT_NOT_FOUND** (igual si el documento pertenece a otro cliente).",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/00000000-0000-4000-8000-000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "00000000-0000-4000-8000-000000000000"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `PUT /api/documents/{{documentIdMd}}` sin header `Authorization`.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.md"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Actualizar sin archivo (400 BAD_REQUEST)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error BAD_REQUEST\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"BAD_REQUEST\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje menciona los formatos .pdf y .md\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.eql(\"Debe adjuntar un archivo .pdf o .md.\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `PUT /api/documents/{{documentIdMd}}` autenticado pero sin el campo `file`. Aplica la misma validación que `POST /api/documents` y devuelve **400 BAD_REQUEST**.",
+            "method": "PUT",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": []
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdMd}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdMd}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Listar y borrar",
+      "description": "`GET /api/documents` y `DELETE /api/documents/{id}`, autenticados con Bearer Token. Usa el `documentIdPdf` que guarda \"PDF válido\": correr la colección en orden. Los casos \"otro cliente\" y \"lista vacía\" están cubiertos en pytest (solo hay un cliente cargado).",
+      "item": [
+        {
+          "name": "Listar documentos (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const lista = pm.response.json();",
+                  "",
+                  "pm.test(\"Es una lista con los campos esperados y sin content\", function () {",
+                  "    pm.expect(lista).to.be.an(\"array\").and.not.empty;",
+                  "    lista.forEach(function (doc) {",
+                  "        pm.expect(Object.keys(doc).sort()).to.eql([\"chunksCount\", \"commitSha\", \"createdAt\", \"fileHash\", \"filename\", \"id\", \"path\", \"repo\", \"source\"]);",
+                  "    });",
+                  "});",
+                  "",
+                  "pm.test(\"Incluye documentIdPdf\", function () {",
+                  "    const ids = lista.map(function (doc) { return doc.id; });",
+                  "    pm.expect(ids).to.include(pm.collectionVariables.get(\"documentIdPdf\"));",
+                  "});",
+                  "",
+                  "pm.test(\"Ordenado por createdAt descendente\", function () {",
+                  "    for (let i = 1; i < lista.length; i++) {",
+                  "        pm.expect(Date.parse(lista[i - 1].createdAt)).to.be.at.least(Date.parse(lista[i].createdAt));",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Lista los documentos del cliente autenticado (del más nuevo al más viejo), sin el texto completo ni los embeddings. Debe incluir el PDF que subió \"PDF válido\" (`documentIdPdf`).",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Borrar documento inexistente (404 DOCUMENT_NOT_FOUND)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error DOCUMENT_NOT_FOUND\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"DOCUMENT_NOT_FOUND\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "UUID que no corresponde a ningún documento. El mismo 404 se devuelve si el documento es de otro cliente (no se revela que existe).",
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/00000000-0000-4000-8000-000000000000",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "00000000-0000-4000-8000-000000000000"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Borrar id que no es UUID (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo document_id\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"document_id\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "El id del path no es un UUID: FastAPI lo rechaza con **422 VALIDATION_ERROR**.",
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/no-es-uuid",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "no-es-uuid"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Borrar documento (204)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 204 sin cuerpo\", function () {",
+                  "    pm.response.to.have.status(204);",
+                  "    pm.expect(pm.response.text()).to.eql(\"\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Borra `documentIdPdf` y sus chunks. Responde **204** sin cuerpo.",
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdPdf}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdPdf}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Borrar el mismo documento otra vez (404 DOCUMENT_NOT_FOUND)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error DOCUMENT_NOT_FOUND\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"DOCUMENT_NOT_FOUND\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Ya no existe: **404 DOCUMENT_NOT_FOUND**.",
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{documentIdPdf}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{documentIdPdf}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Listar después de borrar (200, sin el documento)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"No incluye documentIdPdf\", function () {",
+                  "    const ids = pm.response.json().map(function (doc) { return doc.id; });",
+                  "    pm.expect(ids).to.not.include(pm.collectionVariables.get(\"documentIdPdf\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "El documento borrado ya no aparece en el listado.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Re-subir el PDF borrado (201)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 201 (documento nuevo, no alreadyIndexed)\", function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"alreadyIndexed false y documentId nuevo\", function () {",
+                  "    pm.expect(cuerpo.alreadyIndexed).to.eql(false);",
+                  "    pm.expect(cuerpo.documentId).to.not.eql(pm.collectionVariables.get(\"documentIdPdf\"));",
+                  "});",
+                  "",
+                  "pm.collectionVariables.set(\"documentIdPdf\", cuerpo.documentId);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Vuelve a subir `postman/archivos/chico.pdf`: como se borró, se indexa de nuevo con **201**. Actualiza `documentIdPdf`, así la colección se puede volver a correr.",
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "postman/archivos/chico.pdf"
+                }
+              ]
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Consulta",
+      "description": "Casos de consulta vectorial con evaluación de evidencia y filtro opcional por repositorios (`POST /api/query`), autenticados con Bearer Token (`{{token}}`).",
+      "item": [
+        {
+          "name": "Consulta OK (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Contrato completo y conteo coherente con k\", function () {",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([",
+                  "        \"bestScore\",",
+                  "        \"evidence\",",
+                  "        \"evidenceCount\",",
+                  "        \"evidenceIds\",",
+                  "        \"k\",",
+                  "        \"message\",",
+                  "        \"question\",",
+                  "        \"reason\",",
+                  "        \"repos\",",
+                  "        \"results\",",
+                  "        \"resultsCount\",",
+                  "        \"sufficientEvidence\",",
+                  "        \"threshold\"",
+                  "    ]);",
+                  "    pm.expect(cuerpo.question).to.eql(\"¿Cómo registro un débito?\");",
+                  "    pm.expect(cuerpo.k).to.eql(5);",
+                  "    pm.expect(cuerpo.repos).to.eql(null);",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "    pm.expect(cuerpo.results.length).to.be.at.most(cuerpo.k);",
+                  "});",
+                  "",
+                  "pm.test(\"Campos de evidencia presentes con tipo y coherencia válidos\", function () {",
+                  "    pm.expect(cuerpo.sufficientEvidence).to.be.a(\"boolean\");",
+                  "    if (cuerpo.resultsCount === 0) {",
+                  "        pm.expect(cuerpo.bestScore).to.eql(null);",
+                  "    } else {",
+                  "        pm.expect(cuerpo.bestScore).to.be.a(\"number\");",
+                  "    }",
+                  "    if (cuerpo.threshold !== null) {",
+                  "        pm.expect(cuerpo.threshold).to.be.a(\"number\");",
+                  "    }",
+                  "    pm.expect(cuerpo.reason).to.be.oneOf([",
+                  "        \"score_suficiente\",",
+                  "        \"score_bajo_umbral\",",
+                  "        \"sin_resultados\",",
+                  "        \"evaluacion_desactivada\",",
+                  "        \"pregunta_sin_sentido\",",
+                  "        \"sin_coincidencia_lexica\"",
+                  "    ]);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "    if ((cuerpo.reason === \"score_suficiente\" || cuerpo.reason === \"score_bajo_umbral\") && cuerpo.threshold !== null && cuerpo.bestScore !== null) {",
+                  "        const esperado = cuerpo.bestScore >= cuerpo.threshold;",
+                  "        const bordeRedondeo = Math.abs(cuerpo.bestScore - cuerpo.threshold) <= 0.00005;",
+                  "        pm.expect(cuerpo.sufficientEvidence === esperado || bordeRedondeo).to.eql(true);",
+                  "    }",
+                  "});",
+                  "",
+                  "pm.test(\"Cada fragmento en results y evidence tiene todos los campos del contrato\", function () {",
+                  "    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
+                  "    const camposEsperados = [",
+                  "        \"chunkId\",",
+                  "        \"chunkIndex\",",
+                  "        \"content\",",
+                  "        \"documentId\",",
+                  "        \"filename\",",
+                  "        \"page\",",
+                  "        \"path\",",
+                  "        \"repo\",",
+                  "        \"score\",",
+                  "        \"source\"",
+                  "    ];",
+                  "    const validarFragmento = function (item) {",
+                  "        pm.expect(Object.keys(item).sort()).to.eql(camposEsperados);",
+                  "        pm.expect(item.content).to.be.a(\"string\").and.not.empty;",
+                  "        pm.expect(item.score).to.be.a(\"number\");",
+                  "        pm.expect(item.documentId).to.be.a(\"string\").and.not.empty;",
+                  "        pm.expect(item.filename).to.be.a(\"string\").and.not.empty;",
+                  "        pm.expect(item.source).to.be.a(\"string\").and.not.empty;",
+                  "        pm.expect(item.chunkIndex).to.be.a(\"number\");",
+                  "        pm.expect(item.chunkId).to.be.a(\"string\").and.to.match(uuidRegex);",
+                  "        if (item.repo !== null) { pm.expect(item.repo).to.be.a(\"string\"); }",
+                  "        if (item.path !== null) { pm.expect(item.path).to.be.a(\"string\"); }",
+                  "        if (item.page !== null) { pm.expect(item.page).to.be.a(\"number\"); }",
+                  "    };",
+                  "    cuerpo.results.forEach(validarFragmento);",
+                  "    cuerpo.evidence.forEach(validarFragmento);",
+                  "});",
+                  "",
+                  "pm.test(\"Resultados ordenados por score descendente\", function () {",
+                  "    for (let i = 1; i < cuerpo.results.length; i++) {",
+                  "        pm.expect(cuerpo.results[i - 1].score).to.be.at.least(cuerpo.results[i].score);",
+                  "    }",
+                  "});",
+                  "",
+                  "pm.test(\"Evidencia es subconjunto de results, sin content repetido y con score >= evidenciaScoreMinimo\", function () {",
+                  "    const scoreMinimo = Number(pm.variables.get(\"evidenciaScoreMinimo\") || \"0.84\");",
+                  "    pm.expect(cuerpo.evidence).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(cuerpo.evidence.length);",
+                  "    pm.expect(cuerpo.evidenceIds).to.be.an(\"array\").with.lengthOf(cuerpo.evidenceCount);",
+                  "    pm.expect(cuerpo.evidenceIds).to.eql(cuerpo.evidence.map((item) => item.chunkId));",
+                  "    pm.expect(cuerpo.evidence.length).to.be.at.most(cuerpo.results.length);",
+                  "    if (!cuerpo.sufficientEvidence) {",
+                  "        pm.expect(cuerpo.evidence).to.eql([]);",
+                  "        pm.expect(cuerpo.evidenceIds).to.eql([]);",
+                  "    }",
+                  "    const claveFragmento = (item) => `${item.documentId}|${item.chunkIndex}|${item.score}|${item.content}`;",
+                  "    const setResults = new Set(cuerpo.results.map(claveFragmento));",
+                  "    const contenidosVistos = new Set();",
+                  "    cuerpo.evidence.forEach(function (item) {",
+                  "        pm.expect(setResults.has(claveFragmento(item))).to.eql(true);",
+                  "        const normalizado = item.content.toLowerCase().trim().replace(/\\s+/g, \" \");",
+                  "        pm.expect(contenidosVistos.has(normalizado)).to.eql(false);",
+                  "        contenidosVistos.add(normalizado);",
+                  "        pm.expect(item.score).to.be.at.least(scoreMinimo);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Consulta `POST /api/query` con token válido para `{{clienteId}}` y `k=5`. Devuelve la decisión de evidencia suficiente (`sufficientEvidence`, `bestScore`, `threshold`, `reason`, `message`) y los fragmentos más similares ordenados de mayor a menor `score`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta sin k (default 20)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Usa k=20 por defecto y devuelve evidence coherente\", function () {",
+                  "    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
+                  "    const scoreMinimo = Number(pm.variables.get(\"evidenciaScoreMinimo\") || \"0.84\");",
+                  "    pm.expect(cuerpo.k).to.eql(20);",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "    pm.expect(cuerpo.results.length).to.be.at.most(20);",
+                  "    cuerpo.results.forEach(function (item) {",
+                  "        pm.expect(item.chunkId).to.be.a(\"string\").and.to.match(uuidRegex);",
+                  "    });",
+                  "    pm.expect(cuerpo.evidence).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(cuerpo.evidence.length);",
+                  "    pm.expect(cuerpo.evidenceIds).to.be.an(\"array\").with.lengthOf(cuerpo.evidenceCount);",
+                  "    pm.expect(cuerpo.evidenceIds).to.eql(cuerpo.evidence.map((item) => item.chunkId));",
+                  "    pm.expect(cuerpo.evidence.length).to.be.at.most(cuerpo.results.length);",
+                  "    if (!cuerpo.sufficientEvidence) {",
+                  "        pm.expect(cuerpo.evidence).to.eql([]);",
+                  "        pm.expect(cuerpo.evidenceIds).to.eql([]);",
+                  "    }",
+                  "    const claveFragmento = (item) => `${item.documentId}|${item.chunkIndex}|${item.score}|${item.content}`;",
+                  "    const setResults = new Set(cuerpo.results.map(claveFragmento));",
+                  "    const contenidosVistos = new Set();",
+                  "    cuerpo.evidence.forEach(function (item) {",
+                  "        pm.expect(setResults.has(claveFragmento(item))).to.eql(true);",
+                  "        const normalizado = item.content.toLowerCase().trim().replace(/\\s+/g, \" \");",
+                  "        pm.expect(contenidosVistos.has(normalizado)).to.eql(false);",
+                  "        contenidosVistos.add(normalizado);",
+                  "        pm.expect(item.score).to.be.at.least(scoreMinimo);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Consulta `POST /api/query` omitiendo `k` para verificar el valor por defecto `20` (techo de candidatos) y la estructura de `evidence` y `evidenceCount`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta sin evidencia (fuera de tema)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Evidencia insuficiente con motivo válido y results como array\", function () {",
+                  "    pm.expect(cuerpo.sufficientEvidence).to.eql(false);",
+                  "    pm.expect(cuerpo.reason).to.be.oneOf([",
+                  "        \"score_bajo_umbral\",",
+                  "        \"sin_resultados\",",
+                  "        \"sin_coincidencia_lexica\",",
+                  "        \"pregunta_sin_sentido\"",
+                  "    ]);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "    pm.expect(cuerpo.evidence).to.eql([]);",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(0);",
+                  "    pm.expect(cuerpo.evidenceIds).to.eql([]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Consulta una pregunta fuera del dominio de los manuales (`\"¿Quién ganó el mundial de fútbol 2022?\"`, `k=5`). Espera **200** con `sufficientEvidence: false`, `reason: \"score_bajo_umbral\"` (o `\"sin_resultados\"` si el cliente no tiene documentos indexados) y el array `results` con las fuentes revisadas.\n\n**Importante:** este caso depende de usar embeddings reales (`EMBEDDING_PROVIDER=sentence-transformers`) y `EVIDENCIA_BACKEND=umbral`; con el proveedor `fake` los scores son pseudoaleatorios y el resultado no es confiable.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Quién ganó el mundial de fútbol 2022?\",\n  \"k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `POST /api/query` sin header `Authorization`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Pregunta vacía (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo question\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"'question'\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `question` con solo espacios. Responde **422 VALIDATION_ERROR**.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"   \"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Pregunta demasiado larga (400 QUERY_TOO_LONG)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"preguntaLarga\", \"a\".repeat(1001));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error QUERY_TOO_LONG\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"QUERY_TOO_LONG\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Genera una pregunta de 1001 caracteres en el script Pre-request (`\"a\".repeat(1001)`) y espera **400 QUERY_TOO_LONG**.\n\n**Nota:** asume `MAX_QUERY_CHARS=1000` (valor por defecto); si cambiás `MAX_QUERY_CHARS` en tu `.env` a un valor mayor, este caso falla.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"{{preguntaLarga}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "k fuera de rango (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo k\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"'k'\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `k=21` (el rango permitido es `1..20`). Responde **422 VALIDATION_ERROR**.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 21\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "GET /api/query (405 METHOD_NOT_ALLOWED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 405\", function () {",
+                  "    pm.response.to.have.status(405);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error METHOD_NOT_ALLOWED\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"METHOD_NOT_ALLOWED\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "`GET /api/query` no está soportado (las consultas se envían por `POST` con body JSON para no exponer la pregunta en la URL ni en los logs de acceso).",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta filtrada por repo (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"repos es un array de largo 1 y resultsCount coincide\", function () {",
+                  "    pm.expect(cuerpo.repos).to.be.an(\"array\").with.lengthOf(1);",
+                  "    pm.expect(cuerpo.repos[0]).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "});",
+                  "",
+                  "pm.test(\"Todos los results pertenecen al repo filtrado\", function () {",
+                  "    const esperado = cuerpo.repos[0].toLowerCase();",
+                  "    const todosCoinciden = cuerpo.results.every(",
+                  "        (item) => typeof item.repo === \"string\" && item.repo.toLowerCase() === esperado",
+                  "    );",
+                  "    pm.expect(todosCoinciden).to.eql(true);",
+                  "});",
+                  "",
+                  "pm.test(\"Cada fragmento tiene chunkId UUID y evidenceIds coincide en orden con evidence\", function () {",
+                  "    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;",
+                  "    pm.expect(cuerpo.evidence).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(cuerpo.evidence.length);",
+                  "    cuerpo.results.forEach(function (item) {",
+                  "        pm.expect(item.chunkId).to.be.a(\"string\").and.to.match(uuidRegex);",
+                  "    });",
+                  "    cuerpo.evidence.forEach(function (item) {",
+                  "        pm.expect(item.chunkId).to.be.a(\"string\").and.to.match(uuidRegex);",
+                  "    });",
+                  "    pm.expect(cuerpo.evidenceIds).to.be.an(\"array\").with.lengthOf(cuerpo.evidenceCount);",
+                  "    pm.expect(cuerpo.evidenceIds).to.eql(cuerpo.evidence.map((item) => item.chunkId));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Consulta `POST /api/query` filtrando por el repositorio `{{repoSync}}` (excluye uploads y otros repositorios).\n\n**Requisito previo:** igual que en `Sync repo del cliente`, depende de tener el repositorio configurado en `REPOS_POR_CLIENTE` para `{{clienteId}}`, sincronizado, y cargado en la variable `repoSync` del environment. Si el repo está configurado pero todavía no se sincronizó, la API devuelve `200` con `results: []` (`reason: \"sin_resultados\"`) y el test de `results` pasa igual (`every` sobre un array vacío).",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cuál es el código de verificación de prueba?\",\n  \"k\": 5,\n  \"repos\": [\"{{repoSync}}\"]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta con repo desconocido (400 UNKNOWN_REPO)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 400\", function () {",
+                  "    pm.response.to.have.status(400);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error UNKNOWN_REPO sin revelar nombres\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"UNKNOWN_REPO\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.mensaje.toLowerCase()).to.not.include(\"no-existe\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `repos: [\"no-existe/no-existe\"]` (no configurado o inactivo para `{{clienteId}}`). Responde **400 UNKNOWN_REPO** con un mensaje fijo sin revelar nombres ni si el repo existe para otro cliente.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 5,\n  \"repos\": [\"no-existe/no-existe\"]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta con repos vacío (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});",
+                  "",
+                  "pm.test(\"El mensaje nombra el campo repos\", function () {",
+                  "    pm.expect(pm.response.json().mensaje).to.include(\"'repos'\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía `repos: []` (lista vacía no permitida; para buscar en todos los documentos se omite `repos` o se manda `null`). Responde **422 VALIDATION_ERROR**.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"¿Cómo registro un débito?\",\n  \"k\": 5,\n  \"repos\": []\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta pregunta sin sentido",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Rechaza pregunta sin sentido sin evidencia\", function () {",
+                  "    pm.expect(cuerpo.sufficientEvidence).to.eql(false);",
+                  "    pm.expect(cuerpo.reason).to.be.oneOf([",
+                  "        \"pregunta_sin_sentido\",",
+                  "        \"score_bajo_umbral\"",
+                  "    ]);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.evidence).to.eql([]);",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(0);",
+                  "    pm.expect(cuerpo.evidenceIds).to.eql([]);",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía texto sin sentido / teclas aporreadas (`k=20`). Con `EVIDENCIA_BACKEND=umbral` y `FILTRO_SIN_SENTIDO=true`, los filtros solo corren si el mejor score supera `UMBRAL_EVIDENCIA`: si queda debajo responde `score_bajo_umbral` y si lo supera responde `pregunta_sin_sentido`. En ambos casos devuelve **200**, `sufficientEvidence: false` y `evidence` vacía.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"asca dwefgh6h .pñ.p 123'12l'0xlasxp´ñ{ .{.{ñ,{ñ,ñ\",\n  \"k\": 20\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Consulta sin coincidencia léxica",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "const cuerpo = pm.response.json();",
+                  "",
+                  "pm.test(\"Evidencia insuficiente por filtro léxico o score bajo umbral\", function () {",
+                  "    pm.expect(cuerpo.sufficientEvidence).to.eql(false);",
+                  "    pm.expect(cuerpo.reason).to.be.oneOf([",
+                  "        \"sin_coincidencia_lexica\",",
+                  "        \"score_bajo_umbral\"",
+                  "    ]);",
+                  "    pm.expect(cuerpo.message).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(cuerpo.evidence).to.eql([]);",
+                  "    pm.expect(cuerpo.evidenceCount).to.eql(0);",
+                  "    pm.expect(cuerpo.evidenceIds).to.eql([]);",
+                  "    pm.expect(cuerpo.results).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.resultsCount).to.eql(cuerpo.results.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía palabras válidas ajenas a los documentos (`\"mesa bicicleta lámpara empanada\"`, `k=5`).\n\nSi ningún fragmento supera `UMBRAL_EVIDENCIA`, el evaluador base ya devuelve `score_bajo_umbral` antes de correr el chequeo léxico; si alguno supera el umbral sin compartir términos con la pregunta, el filtro léxico devuelve `sin_coincidencia_lexica`. Por eso el test acepta cualquiera de los dos motivos siempre que `sufficientEvidence` sea `false`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"mesa bicicleta lámpara empanada\",\n  \"k\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/query",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "query"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Repos",
+      "description": "Listado (`GET /api/repos`) y sincronización manual (`POST /api/repos/sync`) de repositorios de GitHub configurados por cliente, autenticados con Bearer Token (`{{token}}`).",
+      "item": [
+        {
+          "name": "Listar repos del cliente (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"El body es un array de repositorios\", function () {",
+                  "    const lista = pm.response.json();",
+                  "    pm.expect(lista).to.be.an(\"array\");",
+                  "    lista.forEach(function (item) {",
+                  "        pm.expect(Object.keys(item).sort()).to.eql([",
+                  "            \"active\",",
+                  "            \"branch\",",
+                  "            \"documentsCount\",",
+                  "            \"folder\",",
+                  "            \"lastCommitSha\",",
+                  "            \"lastSyncAt\",",
+                  "            \"repo\"",
+                  "        ]);",
+                  "    });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Lista los repositorios configurados en `REPOS_POR_CLIENTE` para el cliente autenticado (`{{clienteId}}`) junto con su estado calculado desde `documents`. Si no tiene repos configurados, devuelve `[]`.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/repos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Listar repos sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `GET /api/repos` sin header `Authorization`.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/repos",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sync repo del cliente (200)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Resumen camelCase con campos esperados, mode válido y erroresCount consistente\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([",
+                  "        \"actualizados\",",
+                  "        \"borrados\",",
+                  "        \"branch\",",
+                  "        \"commitSha\",",
+                  "        \"errores\",",
+                  "        \"erroresCount\",",
+                  "        \"folder\",",
+                  "        \"mode\",",
+                  "        \"nuevos\",",
+                  "        \"repo\",",
+                  "        \"sinCambios\"",
+                  "    ]);",
+                  "    pm.expect(cuerpo.mode).to.be.oneOf([\"sin_cambios\", \"compare\", \"completo\"]);",
+                  "    pm.expect(cuerpo.errores).to.be.an(\"array\");",
+                  "    pm.expect(cuerpo.erroresCount).to.eql(cuerpo.errores.length);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Sincroniza el repositorio `{{repoSync}}` configurado para `{{clienteId}}`. **Importante:** este caso depende de tener un repo real configurado en `REPOS_POR_CLIENTE` en `.env` y el mismo `owner/nombre` en la variable `repoSync` del environment. Si `repoSync` no está configurado, este request falla y es esperable.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repo\": \"{{repoSync}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repos/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos",
+                "sync"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sync repo no configurado (404 REPO_NOT_FOUND)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 404\", function () {",
+                  "    pm.response.to.have.status(404);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error REPO_NOT_FOUND\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"REPO_NOT_FOUND\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Solicita sincronizar un repositorio que no está configurado para el cliente autenticado.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repo\": \"no-existe/no-existe\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repos/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos",
+                "sync"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sync sin token (401 TOKEN_MISSING)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 401 con WWW-Authenticate: Bearer\", function () {",
+                  "    pm.response.to.have.status(401);",
+                  "    pm.expect(pm.response.headers.get(\"WWW-Authenticate\")).to.eql(\"Bearer\");",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error TOKEN_MISSING\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"TOKEN_MISSING\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Envía `POST /api/repos/sync` sin header `Authorization`.",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repo\": \"owner/nombre\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repos/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos",
+                "sync"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Sync body inválido (422 VALIDATION_ERROR)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status 422\", function () {",
+                  "    pm.response.to.have.status(422);",
+                  "});",
+                  "",
+                  "pm.test(\"Body con formato {error, mensaje} y error VALIDATION_ERROR\", function () {",
+                  "    const cuerpo = pm.response.json();",
+                  "    pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "    pm.expect(cuerpo.error).to.eql(\"VALIDATION_ERROR\");",
+                  "    pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "description": "Envía un campo extra (`rama`) no permitido en el body JSON de `POST /api/repos/sync` (`extra=\"forbid\"`).",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"repo\": \"x/y\",\n  \"rama\": \"main\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/repos/sync",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "repos",
+                "sync"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "UI",
+      "description": "Página HTML de prueba `GET /ui` (sin autenticación). El resultado esperado depende de la variable `uiHabilitada` del environment, que debe coincidir con `UI_HABILITADA` del `.env`.",
+      "item": [
+        {
+          "name": "GET /ui (200 o 404 según uiHabilitada)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const uiHabilitada = String(pm.variables.get(\"uiHabilitada\") || \"false\").toLowerCase() === \"true\";",
+                  "",
+                  "if (uiHabilitada) {",
+                  "    pm.test(\"Status 200 y Content-Type text/html (UI_HABILITADA=true)\", function () {",
+                  "        pm.response.to.have.status(200);",
+                  "        const contentType = (pm.response.headers.get(\"Content-Type\") || \"\").toLowerCase();",
+                  "        pm.expect(contentType).to.include(\"text/html\");",
+                  "    });",
+                  "",
+                  "    pm.test(\"Devuelve la página HTML de consulta\", function () {",
+                  "        pm.expect(pm.response.text()).to.include(\"/api/query\");",
+                  "    });",
+                  "} else {",
+                  "    pm.test(\"Status 404 (UI_HABILITADA=false)\", function () {",
+                  "        pm.response.to.have.status(404);",
+                  "    });",
+                  "",
+                  "    pm.test(\"Body con formato {error, mensaje} y error NOT_FOUND\", function () {",
+                  "        const cuerpo = pm.response.json();",
+                  "        pm.expect(Object.keys(cuerpo).sort()).to.eql([\"error\", \"mensaje\"]);",
+                  "        pm.expect(cuerpo.error).to.eql(\"NOT_FOUND\");",
+                  "        pm.expect(cuerpo.mensaje).to.be.a(\"string\").and.not.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Verifica `GET /ui` sin autenticación: con `uiHabilitada=true` espera **200** `text/html`; con `uiHabilitada=false` espera **404 NOT_FOUND**.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/ui",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "ui"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "clienteId",
+      "value": "omint"
+    },
+    {
+      "key": "token",
+      "value": ""
+    },
+    {
+      "key": "documentIdPdf",
+      "value": ""
+    },
+    {
+      "key": "documentIdMd",
+      "value": ""
+    },
+    {
+      "key": "repoSync",
+      "value": "owner/nombre"
+    },
+    {
+      "key": "evidenciaScoreMinimo",
+      "value": "0.84"
+    },
+    {
+      "key": "uiHabilitada",
+      "value": "false"
+    }
+  ]
+}

@@ -1,0 +1,1494 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Support RAG API · Consulta de prueba</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --border: #cbd5e1;
+      --border-strong: #94a3b8;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --primary: #1d4ed8;
+      --primary-hover: #1e40af;
+      --primary-disabled: #93c5fd;
+      --ok-bg: #ecfdf5;
+      --ok-border: #10b981;
+      --ok-text: #065f46;
+      --warn-bg: #fffbeb;
+      --warn-border: #d97706;
+      --warn-text: #92400e;
+      --err-bg: #fef2f2;
+      --err-border: #dc2626;
+      --err-text: #991b1b;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
+      font-size: 16px;
+      line-height: 1.5;
+    }
+
+    main {
+      max-width: 1280px;
+      margin: 0 auto;
+    }
+
+    header {
+      margin-bottom: 20px;
+    }
+
+    .top-nav {
+      display: flex;
+      justify-content: flex-start;
+      margin-bottom: 12px;
+    }
+
+    .btn-nav {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 6px;
+      background-color: var(--primary);
+      color: #ffffff;
+      text-decoration: none;
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+
+    .btn-nav:hover {
+      background-color: var(--primary-hover);
+    }
+
+    .btn-nav:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.65rem;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+    }
+
+    .subtitle {
+      margin: 0;
+      color: var(--text-muted);
+      font-size: 0.98rem;
+    }
+
+    .card {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+
+    .field {
+      margin-bottom: 16px;
+    }
+
+    .field:last-child {
+      margin-bottom: 0;
+    }
+
+    .label-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 6px;
+    }
+
+    label {
+      display: block;
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+
+    .counter {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .token-row {
+      display: flex;
+      gap: 8px;
+      align-items: stretch;
+    }
+
+    input[type="password"],
+    input[type="text"],
+    input[type="number"],
+    textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 1rem;
+      color: var(--text);
+      background-color: var(--surface);
+    }
+
+    input:focus,
+    textarea:focus,
+    button:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 96px;
+      line-height: 1.45;
+    }
+
+    .help {
+      margin: 6px 0 0;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+    }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .k-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 150px;
+    }
+
+    .k-group input[type="number"] {
+      width: 110px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .shortcut-hint {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    button {
+      cursor: pointer;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 0.95rem;
+      font-weight: 600;
+      padding: 10px 16px;
+      border: 1px solid transparent;
+    }
+
+    .btn-primary {
+      background-color: var(--primary);
+      color: #ffffff;
+      min-width: 136px;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--primary-hover);
+    }
+
+    .btn-primary:disabled {
+      background-color: var(--primary-disabled);
+      color: #ffffff;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      background-color: var(--surface-subtle);
+      color: var(--text);
+      border-color: var(--border-strong);
+      white-space: nowrap;
+    }
+
+    .btn-secondary:hover {
+      background-color: #e2e8f0;
+    }
+
+    .btn-link {
+      background: transparent;
+      color: var(--primary);
+      border: 1px solid var(--border);
+      padding: 4px 10px;
+      font-size: 0.86rem;
+      margin-top: 8px;
+    }
+
+    .btn-link:hover {
+      background-color: var(--surface-subtle);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .comparison-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    .comparison-col {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      min-width: 0;
+    }
+
+    .column-title {
+      margin: 0 0 16px;
+      padding-bottom: 10px;
+      border-bottom: 2px solid var(--border);
+      font-size: 1.15rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .agent-loading {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 20px;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .spinner {
+      width: 18px;
+      height: 18px;
+      border: 3px solid var(--border);
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      flex-shrink: 0;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    .agent-meta-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      word-break: break-word;
+    }
+
+    .agent-answer-box {
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+
+    .agent-answer-text {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.98rem;
+      line-height: 1.6;
+      color: var(--text);
+    }
+
+    .citation-invented {
+      display: inline-block;
+      padding: 0 5px;
+      border-radius: 4px;
+      background-color: var(--err-bg);
+      border: 1px solid var(--err-border);
+      color: var(--err-text);
+      font-weight: 700;
+    }
+
+    .citations-section {
+      margin-top: 16px;
+    }
+
+    .citations-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .citation-item {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      padding: 10px 12px;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      font-size: 0.93rem;
+      word-break: break-word;
+    }
+
+    .citation-num {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background-color: #dbeafe;
+      color: #1e3a8a;
+      font-weight: 700;
+      font-size: 0.85rem;
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    .citation-origin {
+      color: var(--text);
+    }
+
+    .alert {
+      border-radius: 8px;
+      padding: 16px 18px;
+      margin-bottom: 18px;
+      border: 1px solid var(--border);
+      border-left-width: 6px;
+    }
+
+    .alert-ok {
+      background-color: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
+    }
+
+    .alert-warn {
+      background-color: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    .alert-error {
+      background-color: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
+    }
+
+    .alert-title {
+      margin: 0 0 6px;
+      font-size: 1.25rem;
+      font-weight: 700;
+    }
+
+    .alert-message {
+      margin: 0 0 8px;
+      font-size: 1rem;
+    }
+
+    .alert-meta {
+      margin: 0;
+      font-size: 0.92rem;
+      line-height: 1.5;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      word-break: break-word;
+    }
+
+    .evidence-section {
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-left: 6px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 18px 20px;
+      margin-bottom: 24px;
+    }
+
+    .evidence-section-active {
+      background-color: #eff6ff;
+      border-color: #93c5fd;
+      border-left-color: var(--primary);
+    }
+
+    .section-title {
+      margin: 0 0 12px;
+      font-size: 1.08rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .alert-hint {
+      margin: 8px 0 0;
+      font-size: 0.95rem;
+      font-weight: 600;
+    }
+
+    .timing-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 12px;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    .sources-note {
+      margin: 0 0 12px;
+      font-size: 0.9rem;
+      color: var(--text-muted);
+    }
+
+    .empty-state {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .results-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .result-item {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+    }
+
+    .result-item-in-evidence {
+      border-left: 4px solid var(--ok-border);
+    }
+
+    .result-header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px 16px;
+      padding-bottom: 10px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+
+    .result-origin {
+      font-weight: 600;
+      font-size: 0.96rem;
+      word-break: break-word;
+    }
+
+    .result-pos {
+      display: inline-block;
+      margin-right: 8px;
+      padding: 1px 7px;
+      border-radius: 4px;
+      background-color: #e2e8f0;
+      color: var(--text);
+      font-size: 0.85rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .result-badges {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge-evidence {
+      font-size: 0.82rem;
+      font-weight: 700;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background-color: var(--ok-bg);
+      border: 1px solid var(--ok-border);
+      color: var(--ok-text);
+      white-space: nowrap;
+    }
+
+    .result-score {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      font-size: 0.9rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 4px;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .result-content {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.95rem;
+      color: var(--text);
+    }
+
+    @media (max-width: 900px) {
+      .comparison-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 640px) {
+      body {
+        padding: 16px 12px 32px;
+      }
+
+      .card,
+      .comparison-col,
+      .evidence-section {
+        padding: 16px;
+      }
+
+      .token-row {
+        flex-direction: column;
+      }
+
+      .controls-row {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .actions {
+        justify-content: space-between;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="top-nav">
+        <a id="btn-plataforma" href="/plataforma" class="btn-nav">Ir a la plataforma</a>
+      </div>
+      <h1>Support RAG API · Consulta de prueba</h1>
+      <p class="subtitle">Página de prueba para comparar <code>POST /api/query</code> (Modelo 1) y <code>POST /api/responder</code> (Sistema 2) lado a lado desde el navegador.</p>
+    </header>
+
+    <section class="card" aria-label="Formulario de consulta">
+      <form id="query-form" novalidate>
+        <div class="field">
+          <label for="token">Token JWT (Bearer)</label>
+          <div class="token-row">
+            <input
+              id="token"
+              name="token"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="Pegá el token JWT"
+            >
+            <button
+              id="toggle-token"
+              type="button"
+              class="btn-secondary"
+              aria-label="Mostrar u ocultar token"
+              aria-pressed="false"
+            >Mostrar</button>
+          </div>
+          <p class="help">
+            Generalo con el comando de la sección 'Generar un token de prueba' del README.
+            El token no se guarda: vive solo en memoria mientras esta página esté abierta.
+          </p>
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="question">Pregunta</label>
+            <span id="question-counter" class="counter" aria-live="polite">0 / 1000</span>
+          </div>
+          <textarea
+            id="question"
+            name="question"
+            maxlength="1000"
+            rows="4"
+            placeholder="Escribí una pregunta sobre la documentación indexada…"
+          ></textarea>
+        </div>
+
+        <div class="field controls-row">
+          <div class="k-group">
+            <label for="k">Cantidad de resultados (k)</label>
+            <input
+              id="k"
+              name="k"
+              type="number"
+              min="1"
+              max="20"
+              step="1"
+              value="20"
+              inputmode="numeric"
+            >
+          </div>
+
+          <div class="actions">
+            <span class="shortcut-hint">Ctrl+Enter para enviar</span>
+            <button id="submit-btn" type="submit" class="btn-primary">Consultar</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section id="form-error" class="hidden" aria-live="polite"></section>
+
+    <div id="comparison-grid" class="comparison-grid hidden">
+      <section id="columna-api" class="comparison-col" aria-labelledby="titulo-columna-api">
+        <h2 id="titulo-columna-api" class="column-title">Modelo 1 (API)</h2>
+        <section id="feedback" class="hidden" aria-live="polite"></section>
+        <section id="evidence-section" class="evidence-section hidden" aria-live="polite"></section>
+        <section id="results-section" class="hidden" aria-live="polite"></section>
+      </section>
+
+      <section id="columna-agente" class="comparison-col" aria-labelledby="titulo-columna-agente">
+        <h2 id="titulo-columna-agente" class="column-title">Sistema 2 (agente)</h2>
+        <div id="agente-contenido" aria-live="polite"></div>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const MAX_FRAGMENTO = 400;
+      const MAX_QUESTION_CHARS = 1000;
+      const TIMEOUT_AGENTE_MS = 100000;
+
+      const MSG_EVIDENCIA_NO_ALCANZA =
+        "No se envía evidencia al LLM porque la evidencia no alcanza.";
+      const MSG_EVIDENCIA_FILTRADA =
+        "Ningún fragmento superó los filtros de evidencia.";
+      const MSG_AGENTE_SIN_MODELO =
+        "No se llamó al modelo: la evidencia no alcanza.";
+
+      const MOTIVOS_LEGIBLES = {
+        score_suficiente: "El mejor score alcanzó el umbral",
+        score_bajo_umbral: "El mejor score quedó por debajo del umbral",
+        sin_resultados: "No se recuperaron fragmentos",
+        evaluacion_desactivada: "Evaluación de evidencia desactivada",
+        pregunta_sin_sentido: "La pregunta no tiene texto reconocible",
+        sin_coincidencia_lexica: "La pregunta no comparte términos con los fragmentos candidatos"
+      };
+
+      const PISTAS_ERROR = {
+        TOKEN_EXPIRED: "El token venció: generá uno nuevo.",
+        TOKEN_MISSING: "Revisá el token pegado.",
+        TOKEN_INVALID: "Revisá el token pegado.",
+        UNKNOWN_CLIENT: "El clienteId del token no existe o está inactivo."
+      };
+
+      const PISTAS_ERROR_AGENTE = {
+        AGENT_UNAVAILABLE: "El agente no está levantado. Levantalo con: docker compose up -d",
+        AGENT_TIMEOUT: "El agente tardó demasiado en responder. Probá de nuevo.",
+        AGENT_INVALID_RESPONSE: "El agente devolvió una respuesta inválida.",
+        LLM_RATE_LIMITED: "Se agotó la cuota del modelo. Probá en unos minutos o cambiá de modelo.",
+        LLM_UNAVAILABLE: "El modelo no respondió. Probá de nuevo.",
+        FRAGMENTS_UNAVAILABLE: "El agente no pudo leer los fragmentos de la base.",
+        TOKEN_EXPIRED: "El token venció: generá uno nuevo.",
+        TOKEN_MISSING: "Revisá el token pegado.",
+        TOKEN_INVALID: "Revisá el token pegado.",
+        UNKNOWN_CLIENT: "El clienteId del token no existe o está inactivo.",
+        BAD_REQUEST: "La pregunta enviada al agente no es válida.",
+        QUERY_TOO_LONG: "La pregunta supera el largo máximo permitido por el agente.",
+        INVALID_EVIDENCE_IDS: "Los identificadores de evidencia enviados al agente no son válidos.",
+        TOO_MANY_EVIDENCE_IDS: "Se enviaron más fragmentos de los que acepta el agente."
+      };
+
+      const form = document.getElementById("query-form");
+      const tokenInput = document.getElementById("token");
+      const toggleTokenBtn = document.getElementById("toggle-token");
+      const questionInput = document.getElementById("question");
+      const questionCounter = document.getElementById("question-counter");
+      const kInput = document.getElementById("k");
+      const submitBtn = document.getElementById("submit-btn");
+      const formErrorEl = document.getElementById("form-error");
+      const comparisonGrid = document.getElementById("comparison-grid");
+      const feedbackEl = document.getElementById("feedback");
+      const evidenceSection = document.getElementById("evidence-section");
+      const resultsSection = document.getElementById("results-section");
+      const agenteContenido = document.getElementById("agente-contenido");
+
+      let consultando = false;
+
+      function actualizarContador() {
+        questionCounter.textContent = questionInput.value.length + " / " + MAX_QUESTION_CHARS;
+      }
+
+      questionInput.addEventListener("input", actualizarContador);
+      actualizarContador();
+
+      toggleTokenBtn.addEventListener("click", function () {
+        const oculto = tokenInput.type === "password";
+        tokenInput.type = oculto ? "text" : "password";
+        toggleTokenBtn.textContent = oculto ? "Ocultar" : "Mostrar";
+        toggleTokenBtn.setAttribute("aria-pressed", oculto ? "true" : "false");
+      });
+
+      questionInput.addEventListener("keydown", function (event) {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+          event.preventDefault();
+          if (!consultando) {
+            ejecutarConsulta();
+          }
+        }
+      });
+
+      form.addEventListener("submit", function (event) {
+        event.preventDefault();
+        if (!consultando) {
+          ejecutarConsulta();
+        }
+      });
+
+      function limpiarSalida() {
+        formErrorEl.replaceChildren();
+        formErrorEl.classList.add("hidden");
+        comparisonGrid.classList.add("hidden");
+        feedbackEl.replaceChildren();
+        feedbackEl.classList.add("hidden");
+        evidenceSection.replaceChildren();
+        evidenceSection.className = "evidence-section hidden";
+        resultsSection.replaceChildren();
+        resultsSection.classList.add("hidden");
+        agenteContenido.replaceChildren();
+      }
+
+      function crearCajaError(titulo, mensaje, pista, duracionMs, nivelTitulo) {
+        const caja = document.createElement("div");
+        caja.className = "alert alert-error";
+        caja.setAttribute("role", "alert");
+
+        const heading = document.createElement(nivelTitulo || "h2");
+        heading.className = "alert-title";
+        heading.textContent = titulo;
+        caja.appendChild(heading);
+
+        const pMensaje = document.createElement("p");
+        pMensaje.className = "alert-message";
+        pMensaje.textContent = mensaje;
+        caja.appendChild(pMensaje);
+
+        if (pista) {
+          const pPista = document.createElement("p");
+          pPista.className = "alert-hint";
+          pPista.textContent = pista;
+          caja.appendChild(pPista);
+        }
+
+        if (typeof duracionMs === "number") {
+          const pTiempo = document.createElement("p");
+          pTiempo.className = "alert-meta";
+          pTiempo.textContent = "Tiempo: " + duracionMs + " ms";
+          caja.appendChild(pTiempo);
+        }
+
+        return caja;
+      }
+
+      function mostrarError(titulo, mensaje, pista, duracionMs) {
+        limpiarSalida();
+        formErrorEl.appendChild(crearCajaError(titulo, mensaje, pista, duracionMs, "h2"));
+        formErrorEl.classList.remove("hidden");
+      }
+
+      function mostrarEstadoCargandoAgente() {
+        agenteContenido.replaceChildren();
+
+        const caja = document.createElement("div");
+        caja.className = "agent-loading";
+
+        const spinner = document.createElement("span");
+        spinner.className = "spinner";
+        spinner.setAttribute("aria-hidden", "true");
+        caja.appendChild(spinner);
+
+        const texto = document.createElement("span");
+        texto.textContent = "Generando respuesta…";
+        caja.appendChild(texto);
+
+        agenteContenido.appendChild(caja);
+      }
+
+      function mostrarErrorAgente(titulo, mensaje, pista, duracionMs) {
+        agenteContenido.replaceChildren();
+        agenteContenido.appendChild(crearCajaError(titulo, mensaje, pista, duracionMs, "h3"));
+      }
+
+      function formatearCita(cita) {
+        const partes = [];
+        if (cita.filename) {
+          partes.push(cita.filename);
+        }
+        if (cita.page !== null && cita.page !== undefined) {
+          partes.push("página " + cita.page);
+        }
+        if (cita.path && cita.path !== cita.filename) {
+          partes.push(cita.path);
+        }
+        if (cita.repo) {
+          partes.push(cita.repo);
+        }
+        if (partes.length === 0) {
+          return "(sin origen)";
+        }
+        return partes.join(" · ");
+      }
+
+      function renderizarTextoRespuesta(contenedor, texto, setInventadas) {
+        if (!texto) {
+          return;
+        }
+        if (setInventadas.size === 0) {
+          contenedor.textContent = texto;
+          return;
+        }
+        const patron = /\[(\d+)\]/g;
+        let ultimoIndice = 0;
+        let coincidencia;
+        while ((coincidencia = patron.exec(texto)) !== null) {
+          const numero = Number(coincidencia[1]);
+          if (!setInventadas.has(numero)) {
+            continue;
+          }
+          if (coincidencia.index > ultimoIndice) {
+            contenedor.appendChild(
+              document.createTextNode(texto.slice(ultimoIndice, coincidencia.index))
+            );
+          }
+          const marca = document.createElement("span");
+          marca.className = "citation-invented";
+          marca.textContent = coincidencia[0];
+          marca.title = "Cita a un fragmento inexistente";
+          contenedor.appendChild(marca);
+          ultimoIndice = patron.lastIndex;
+        }
+        if (ultimoIndice < texto.length) {
+          contenedor.appendChild(document.createTextNode(texto.slice(ultimoIndice)));
+        }
+      }
+
+      function mostrarRespuestaAgente(dataAgente, duracionClienteMs) {
+        agenteContenido.replaceChildren();
+
+        const duracionMs =
+          typeof dataAgente.durationMs === "number" ? dataAgente.durationMs : duracionClienteMs;
+        const pedidos =
+          typeof dataAgente.fragmentsRequested === "number" ? dataAgente.fragmentsRequested : 0;
+        const leidos =
+          typeof dataAgente.fragmentsRead === "number" ? dataAgente.fragmentsRead : 0;
+        const modelo =
+          typeof dataAgente.model === "string" && dataAgente.model.trim()
+            ? dataAgente.model.trim()
+            : null;
+        const answerTexto = typeof dataAgente.answer === "string" ? dataAgente.answer : "";
+        const citas = Array.isArray(dataAgente.citations) ? dataAgente.citations : [];
+        const citasInventadas = Array.isArray(dataAgente.inventedCitations)
+          ? dataAgente.inventedCitations.filter(function (n) {
+              return typeof n === "number" && Number.isInteger(n);
+            })
+          : [];
+        const setInventadas = new Set(citasInventadas);
+        const noSeLlamoAlModelo = modelo === null;
+
+        if (noSeLlamoAlModelo) {
+          const avisoSinModelo = document.createElement("div");
+          avisoSinModelo.className = "alert alert-warn";
+
+          const tituloSinModelo = document.createElement("h3");
+          tituloSinModelo.className = "alert-title";
+          tituloSinModelo.textContent = MSG_AGENTE_SIN_MODELO;
+          avisoSinModelo.appendChild(tituloSinModelo);
+
+          if (answerTexto) {
+            const pSinModelo = document.createElement("p");
+            pSinModelo.className = "alert-message";
+            pSinModelo.textContent = answerTexto;
+            avisoSinModelo.appendChild(pSinModelo);
+          }
+
+          const pMetaSinModelo = document.createElement("p");
+          pMetaSinModelo.className = "alert-meta";
+          pMetaSinModelo.textContent =
+            "Modelo: - · Tiempo: " + duracionMs + " ms · Fragmentos leídos: " +
+            leidos + " de " + pedidos;
+          avisoSinModelo.appendChild(pMetaSinModelo);
+
+          agenteContenido.appendChild(avisoSinModelo);
+          return;
+        }
+
+        if (citasInventadas.length > 0) {
+          const alertaInventadas = document.createElement("div");
+          alertaInventadas.className = "alert alert-warn";
+          alertaInventadas.setAttribute("role", "alert");
+
+          const tituloAlerta = document.createElement("h3");
+          tituloAlerta.className = "alert-title";
+          tituloAlerta.textContent = "Advertencia: citas inventadas";
+          alertaInventadas.appendChild(tituloAlerta);
+
+          const numerosTexto = citasInventadas
+            .map(function (n) {
+              return "[" + n + "]";
+            })
+            .join(", ");
+          const mensajeAlerta = document.createElement("p");
+          mensajeAlerta.className = "alert-message";
+          mensajeAlerta.textContent =
+            "La respuesta cita fragmentos que no existen: " + numerosTexto;
+          alertaInventadas.appendChild(mensajeAlerta);
+
+          agenteContenido.appendChild(alertaInventadas);
+        }
+
+        const barraMeta = document.createElement("div");
+        barraMeta.className = "agent-meta-bar";
+
+        const spanModelo = document.createElement("span");
+        spanModelo.textContent = "Modelo: " + modelo;
+        barraMeta.appendChild(spanModelo);
+
+        const spanTiempo = document.createElement("span");
+        spanTiempo.textContent = "Tiempo: " + duracionMs + " ms";
+        barraMeta.appendChild(spanTiempo);
+
+        const spanFragmentos = document.createElement("span");
+        spanFragmentos.textContent = "Fragmentos leídos: " + leidos + " de " + pedidos;
+        barraMeta.appendChild(spanFragmentos);
+
+        agenteContenido.appendChild(barraMeta);
+
+        const cajaRespuesta = document.createElement("div");
+        cajaRespuesta.className = "agent-answer-box";
+
+        const tituloRespuesta = document.createElement("h3");
+        tituloRespuesta.className = "section-title";
+        tituloRespuesta.textContent = "Respuesta";
+        cajaRespuesta.appendChild(tituloRespuesta);
+
+        const parrafoRespuesta = document.createElement("p");
+        parrafoRespuesta.className = "agent-answer-text";
+        renderizarTextoRespuesta(parrafoRespuesta, answerTexto, setInventadas);
+        cajaRespuesta.appendChild(parrafoRespuesta);
+
+        agenteContenido.appendChild(cajaRespuesta);
+
+        const seccionCitas = document.createElement("div");
+        seccionCitas.className = "citations-section";
+
+        const tituloCitas = document.createElement("h3");
+        tituloCitas.className = "section-title";
+        tituloCitas.textContent = "Citas (" + citas.length + ")";
+        seccionCitas.appendChild(tituloCitas);
+
+        if (citas.length === 0) {
+          const sinCitas = document.createElement("div");
+          sinCitas.className = "empty-state";
+          sinCitas.textContent = "La respuesta no incluyó citas a fragmentos.";
+          seccionCitas.appendChild(sinCitas);
+        } else {
+          const listaCitas = document.createElement("ol");
+          listaCitas.className = "citations-list";
+
+          for (let i = 0; i < citas.length; i += 1) {
+            const cita = citas[i] || {};
+            const li = document.createElement("li");
+            li.className = "citation-item";
+
+            const badgeNum = document.createElement("span");
+            badgeNum.className = "citation-num";
+            const numeroCita =
+              cita.n !== null && cita.n !== undefined ? cita.n : (i + 1);
+            badgeNum.textContent = "[" + numeroCita + "]";
+            li.appendChild(badgeNum);
+
+            const origenCita = document.createElement("span");
+            origenCita.className = "citation-origin";
+            origenCita.textContent = formatearCita(cita);
+            li.appendChild(origenCita);
+
+            listaCitas.appendChild(li);
+          }
+
+          seccionCitas.appendChild(listaCitas);
+        }
+
+        agenteContenido.appendChild(seccionCitas);
+      }
+
+      async function consultarAgente(token, question, evidenceIds) {
+        mostrarEstadoCargandoAgente();
+
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(function () {
+          controller.abort();
+        }, TIMEOUT_AGENTE_MS);
+        const inicioAgente = performance.now();
+
+        try {
+          const respuesta = await fetch("/api/responder", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": "Bearer " + token
+            },
+            body: JSON.stringify({
+              question: question,
+              evidenceIds: evidenceIds
+            }),
+            signal: controller.signal
+          });
+
+          const duracionClienteMs = Math.round(performance.now() - inicioAgente);
+
+          let dataAgente = null;
+          try {
+            dataAgente = await respuesta.json();
+          } catch (_err) {
+            dataAgente = null;
+          }
+
+          if (respuesta.status === 200) {
+            if (!dataAgente || typeof dataAgente !== "object") {
+              mostrarErrorAgente(
+                "Error en el agente",
+                "El agente devolvió una respuesta inválida.",
+                null,
+                duracionClienteMs
+              );
+              return;
+            }
+            mostrarRespuestaAgente(dataAgente, duracionClienteMs);
+            return;
+          }
+
+          if (
+            dataAgente &&
+            typeof dataAgente === "object" &&
+            typeof dataAgente.error === "string" &&
+            typeof dataAgente.mensaje === "string"
+          ) {
+            const detalle = respuesta.status + " " + dataAgente.error + ": " + dataAgente.mensaje;
+            const pista = PISTAS_ERROR_AGENTE[dataAgente.error] || null;
+            mostrarErrorAgente("Error en el agente", detalle, pista, duracionClienteMs);
+            return;
+          }
+
+          mostrarErrorAgente(
+            "Error en el agente",
+            "El agente devolvió una respuesta inesperada (HTTP " + respuesta.status + ").",
+            null,
+            duracionClienteMs
+          );
+        } catch (err) {
+          const duracionClienteMs = Math.round(performance.now() - inicioAgente);
+          if (err && err.name === "AbortError") {
+            const segundos = Math.round(TIMEOUT_AGENTE_MS / 1000);
+            mostrarErrorAgente(
+              "Tiempo de espera agotado",
+              "El agente tardó más de " + segundos + " segundos en responder y se canceló la solicitud.",
+              "Probá de nuevo o revisá los logs del servicio agente.",
+              duracionClienteMs
+            );
+            return;
+          }
+          mostrarErrorAgente(
+            "No se pudo conectar con la API",
+            "No se pudo conectar con la API al pedir la respuesta. Revisá que la API siga levantada.",
+            null,
+            duracionClienteMs
+          );
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
+      }
+
+      function formatearOrigen(item) {
+        const tienePagina = item.page !== null && item.page !== undefined;
+
+        if (item.source && item.source !== "upload") {
+          const partes = [];
+          if (item.repo) {
+            partes.push(item.repo);
+          }
+          if (item.path) {
+            partes.push(item.path);
+          }
+          const ruta = partes.length > 0 ? partes.join("/") : (item.filename || "(repositorio)");
+          if (!tienePagina) {
+            return ruta;
+          }
+          const esPdf =
+            (typeof item.path === "string" && item.path.toLowerCase().endsWith(".pdf")) ||
+            (typeof item.filename === "string" && item.filename.toLowerCase().endsWith(".pdf"));
+          return ruta + " · " + (esPdf ? "página " : "sección ") + item.page;
+        }
+
+        const nombre = item.filename || "(sin archivo)";
+        if (item.source === "upload") {
+          if (!tienePagina) {
+            return nombre;
+          }
+          const esMd = typeof item.filename === "string" && item.filename.toLowerCase().endsWith(".md");
+          return nombre + " · " + (esMd ? "sección " : "página ") + item.page;
+        }
+
+        return tienePagina ? nombre + " · página " + item.page : nombre;
+      }
+
+      function formatearMotivo(reason) {
+        if (!reason) {
+          return "-";
+        }
+        if (Object.prototype.hasOwnProperty.call(MOTIVOS_LEGIBLES, reason)) {
+          return MOTIVOS_LEGIBLES[reason] + " (" + reason + ")";
+        }
+        return String(reason);
+      }
+
+      function claveFragmento(item) {
+        if (
+          !item ||
+          item.documentId === null ||
+          item.documentId === undefined ||
+          item.chunkIndex === null ||
+          item.chunkIndex === undefined
+        ) {
+          return null;
+        }
+        return String(item.documentId) + ":" + String(item.chunkIndex);
+      }
+
+      function crearElementoResultado(item, posicion, opciones) {
+        const enEvidencia = Boolean(opciones && opciones.enEvidencia);
+        const li = document.createElement("li");
+        li.className = enEvidencia ? "result-item result-item-in-evidence" : "result-item";
+
+        const header = document.createElement("div");
+        header.className = "result-header";
+
+        const origenWrap = document.createElement("div");
+        origenWrap.className = "result-origin";
+
+        const badgePos = document.createElement("span");
+        badgePos.className = "result-pos";
+        badgePos.textContent = "#" + posicion;
+        origenWrap.appendChild(badgePos);
+
+        const origenTexto = document.createElement("span");
+        origenTexto.textContent = formatearOrigen(item);
+        origenWrap.appendChild(origenTexto);
+
+        const badgesWrap = document.createElement("div");
+        badgesWrap.className = "result-badges";
+
+        if (enEvidencia) {
+          const badgeEvidencia = document.createElement("span");
+          badgeEvidencia.className = "badge-evidence";
+          badgeEvidencia.textContent = "En evidencia";
+          badgesWrap.appendChild(badgeEvidencia);
+        }
+
+        const scoreBadge = document.createElement("span");
+        scoreBadge.className = "result-score";
+        const scoreTexto = typeof item.score === "number" ? item.score.toFixed(4) : "-";
+        scoreBadge.textContent = "Score: " + scoreTexto;
+        badgesWrap.appendChild(scoreBadge);
+
+        header.appendChild(origenWrap);
+        header.appendChild(badgesWrap);
+        li.appendChild(header);
+
+        const textoCompleto = typeof item.content === "string" ? item.content : "";
+        const parrafo = document.createElement("p");
+        parrafo.className = "result-content";
+
+        if (textoCompleto.length <= MAX_FRAGMENTO) {
+          parrafo.textContent = textoCompleto;
+          li.appendChild(parrafo);
+        } else {
+          const textoCorto = textoCompleto.slice(0, MAX_FRAGMENTO) + "…";
+          let expandido = false;
+          parrafo.textContent = textoCorto;
+          li.appendChild(parrafo);
+
+          const botonExpandir = document.createElement("button");
+          botonExpandir.type = "button";
+          botonExpandir.className = "btn-link";
+          botonExpandir.textContent = "Ver completo";
+          botonExpandir.setAttribute("aria-expanded", "false");
+
+          botonExpandir.addEventListener("click", function () {
+            expandido = !expandido;
+            parrafo.textContent = expandido ? textoCompleto : textoCorto;
+            botonExpandir.textContent = expandido ? "Ver menos" : "Ver completo";
+            botonExpandir.setAttribute("aria-expanded", expandido ? "true" : "false");
+          });
+
+          li.appendChild(botonExpandir);
+        }
+
+        return li;
+      }
+
+      function mostrarResultados(data, duracionMs) {
+        feedbackEl.replaceChildren();
+        evidenceSection.replaceChildren();
+        resultsSection.replaceChildren();
+
+        const esSuficiente = data.sufficientEvidence === true;
+        const aviso = document.createElement("div");
+        aviso.className = "alert " + (esSuficiente ? "alert-ok" : "alert-warn");
+
+        const titulo = document.createElement("h2");
+        titulo.className = "alert-title";
+        titulo.textContent = esSuficiente ? "Evidencia suficiente" : "Falta evidencia";
+        aviso.appendChild(titulo);
+
+        const pMensaje = document.createElement("p");
+        pMensaje.className = "alert-message";
+        pMensaje.textContent = typeof data.message === "string" ? data.message : "";
+        aviso.appendChild(pMensaje);
+
+        const bestScoreTexto =
+          data.bestScore === null || data.bestScore === undefined
+            ? "-"
+            : Number(data.bestScore).toFixed(4);
+        const thresholdTexto =
+          data.threshold === null || data.threshold === undefined
+            ? "sin umbral (evaluación desactivada)"
+            : String(data.threshold);
+        const reasonTexto = formatearMotivo(data.reason);
+
+        const pMeta = document.createElement("p");
+        pMeta.className = "alert-meta";
+        pMeta.textContent =
+          "Mejor score: " + bestScoreTexto +
+          " · Umbral: " + thresholdTexto +
+          " · Motivo: " + reasonTexto;
+        aviso.appendChild(pMeta);
+
+        feedbackEl.appendChild(aviso);
+        feedbackEl.classList.remove("hidden");
+
+        const evidencia = Array.isArray(data.evidence) ? data.evidence : [];
+        const cantidadEvidencia =
+          typeof data.evidenceCount === "number" ? data.evidenceCount : evidencia.length;
+        let totalCaracteres = 0;
+        const clavesEvidencia = new Set();
+        for (let i = 0; i < evidencia.length; i += 1) {
+          if (typeof evidencia[i].content === "string") {
+            totalCaracteres += evidencia[i].content.length;
+          }
+          const clave = claveFragmento(evidencia[i]);
+          if (clave !== null) {
+            clavesEvidencia.add(clave);
+          }
+        }
+
+        const tituloEvidencia = document.createElement("h2");
+        tituloEvidencia.className = "section-title";
+        const etiquetaFragmentos = cantidadEvidencia === 1 ? "fragmento" : "fragmentos";
+        const etiquetaCaracteres = totalCaracteres === 1 ? "carácter" : "caracteres";
+        tituloEvidencia.textContent =
+          "Evidencia seleccionada (lo que recibe el LLM): " +
+          cantidadEvidencia + " " + etiquetaFragmentos +
+          " · " + totalCaracteres + " " + etiquetaCaracteres;
+        evidenceSection.appendChild(tituloEvidencia);
+
+        if (evidencia.length === 0) {
+          evidenceSection.className = "evidence-section";
+          const vacioEvidencia = document.createElement("div");
+          vacioEvidencia.className = "empty-state";
+          vacioEvidencia.textContent = esSuficiente
+            ? MSG_EVIDENCIA_FILTRADA
+            : MSG_EVIDENCIA_NO_ALCANZA;
+          evidenceSection.appendChild(vacioEvidencia);
+        } else {
+          evidenceSection.className = "evidence-section evidence-section-active";
+          const listaEvidencia = document.createElement("ol");
+          listaEvidencia.className = "results-list";
+
+          for (let i = 0; i < evidencia.length; i += 1) {
+            listaEvidencia.appendChild(crearElementoResultado(evidencia[i], i + 1));
+          }
+
+          evidenceSection.appendChild(listaEvidencia);
+        }
+
+        const barra = document.createElement("div");
+        barra.className = "timing-bar";
+
+        const conteo = document.createElement("span");
+        const cantidad = typeof data.resultsCount === "number" ? data.resultsCount : 0;
+        conteo.textContent = "Resultados: " + cantidad;
+        barra.appendChild(conteo);
+
+        const tiempo = document.createElement("span");
+        tiempo.textContent = "Tiempo: " + duracionMs + " ms";
+        barra.appendChild(tiempo);
+
+        resultsSection.appendChild(barra);
+
+        const resultados = Array.isArray(data.results) ? data.results : [];
+        if (cantidad === 0 || resultados.length === 0) {
+          const vacio = document.createElement("div");
+          vacio.className = "empty-state";
+          vacio.textContent = "No hay resultados";
+          resultsSection.appendChild(vacio);
+        } else {
+          const aclaracion = document.createElement("p");
+          aclaracion.className = "sources-note";
+          aclaracion.textContent = "Se muestran todas las fuentes revisadas, también cuando falta evidencia.";
+          resultsSection.appendChild(aclaracion);
+
+          const lista = document.createElement("ol");
+          lista.className = "results-list";
+
+          for (let i = 0; i < resultados.length; i += 1) {
+            const clave = claveFragmento(resultados[i]);
+            const enEvidencia = clave !== null && clavesEvidencia.has(clave);
+            lista.appendChild(
+              crearElementoResultado(resultados[i], i + 1, { enEvidencia: enEvidencia })
+            );
+          }
+
+          resultsSection.appendChild(lista);
+        }
+
+        resultsSection.classList.remove("hidden");
+        comparisonGrid.classList.remove("hidden");
+      }
+
+      async function ejecutarConsulta() {
+        const token = tokenInput.value.trim();
+        const question = questionInput.value.trim();
+        const kTexto = kInput.value.trim();
+        const k = Number(kTexto);
+
+        if (!token) {
+          mostrarError("Falta el token", "Pegá un token Bearer antes de consultar.");
+          tokenInput.focus();
+          return;
+        }
+
+        if (!question) {
+          mostrarError("Falta la pregunta", "Escribí una pregunta antes de consultar.");
+          questionInput.focus();
+          return;
+        }
+
+        if (!kTexto || !Number.isInteger(k) || k < 1 || k > 20) {
+          mostrarError("Valor de k inválido", "Elegí un número entero entre 1 y 20.");
+          kInput.focus();
+          return;
+        }
+
+        consultando = true;
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Consultando…";
+        limpiarSalida();
+
+        const inicio = performance.now();
+
+        try {
+          const respuesta = await fetch("/api/query", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": "Bearer " + token
+            },
+            body: JSON.stringify({ question: question, k: k })
+          });
+
+          const duracionMs = Math.round(performance.now() - inicio);
+
+          let data = null;
+          try {
+            data = await respuesta.json();
+          } catch (_err) {
+            data = null;
+          }
+
+          if (respuesta.status === 200) {
+            if (!data || typeof data !== "object") {
+              mostrarError("Error de respuesta", "No se pudo conectar con la API.", null, duracionMs);
+              return;
+            }
+            mostrarResultados(data, duracionMs);
+            const evidenceIds = Array.isArray(data.evidenceIds) ? data.evidenceIds : [];
+            await consultarAgente(token, question, evidenceIds);
+            return;
+          }
+
+          if (data && typeof data === "object" && typeof data.error === "string" && typeof data.mensaje === "string") {
+            const detalle = respuesta.status + " " + data.error + ": " + data.mensaje;
+            const pista = PISTAS_ERROR[data.error] || null;
+            mostrarError("Error en la consulta", detalle, pista, duracionMs);
+            return;
+          }
+
+          mostrarError("Error de conexión", "No se pudo conectar con la API.", null, duracionMs);
+        } catch (_err) {
+          const duracionMs = Math.round(performance.now() - inicio);
+          mostrarError("Error de conexión", "No se pudo conectar con la API.", null, duracionMs);
+        } finally {
+          consultando = false;
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Consultar";
+        }
+      }
+    })();
+  </script>
+</body>
+</html>

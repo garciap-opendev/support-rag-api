@@ -2,7 +2,11 @@ fastapi
 uvicorn[standard]
 python-multipart
 pydantic-settings
+PyJWT
 sqlalchemy
 psycopg[binary]
 pgvector
 pypdf
+pytest
+httpx
+sentence-transformers

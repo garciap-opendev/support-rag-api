@@ -1,0 +1,6 @@
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+pydantic-settings==2.16.4
+PyJWT==2.15.1
+httpx==0.29.0
+mcp==1.30.0

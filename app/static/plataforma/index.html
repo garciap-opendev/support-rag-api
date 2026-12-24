@@ -1,0 +1,1188 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Plataforma de Soporte · Chat</title>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --border: #cbd5e1;
+      --border-strong: #94a3b8;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --primary: #1d4ed8;
+      --primary-hover: #1e40af;
+      --primary-disabled: #93c5fd;
+      --user-bubble: #1d4ed8;
+      --user-bubble-text: #ffffff;
+      --assistant-bubble: #ffffff;
+      --warn-bg: #fffbeb;
+      --warn-border: #d97706;
+      --warn-text: #92400e;
+      --err-bg: #fef2f2;
+      --err-border: #dc2626;
+      --err-text: #991b1b;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, Cantarell, "Noto Sans", sans-serif;
+      font-size: 16px;
+      line-height: 1.5;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    button {
+      cursor: pointer;
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 0.94rem;
+      font-weight: 600;
+      padding: 9px 15px;
+      border: 1px solid transparent;
+    }
+
+    button:focus-visible,
+    input:focus,
+    textarea:focus {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+
+    .btn-primary {
+      background-color: var(--primary);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background-color: var(--primary-hover);
+    }
+
+    .btn-primary:disabled {
+      background-color: var(--primary-disabled);
+      color: #ffffff;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      background-color: var(--surface-subtle);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background-color: #e2e8f0;
+    }
+
+    /* Vista Login */
+    .login-view {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px 16px;
+    }
+
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 28px 24px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+
+    .login-title {
+      margin: 0 0 6px;
+      font-size: 1.45rem;
+      line-height: 1.25;
+    }
+
+    .login-subtitle {
+      margin: 0 0 20px;
+      color: var(--text-muted);
+      font-size: 0.94rem;
+    }
+
+    .field {
+      margin-bottom: 16px;
+    }
+
+    .field label {
+      display: block;
+      margin-bottom: 6px;
+      font-weight: 600;
+      font-size: 0.93rem;
+    }
+
+    .field input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      font-family: inherit;
+      font-size: 1rem;
+      color: var(--text);
+      background-color: var(--surface);
+    }
+
+    .login-submit {
+      width: 100%;
+      padding: 11px 16px;
+      margin-top: 4px;
+    }
+
+    .alert {
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+      font-size: 0.93rem;
+      border: 1px solid var(--border);
+      border-left-width: 5px;
+      word-break: break-word;
+    }
+
+    .alert-error {
+      background-color: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
+    }
+
+    .alert-warn {
+      background-color: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
+    }
+
+    /* Vista Chat a pantalla completa */
+    .chat-view {
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      background-color: var(--bg);
+    }
+
+    .chat-header {
+      flex-shrink: 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      background-color: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .chat-header-info {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+    }
+
+    .chat-brand {
+      margin: 0;
+      font-size: 1.12rem;
+      font-weight: 700;
+    }
+
+    .session-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .badge-value {
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .chat-header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chat-messages {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .chat-messages-inner {
+      width: 100%;
+      max-width: 900px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .chat-empty {
+      margin: 48px auto;
+      max-width: 460px;
+      text-align: center;
+      padding: 24px;
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text-muted);
+    }
+
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      max-width: 82%;
+    }
+
+    .msg-row-user {
+      align-self: flex-end;
+      align-items: flex-end;
+    }
+
+    .msg-row-assistant {
+      align-self: flex-start;
+      align-items: flex-start;
+    }
+
+    .msg-bubble {
+      padding: 12px 16px;
+      border-radius: 12px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.97rem;
+      line-height: 1.55;
+    }
+
+    .msg-row-user .msg-bubble {
+      background-color: var(--user-bubble);
+      color: var(--user-bubble-text);
+      border-bottom-right-radius: 3px;
+    }
+
+    .msg-row-assistant .msg-bubble {
+      background-color: var(--assistant-bubble);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 3px;
+    }
+
+    .typing-bubble {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-muted);
+      font-style: italic;
+    }
+
+    .typing-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background-color: var(--primary);
+      animation: pulse 1s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% {
+        opacity: 0.35;
+      }
+      50% {
+        opacity: 1;
+      }
+    }
+
+    .sources-box {
+      margin-top: 8px;
+      padding: 10px 12px;
+      width: 100%;
+      background-color: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.87rem;
+    }
+
+    .sources-title {
+      margin: 0 0 6px;
+      font-weight: 700;
+      font-size: 0.83rem;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    .sources-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .sources-item {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      color: var(--text);
+      word-break: break-word;
+    }
+
+    .sources-num {
+      font-weight: 700;
+      color: var(--primary);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+
+    .chat-error-bar {
+      flex-shrink: 0;
+      max-width: 900px;
+      width: calc(100% - 32px);
+      margin: 0 auto 8px;
+    }
+
+    .chat-composer-wrap {
+      flex-shrink: 0;
+      background-color: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 12px 16px;
+    }
+
+    .chat-composer {
+      max-width: 900px;
+      margin: 0 auto;
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+
+    .chat-composer textarea {
+      flex: 1 1 auto;
+      resize: none;
+      min-height: 46px;
+      max-height: 140px;
+      padding: 10px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 0.98rem;
+      line-height: 1.45;
+      color: var(--text);
+      background-color: var(--surface);
+    }
+
+    .chat-send-btn {
+      min-width: 108px;
+      height: 46px;
+    }
+
+    @media (max-width: 640px) {
+      .chat-header {
+        padding: 10px 12px;
+      }
+
+      .msg-row {
+        max-width: 92%;
+      }
+
+      .chat-composer {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .chat-send-btn {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <section id="login-view" class="login-view" aria-label="Inicio de sesión">
+    <div class="login-card">
+      <h1 class="login-title">Plataforma de soporte</h1>
+      <p class="login-subtitle">Ingresá con tu usuario y contraseña para abrir el asistente.</p>
+
+      <div id="login-alert" class="alert hidden" role="alert" aria-live="polite"></div>
+
+      <form id="login-form" novalidate>
+        <div class="field">
+          <label for="login-usuario">Usuario</label>
+          <input
+            id="login-usuario"
+            name="usuario"
+            type="text"
+            maxlength="100"
+            autocomplete="username"
+            spellcheck="false"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="login-password">Contraseña</label>
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            maxlength="200"
+            autocomplete="current-password"
+            required
+          >
+        </div>
+
+        <button id="login-submit" type="submit" class="btn-primary login-submit">Ingresar</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="chat-view" class="chat-view hidden" aria-label="Chat de soporte">
+    <header class="chat-header">
+      <div class="chat-header-info">
+        <h1 class="chat-brand">Asistente de soporte</h1>
+        <div class="session-badges">
+          <span class="badge">
+            <span>Usuario:</span>
+            <span id="header-usuario" class="badge-value"></span>
+          </span>
+          <span class="badge">
+            <span>Cliente:</span>
+            <span id="header-cliente" class="badge-value"></span>
+          </span>
+        </div>
+      </div>
+
+      <div class="chat-header-actions">
+        <button id="btn-nueva-conversacion" type="button" class="btn-secondary">Nueva conversación</button>
+        <button id="btn-cerrar-sesion" type="button" class="btn-secondary">Cerrar sesión</button>
+      </div>
+    </header>
+
+    <main id="chat-messages" class="chat-messages" aria-live="polite">
+      <div id="chat-messages-inner" class="chat-messages-inner"></div>
+    </main>
+
+    <div id="chat-error" class="alert alert-error chat-error-bar hidden" role="alert"></div>
+
+    <div class="chat-composer-wrap">
+      <form id="chat-form" class="chat-composer" novalidate>
+        <textarea
+          id="chat-input"
+          name="message"
+          rows="1"
+          maxlength="1000"
+          placeholder="Escribí tu mensaje… (Enter para enviar, Shift+Enter para nueva línea)"
+          aria-label="Mensaje"
+        ></textarea>
+        <button id="chat-send" type="submit" class="btn-primary chat-send-btn">Enviar</button>
+      </form>
+    </div>
+  </section>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const STORAGE_SESION = "plataforma_sesion";
+      const STORAGE_CONVERSACION = "plataforma_conversacion";
+
+      const MSG_SESION_VENCIDA = "Su sesión venció. Vuelva a ingresar.";
+      const CODIGOS_TOKEN_INVALIDO = new Set([
+        "TOKEN_EXPIRED",
+        "TOKEN_INVALID",
+        "TOKEN_MISSING"
+      ]);
+
+      const loginView = document.getElementById("login-view");
+      const loginForm = document.getElementById("login-form");
+      const loginUsuarioInput = document.getElementById("login-usuario");
+      const loginPasswordInput = document.getElementById("login-password");
+      const loginSubmitBtn = document.getElementById("login-submit");
+      const loginAlert = document.getElementById("login-alert");
+
+      const chatView = document.getElementById("chat-view");
+      const headerUsuario = document.getElementById("header-usuario");
+      const headerCliente = document.getElementById("header-cliente");
+      const btnNuevaConversacion = document.getElementById("btn-nueva-conversacion");
+      const btnCerrarSesion = document.getElementById("btn-cerrar-sesion");
+      const chatMessages = document.getElementById("chat-messages");
+      const chatMessagesInner = document.getElementById("chat-messages-inner");
+      const chatError = document.getElementById("chat-error");
+      const chatForm = document.getElementById("chat-form");
+      const chatInput = document.getElementById("chat-input");
+      const chatSendBtn = document.getElementById("chat-send");
+
+      let ingresando = false;
+      let enviandoMensaje = false;
+      let envioActual = 0;
+      let timerVencimientoId = null;
+
+      function decodificarPayloadJwt(token) {
+        if (typeof token !== "string") {
+          return null;
+        }
+        const partes = token.split(".");
+        if (partes.length !== 3 || !partes[1]) {
+          return null;
+        }
+        try {
+          let base64 = partes[1].replace(/-/g, "+").replace(/_/g, "/");
+          const resto = base64.length % 4;
+          if (resto === 2) {
+            base64 += "==";
+          } else if (resto === 3) {
+            base64 += "=";
+          } else if (resto === 1) {
+            return null;
+          }
+          const binario = window.atob(base64);
+          const bytes = new Uint8Array(binario.length);
+          for (let i = 0; i < binario.length; i += 1) {
+            bytes[i] = binario.charCodeAt(i);
+          }
+          const jsonTexto = new TextDecoder("utf-8").decode(bytes);
+          const payload = JSON.parse(jsonTexto);
+          return payload && typeof payload === "object" ? payload : null;
+        } catch (_err) {
+          return null;
+        }
+      }
+
+      function obtenerExpMs(token) {
+        const payload = decodificarPayloadJwt(token);
+        if (!payload || typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) {
+          return null;
+        }
+        return payload.exp * 1000;
+      }
+
+      function tokenExpirado(token) {
+        const expMs = obtenerExpMs(token);
+        if (expMs === null) {
+          return true;
+        }
+        return expMs <= Date.now();
+      }
+
+      function cancelarTimerVencimiento() {
+        if (timerVencimientoId !== null) {
+          window.clearTimeout(timerVencimientoId);
+          timerVencimientoId = null;
+        }
+      }
+
+      function programarVencimientoSesion(token) {
+        cancelarTimerVencimiento();
+        const expMs = obtenerExpMs(token);
+        if (expMs === null) {
+          cerrarSesion(MSG_SESION_VENCIDA, "warn");
+          return;
+        }
+        const restanteMs = expMs - Date.now();
+        if (restanteMs <= 0) {
+          cerrarSesion(MSG_SESION_VENCIDA, "warn");
+          return;
+        }
+        const esperaSeguraMs = Math.min(restanteMs, 2147483647);
+        timerVencimientoId = window.setTimeout(function () {
+          const sesionActual = leerSesion();
+          if (!sesionActual || tokenExpirado(sesionActual.token)) {
+            cerrarSesion(MSG_SESION_VENCIDA, "warn");
+          } else {
+            programarVencimientoSesion(sesionActual.token);
+          }
+        }, esperaSeguraMs);
+      }
+
+      function leerSesion() {
+        try {
+          const crudo = window.sessionStorage.getItem(STORAGE_SESION);
+          if (!crudo) {
+            return null;
+          }
+          const parsed = JSON.parse(crudo);
+          if (
+            !parsed ||
+            typeof parsed !== "object" ||
+            typeof parsed.token !== "string" ||
+            !parsed.token ||
+            typeof parsed.usuario !== "string" ||
+            typeof parsed.clienteId !== "string"
+          ) {
+            return null;
+          }
+          return parsed;
+        } catch (_err) {
+          return null;
+        }
+      }
+
+      function guardarSesion(sesion) {
+        window.sessionStorage.setItem(
+          STORAGE_SESION,
+          JSON.stringify({
+            token: sesion.token,
+            usuario: sesion.usuario,
+            clienteId: sesion.clienteId
+          })
+        );
+      }
+
+      function leerConversacion() {
+        try {
+          const crudo = window.sessionStorage.getItem(STORAGE_CONVERSACION);
+          if (!crudo) {
+            return [];
+          }
+          const parsed = JSON.parse(crudo);
+          if (!Array.isArray(parsed)) {
+            return [];
+          }
+          const validos = [];
+          for (let i = 0; i < parsed.length; i += 1) {
+            const item = parsed[i];
+            if (
+              item &&
+              typeof item === "object" &&
+              (item.role === "user" || item.role === "assistant") &&
+              typeof item.content === "string"
+            ) {
+              validos.push({
+                role: item.role,
+                content: item.content,
+                citations: Array.isArray(item.citations) ? item.citations : []
+              });
+            }
+          }
+          return validos;
+        } catch (_err) {
+          return [];
+        }
+      }
+
+      function guardarConversacion(turnos) {
+        window.sessionStorage.setItem(STORAGE_CONVERSACION, JSON.stringify(turnos));
+      }
+
+      function construirHistoryEnvio(turnos) {
+        const history = [];
+        for (let i = 0; i < turnos.length; i += 1) {
+          history.push({
+            role: turnos[i].role,
+            content: turnos[i].content
+          });
+        }
+        return history;
+      }
+
+      function mostrarAlertaLogin(mensaje, tipo) {
+        loginAlert.textContent = mensaje;
+        loginAlert.className = "alert " + (tipo === "warn" ? "alert-warn" : "alert-error");
+      }
+
+      function ocultarAlertaLogin() {
+        loginAlert.textContent = "";
+        loginAlert.className = "alert hidden";
+      }
+
+      function mostrarErrorChat(mensaje) {
+        chatError.textContent = mensaje;
+        chatError.classList.remove("hidden");
+      }
+
+      function ocultarErrorChat() {
+        chatError.textContent = "";
+        chatError.classList.add("hidden");
+      }
+
+      function limpiarVistaChat() {
+        headerUsuario.textContent = "";
+        headerCliente.textContent = "";
+        chatMessagesInner.replaceChildren();
+        chatInput.value = "";
+        ocultarErrorChat();
+      }
+
+      function borrarStorageSesion() {
+        window.sessionStorage.removeItem(STORAGE_SESION);
+        window.sessionStorage.removeItem(STORAGE_CONVERSACION);
+      }
+
+      function descartarEnvioPendiente() {
+        envioActual += 1;
+        enviandoMensaje = false;
+        chatSendBtn.disabled = false;
+        btnNuevaConversacion.disabled = false;
+      }
+
+      function cerrarSesion(avisoLogin, tipoAviso) {
+        descartarEnvioPendiente();
+        cancelarTimerVencimiento();
+        borrarStorageSesion();
+        limpiarVistaChat();
+        chatView.classList.add("hidden");
+        loginView.classList.remove("hidden");
+        loginPasswordInput.value = "";
+        if (avisoLogin) {
+          mostrarAlertaLogin(avisoLogin, tipoAviso || "warn");
+        } else {
+          ocultarAlertaLogin();
+        }
+        loginUsuarioInput.focus();
+      }
+
+      function formatearFuente(cita) {
+        const tienePagina = cita.page !== null && cita.page !== undefined;
+        const esRepo =
+          (typeof cita.source === "string" && cita.source !== "" && cita.source !== "upload") ||
+          Boolean(cita.repo) ||
+          Boolean(cita.path);
+
+        if (esRepo) {
+          const partesRuta = [];
+          if (typeof cita.repo === "string" && cita.repo) {
+            partesRuta.push(cita.repo);
+          }
+          if (typeof cita.path === "string" && cita.path) {
+            partesRuta.push(cita.path);
+          }
+          const ruta =
+            partesRuta.length > 0
+              ? partesRuta.join("/")
+              : (typeof cita.filename === "string" && cita.filename ? cita.filename : "(repositorio)");
+          if (!tienePagina) {
+            return ruta;
+          }
+          const esPdf =
+            (typeof cita.path === "string" && cita.path.toLowerCase().endsWith(".pdf")) ||
+            (typeof cita.filename === "string" && cita.filename.toLowerCase().endsWith(".pdf"));
+          return ruta + " · " + (esPdf ? "página " : "sección ") + String(cita.page);
+        }
+
+        const archivo =
+          typeof cita.filename === "string" && cita.filename ? cita.filename : "(documento)";
+        if (!tienePagina) {
+          return archivo;
+        }
+        const esMd = archivo.toLowerCase().endsWith(".md");
+        return archivo + " · " + (esMd ? "sección " : "página ") + String(cita.page);
+      }
+
+      function crearBloqueFuentes(citations) {
+        if (!Array.isArray(citations) || citations.length === 0) {
+          return null;
+        }
+
+        const contenedor = document.createElement("div");
+        contenedor.className = "sources-box";
+
+        const titulo = document.createElement("p");
+        titulo.className = "sources-title";
+        titulo.textContent = "Fuentes";
+        contenedor.appendChild(titulo);
+
+        const lista = document.createElement("ul");
+        lista.className = "sources-list";
+
+        for (let i = 0; i < citations.length; i += 1) {
+          const cita = citations[i] || {};
+          const item = document.createElement("li");
+          item.className = "sources-item";
+
+          const num = document.createElement("span");
+          num.className = "sources-num";
+          const etiquetaNum =
+            cita.n !== null && cita.n !== undefined ? cita.n : (i + 1);
+          num.textContent = "[" + String(etiquetaNum) + "]";
+          item.appendChild(num);
+
+          const origen = document.createElement("span");
+          origen.textContent = formatearFuente(cita);
+          item.appendChild(origen);
+
+          lista.appendChild(item);
+        }
+
+        contenedor.appendChild(lista);
+        return contenedor;
+      }
+
+      function crearElementoMensaje(turno) {
+        const fila = document.createElement("div");
+        const esUsuario = turno.role === "user";
+        fila.className = "msg-row " + (esUsuario ? "msg-row-user" : "msg-row-assistant");
+
+        const burbuja = document.createElement("div");
+        burbuja.className = "msg-bubble";
+        burbuja.textContent = turno.content;
+        fila.appendChild(burbuja);
+
+        if (!esUsuario) {
+          const bloqueFuentes = crearBloqueFuentes(turno.citations);
+          if (bloqueFuentes !== null) {
+            fila.appendChild(bloqueFuentes);
+          }
+        }
+
+        return fila;
+      }
+
+      function crearIndicadorEscribiendo() {
+        const fila = document.createElement("div");
+        fila.id = "typing-indicator";
+        fila.className = "msg-row msg-row-assistant";
+
+        const burbuja = document.createElement("div");
+        burbuja.className = "msg-bubble typing-bubble";
+
+        const punto = document.createElement("span");
+        punto.className = "typing-dot";
+        punto.setAttribute("aria-hidden", "true");
+        burbuja.appendChild(punto);
+
+        const texto = document.createElement("span");
+        texto.textContent = "escribiendo…";
+        burbuja.appendChild(texto);
+
+        fila.appendChild(burbuja);
+        return fila;
+      }
+
+      function desplazarAlFinal() {
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+      }
+
+      function renderizarConversacion(turnos) {
+        chatMessagesInner.replaceChildren();
+        if (turnos.length === 0) {
+          const vacio = document.createElement("div");
+          vacio.id = "chat-empty-state";
+          vacio.className = "chat-empty";
+          vacio.textContent = "Escribí tu consulta para iniciar una conversación.";
+          chatMessagesInner.appendChild(vacio);
+          return;
+        }
+
+        for (let i = 0; i < turnos.length; i += 1) {
+          chatMessagesInner.appendChild(crearElementoMensaje(turnos[i]));
+        }
+        desplazarAlFinal();
+      }
+
+      function abrirVistaChat(sesion) {
+        ocultarAlertaLogin();
+        ocultarErrorChat();
+        headerUsuario.textContent = sesion.usuario;
+        headerCliente.textContent = sesion.clienteId;
+        loginView.classList.add("hidden");
+        chatView.classList.remove("hidden");
+        renderizarConversacion(leerConversacion());
+        programarVencimientoSesion(sesion.token);
+        chatInput.focus();
+      }
+
+      function verificarSesionActiva() {
+        const sesion = leerSesion();
+        if (!sesion) {
+          cerrarSesion(null);
+          return null;
+        }
+        if (tokenExpirado(sesion.token)) {
+          cerrarSesion(MSG_SESION_VENCIDA, "warn");
+          return null;
+        }
+        return sesion;
+      }
+
+      async function pedirRespuestaChat(token, message, history) {
+        const respuesta = await fetch("/api/chat", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token
+          },
+          body: JSON.stringify({
+            message: message,
+            history: history
+          })
+        });
+
+        let payload = null;
+        try {
+          payload = await respuesta.json();
+        } catch (_err) {
+          payload = null;
+        }
+
+        if (
+          respuesta.status === 401 ||
+          (payload && typeof payload === "object" && CODIGOS_TOKEN_INVALIDO.has(payload.error))
+        ) {
+          return { tipo: "sesion_vencida" };
+        }
+
+        if (respuesta.status === 200 && payload && typeof payload === "object") {
+          return { tipo: "ok", data: payload };
+        }
+
+        const mensajeError =
+          payload && typeof payload.mensaje === "string" && payload.mensaje
+            ? payload.mensaje
+            : "No se pudo obtener respuesta del asistente.";
+        return { tipo: "error", mensaje: mensajeError };
+      }
+
+      loginForm.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        if (ingresando) {
+          return;
+        }
+
+        const usuario = loginUsuarioInput.value.trim();
+        const password = loginPasswordInput.value;
+
+        if (!usuario || !password) {
+          mostrarAlertaLogin("Usuario o contraseña incorrectos.", "error");
+          return;
+        }
+
+        ingresando = true;
+        loginSubmitBtn.disabled = true;
+        loginSubmitBtn.textContent = "Ingresando…";
+        ocultarAlertaLogin();
+
+        try {
+          const respuesta = await fetch("/api/login", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              usuario: usuario,
+              password: password
+            })
+          });
+
+          let data = null;
+          try {
+            data = await respuesta.json();
+          } catch (_err) {
+            data = null;
+          }
+
+          if (
+            respuesta.status === 200 &&
+            data &&
+            typeof data.token === "string" &&
+            !tokenExpirado(data.token)
+          ) {
+            const sesion = {
+              token: data.token,
+              usuario: typeof data.usuario === "string" ? data.usuario : usuario.toLowerCase(),
+              clienteId: typeof data.clienteId === "string" ? data.clienteId : ""
+            };
+            guardarSesion(sesion);
+            guardarConversacion([]);
+            loginPasswordInput.value = "";
+            abrirVistaChat(sesion);
+            return;
+          }
+
+          const mensajeApi =
+            data && typeof data.mensaje === "string" && data.mensaje
+              ? data.mensaje
+              : "No se pudo iniciar sesión.";
+          mostrarAlertaLogin(mensajeApi, "error");
+        } catch (_err) {
+          mostrarAlertaLogin("No se pudo conectar con la API.", "error");
+        } finally {
+          ingresando = false;
+          loginSubmitBtn.disabled = false;
+          loginSubmitBtn.textContent = "Ingresar";
+        }
+      });
+
+      btnNuevaConversacion.addEventListener("click", function () {
+        const sesion = verificarSesionActiva();
+        if (!sesion || enviandoMensaje) {
+          return;
+        }
+        guardarConversacion([]);
+        ocultarErrorChat();
+        renderizarConversacion([]);
+        chatInput.focus();
+      });
+
+      btnCerrarSesion.addEventListener("click", function () {
+        cerrarSesion(null);
+      });
+
+      chatInput.addEventListener("keydown", function (event) {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          if (!enviandoMensaje) {
+            enviarMensajeActual();
+          }
+        }
+      });
+
+      chatForm.addEventListener("submit", function (event) {
+        event.preventDefault();
+        if (!enviandoMensaje) {
+          enviarMensajeActual();
+        }
+      });
+
+      async function enviarMensajeActual() {
+        const sesion = verificarSesionActiva();
+        if (!sesion) {
+          return;
+        }
+
+        const texto = chatInput.value.trim();
+        if (!texto) {
+          chatInput.focus();
+          return;
+        }
+
+        ocultarErrorChat();
+        const turnosPrevios = leerConversacion();
+        const historyEnvio = construirHistoryEnvio(turnosPrevios);
+
+        const estadoVacio = document.getElementById("chat-empty-state");
+        if (estadoVacio) {
+          estadoVacio.remove();
+        }
+
+        const turnoUsuario = { role: "user", content: texto, citations: [] };
+        const nodoUsuario = crearElementoMensaje(turnoUsuario);
+        const indicador = crearIndicadorEscribiendo();
+        chatMessagesInner.appendChild(nodoUsuario);
+        chatMessagesInner.appendChild(indicador);
+        chatInput.value = "";
+        desplazarAlFinal();
+
+        envioActual += 1;
+        const idEnvio = envioActual;
+        enviandoMensaje = true;
+        chatSendBtn.disabled = true;
+        btnNuevaConversacion.disabled = true;
+
+        try {
+          const resultado = await pedirRespuestaChat(sesion.token, texto, historyEnvio);
+          if (idEnvio !== envioActual) {
+            return;
+          }
+          indicador.remove();
+
+          if (resultado.tipo === "sesion_vencida") {
+            cerrarSesion(MSG_SESION_VENCIDA, "warn");
+            return;
+          }
+
+          if (resultado.tipo === "error") {
+            nodoUsuario.remove();
+            if (turnosPrevios.length === 0) {
+              renderizarConversacion([]);
+            }
+            chatInput.value = texto;
+            mostrarErrorChat(resultado.mensaje);
+            return;
+          }
+
+          const data = resultado.data || {};
+          const textoRespuesta =
+            typeof data.answer === "string" ? data.answer : "";
+          const citasRespuesta =
+            Array.isArray(data.citations) ? data.citations : [];
+
+          const turnoAsistente = {
+            role: "assistant",
+            content: textoRespuesta,
+            citations: citasRespuesta
+          };
+          const nuevosTurnos = turnosPrevios.concat([turnoUsuario, turnoAsistente]);
+          guardarConversacion(nuevosTurnos);
+
+          chatMessagesInner.appendChild(crearElementoMensaje(turnoAsistente));
+          desplazarAlFinal();
+        } catch (_err) {
+          if (idEnvio !== envioActual) {
+            return;
+          }
+          indicador.remove();
+          nodoUsuario.remove();
+          if (turnosPrevios.length === 0) {
+            renderizarConversacion([]);
+          }
+          chatInput.value = texto;
+          mostrarErrorChat("No se pudo conectar con la API.");
+        } finally {
+          if (idEnvio === envioActual) {
+            enviandoMensaje = false;
+            chatSendBtn.disabled = false;
+            btnNuevaConversacion.disabled = false;
+            if (!chatView.classList.contains("hidden")) {
+              chatInput.focus();
+            }
+          }
+        }
+      }
+
+      window.addEventListener("focus", function () {
+        if (!chatView.classList.contains("hidden")) {
+          verificarSesionActiva();
+        }
+      });
+
+      (function inicializar() {
+        const sesionGuardada = leerSesion();
+        if (!sesionGuardada) {
+          chatView.classList.add("hidden");
+          loginView.classList.remove("hidden");
+          return;
+        }
+        if (tokenExpirado(sesionGuardada.token)) {
+          cerrarSesion(MSG_SESION_VENCIDA, "warn");
+          return;
+        }
+        abrirVistaChat(sesionGuardada);
+      })();
+    })();
+  </script>
+</body>
+</html>
